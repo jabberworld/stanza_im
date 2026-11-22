@@ -92,7 +92,31 @@ MainWindow._note_reaction_delta(mw, "rb@example.com", "m9", "peer@x", "", 0, 4)
 check("reactions on foreign messages are ignored",
       not mw._reaction_pending.get("rb@example.com"))
 
+# 4b. a reaction on an already visible own message is not pending ------------
+visible_chat = ChatWidget.__new__(ChatWidget)
+visible_chat._messages = [{"origin_id": "m1", "message_id": "m1"}]
+visible_chat._history = []
+visible_chat._view = types.SimpleNamespace(visible_refs=lambda: ["m1"])
+check("a visible message ref is recognised",
+      visible_chat.is_ref_visible("m1")
+      and not visible_chat.is_ref_visible("m2"))
+mw._chat_window = types.SimpleNamespace(
+    get_chat=lambda jid: visible_chat)
+mw._reaction_pending = {}
+mw._is_own_message = lambda jid, ref: True
+MainWindow._note_reaction_delta(mw, "rb@example.com", "m1", "peer@x", "", 0, 2)
+check("a reaction on a visible message is not pending",
+      not mw._reaction_pending.get("rb@example.com"))
+MainWindow._note_reaction_delta(mw, "rb@example.com", "m2", "peer@x", "", 0, 2)
+check("a reaction on a hidden message stays pending",
+      mw._reaction_pending["rb@example.com"]["m2"] == 2)
+mw._reaction_pending["rb@example.com"]["m1"] = 2
+MainWindow._clear_visible_reactions(mw, "rb@example.com")
+check("viewport clearing drops only the visible reaction",
+      mw._reaction_pending["rb@example.com"] == {"m2": 2})
+
 # 5. our own reactions never count --------------------------------------------
+mw._reaction_pending = {}
 mw._is_own_message = lambda jid, ref: True
 MainWindow._note_reaction_delta(mw, "rb@example.com", "m1", "Me", "", 0, 2)
 check("our own reaction is not counted",

@@ -112,6 +112,22 @@ check("emoji list preserved",
       sorted(stored[0]["emojis"]) == sorted(["😀", "👍"])
       or sorted(stored[1]["emojis"]) == sorted(["😀", "👍"]))
 
+check("a full-JID reaction normalizes to the bare reactor",
+      history.set_reactions(jid, "MSG1", "bob@example.com/phone", ["❤️"],
+                            at="2026-01-01 10:02"))
+bob_entries = [e for e in history.reactions(jid, "MSG1")
+               if e["by"] == "bob@example.com"]
+check("bare and full JID reactions are one reactor",
+      len(bob_entries) == 1 and bob_entries[0]["emojis"] == ["❤️"])
+
+legacy = history._merge_reactions(jid, [
+    {"by": "bob@example.com/phone", "emojis": ["❤️"], "at": "2026-01-01 10:02"},
+    {"by": "bob@example.com", "emojis": ["👍"], "at": "2026-01-01 10:03"},
+])
+check("legacy bare/full duplicate rows collapse to the newest set",
+      len(legacy) == 1 and legacy[0]["by"] == "bob@example.com"
+      and legacy[0]["emojis"] == ["👍"])
+
 history.set_reactions(jid, "MSG1", "bob@example.com", ["🎉"])
 stored = history.reactions(jid, "MSG1")
 bob = next(e for e in stored if e["by"] == "bob@example.com")

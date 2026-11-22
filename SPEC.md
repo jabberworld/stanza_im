@@ -2117,7 +2117,12 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   not marked read by the transient bottom position. While the anchor is
   pending, buffered chunks do not auto-scroll to the bottom, and a failed
   anchor scroll (`anchor_scroll_failed`) falls back to the first unread; the
-  bottom report is ignored until `anchor_restore_pending()` clears.
+  bottom report is ignored until `anchor_restore_pending()` clears. The anchor
+  request is retained until the view confirms the target visible, so a slow
+  first render cannot lose the parked scroll; a timestamp-only anchor pages
+  the local archive back before a fallback. Unread reconciliation never runs
+  before the initial history window exists, and a render keeps at most one
+  unread divider.
 - In a conference an unread message naming our nickname also shows a floating
   `@ N` button left of the `▼ N` one (shared `#stanza-fabs` row; the WebEngine
   backend uses the in-page `#stanza-mention` div, the fallback a `QToolButton`,
@@ -2840,14 +2845,18 @@ Registers XEP plugins (conditionally where noted):
   reactor's previous emoji set (`_reactor_set`) and adds the size delta
   (`_note_reaction_delta`: +5 for five new, −2 for two removed, clamped at 0)
   only when the reactor is not us (`_reaction_is_mine`) and the reacted message
-  is ours (`_is_own_message`, via `history.entry_by_ref`). The total is pushed
+  is ours (`_is_own_message`, via `history.entry_by_ref`). 1:1 reactor
+  identities are the bare JID (`Me` for us), so live full-JID and MAM bare
+  entries merge; legacy duplicates are merged on read. A reaction on an already
+  visible own message is not queued, and viewport/settle, scroll and bottom
+  reports clear pending refs whose messages are visible. The total is pushed
   to the tab (`ChatWindow.set_reaction_pending` →
   `ChatWidget.set_reaction_pending` → `ChatView.set_reaction_count`, mirrored
   on open by `_focus_chat`) and shown as `♥ N` (capped `99+`, hidden at 0). A
   click jumps to the first pending message and clears that message's count in
   one batch (`ChatWidget._jump_to_next_reaction` → `reaction_seen` →
   `MainWindow._on_reaction_seen`); the button stays while other messages remain.
-  It only decreases by clicking, never by reaching the bottom.
+  It decreases by clicking or when the reacted message becomes visible.
   [`tests/test_reaction_button.py`]
 
 ### 14.4.4 Quick Response (XEP-0439, Deferred)

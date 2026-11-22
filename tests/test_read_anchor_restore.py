@@ -416,6 +416,18 @@ w._restore_from_anchor()
 check("a timestamp-only anchor lands on the newest older message",
       w._view.scrolled == ["m-1"])
 
+# 4b. the anchor request survives until the view confirms it -------------------
+w = widget()
+w._history = [row("2026-10-02T10:01:00Z", "one", "m-1"),
+              row("2026-10-02T10:02:00Z", "two", "m-2")]
+w.set_restore_anchor({"ts": "2026-10-02T10:01:30Z"})
+w._restore_from_anchor()
+check("the anchor request is kept until the scroll is confirmed",
+      w._restore_anchor.get("ts") == "2026-10-02T10:01:30Z")
+w._on_anchor_visible()
+check("a confirmed anchor drops the request",
+      not w._restore_anchor)
+
 # 5. unread arriving in a background tab gets its own separator ------------------
 w = widget()
 w.set_history([row("2026-10-02T10:01:00Z", "one", "m-1")], 50, False)
@@ -643,6 +655,10 @@ check("sending a message scrolls to the bottom, so it marks the chat read",
 _push = method_source(_mw_src, "_push_unread_to_chat")
 check("the jump number comes from the conversation's unread counter",
       'entry["unread"]' in _push and "chat.set_unread_count(count)" in _push)
+check("unread is not cleared before the first history window",
+      "reason=not-loaded" in method_source(_mw_src, "_apply_visible_unread")
+      and "_initial_load_done" in
+      method_source(_mw_src, "_apply_visible_unread"))
 check("the unread counter is pushed whenever it changes",
       "self._push_unread_to_chat(jid)" in method_source(_mw_src, "_bump_unread")
       and "self._push_unread_to_chat(jid)" in method_source(_mw_src, "_reset_unread")

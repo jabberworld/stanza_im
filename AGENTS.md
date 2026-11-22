@@ -1600,15 +1600,21 @@ ordered `{message-ref: count}`. Every XEP-0444 update goes through
 who adds 5 reactions adds 5, one who takes 2 back subtracts 2, clamped at 0.
 Only reactions on a message we sent (`_is_own_message`, via
 `history.entry_by_ref`, which matches `archive_id`/`origin_id`/`message_id`) and
-never our own reactions (`_reaction_is_mine`) count. The total is pushed to the
+never our own reactions (`_reaction_is_mine`) count. 1:1 reactor identities
+are normalized to the bare JID (our own to `Me`), so a live full-JID reaction
+and its MAM copy are one reactor; legacy duplicates are merged when read. A
+reaction on an already visible own message is not queued, and viewport/settle,
+scroll and bottom reports clear pending refs whose messages are on screen. The
+total is pushed to the
 tab (`ChatWindow.set_reaction_pending` → `ChatWidget.set_reaction_pending` →
 `ChatView.set_reaction_count`, mirrored on open by `_focus_chat`), shown as
 `♥ N` (capped `99+`, hidden at 0). A click jumps to the first message with
 pending reactions (`ChatWidget._jump_to_next_reaction`: `scroll_to_message` when
 rendered, else `_jump_to_message`) and clears **that message's** count in one
 batch (`reaction_seen` → `MainWindow._on_reaction_seen`); the button stays while
-other messages still have pending reactions. It only ever decreases by clicking
-it, not by reaching the bottom. [`tests/test_reaction_button.py`]
+other messages still have pending reactions. It decreases by clicking it or
+when the reacted message becomes visible; reaching the bottom only clears the
+visible refs. [`tests/test_reaction_button.py`]
 
 **MUC mentions & Tab completion**: in groupchats the incoming sender name is
 rendered as a clickable `stanza:mention:` link (`render_message(mention=...)`,
@@ -1830,11 +1836,15 @@ longer removes the separator, which follows the user's scroll (see below).
 `MainWindow._restore_anchor_for` therefore hands the anchor to
 the tab (`ChatWidget.set_restore_anchor`) on open (`_on_contact_open`,
 `_on_muc_participant_clicked`) without clearing anything; `set_history` then
-calls `_restore_from_anchor`, which scrolls to the anchor message (by ref, else
-by timestamp via `_entry_before_or_at`, else paging the local archive with
-`_jump_to_message`) with `highlight=False`, so an unread chat opens with the
-unread block right below the last message the user read without flashing that
-old message. `ChatWidget._flash_first_unread` then flashes only the
+calls `_schedule_anchor_restore`/`_restore_from_anchor`, which scrolls to the
+anchor message (by ref, else by timestamp via `_entry_before_or_at`, else
+paging the local archive with `_jump_to_message`/timestamp pages) with
+`highlight=False`, so an unread chat opens with the unread block right below
+the last message the user read without flashing that old message. The request
+is retained until the view confirms the target is visible, so a slow first
+render cannot lose the parked scroll; `_apply_visible_unread` does not clear
+unread before the initial window exists, and the render keeps at most one
+unread divider. `ChatWidget._flash_first_unread` then flashes only the
 `.stanza-unread` divider in place (no scroll, via
 `ChatView.flash_unread_separator`), so the following message and its links are
 not covered by the animation. A legacy row

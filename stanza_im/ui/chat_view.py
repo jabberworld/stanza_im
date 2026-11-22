@@ -3084,6 +3084,18 @@ window.__stanzaMentionRef = '';
             except RuntimeError:
                 pass
 
+        def ensure_single_unread_marker(self) -> None:
+            """Keep at most one unread divider in the document."""
+            if not self._ready:
+                return
+            try:
+                self.page().runJavaScript(
+                    "(function(){var m=document.querySelectorAll("
+                    "'#chat .stanza-unread');"
+                    "for(var i=1;i<m.length;i++)m[i].remove();})();")
+            except RuntimeError:
+                pass
+
         def clear_unread_separator(self) -> bool:
             """Remove the ``.stanza-unread`` divider without a re-render.
 
@@ -3906,6 +3918,9 @@ else:
 
         def move_unread_separator(self, target_ref: str) -> None:
             """No-op: the fallback has no per-message nodes."""
+            return
+
+        def ensure_single_unread_marker(self) -> None:
             return
 
         def clear_unread_separator(self) -> bool:

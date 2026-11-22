@@ -618,6 +618,9 @@ class ChatWidget(QtWidgets.QWidget):
         self._pending_jump: dict = {}
         self._pending_bottom = False
         self._restore_anchor: dict = {}
+        self._anchor_restore_queued = False
+        self._anchor_page_running = False
+        self._anchor_watchdog_ticks = 0
         self._unread_boundary: dict = {}
         self._unread_marker_shown = False
         self._unread_armed = False
@@ -1676,6 +1679,41 @@ class ChatWidget(QtWidgets.QWidget):
         for entry in reversed(self._history):
             yield entry
 
+    def visible_message_refs(self) -> set[str]:
+        """Stable refs currently intersecting the viewport."""
+        try:
+            refs = self._view.visible_refs()
+        except (AttributeError, RuntimeError):
+            return set()
+        return {str(ref) for ref in (refs or []) if ref}
+
+    def is_ref_visible(self, stable_id: str) -> bool:
+        """True when the message addressed by *stable_id* is on screen."""
+        stable_id = str(stable_id or "")
+        if not stable_id:
+            return False
+        visible = self.visible_message_refs()
+        if not visible:
+            return False
+        entry = self._find_message(stable_id)
+        refs = (self._unread_entry_refs(entry) if entry is not None
+                else {stable_id})
+        return bool(refs & visible)
+
+    def clear_visible_reaction_refs(self, pending: dict) -> list[str]:
+        """Return the pending reaction refs whose messages are now visible."""
+        visible = self.visible_message_refs()
+        if not visible:
+            return []
+        removed: list[str] = []
+        for ref in (pending or {}):
+            entry = self._find_message(ref)
+            refs = (self._unread_entry_refs(entry) if entry is not None
+                    else {str(ref)})
+            if refs & visible:
+                removed.append(str(ref))
+        return removed
+
     def count_seen_since(self, boundary_ts: str, seen_ts: str) -> int:
         """Count loaded messages in ``(boundary_ts, seen_ts]``.
 
@@ -2579,7 +2617,7 @@ class ChatWidget(QtWidgets.QWidget):
         if pending:
             QtCore.QTimer.singleShot(0, self._apply_pending_navigation)
         elif self._restore_anchor:
-            QtCore.QTimer.singleShot(0, self._restore_from_anchor)
+            self._schedule_anchor_restore()
         if self._tail_refresh_on_resume:
             self._tail_refresh_on_resume = False
             force = bool(self.__dict__.pop("_tail_refresh_force", False))
@@ -2633,7 +2671,8 @@ class ChatWidget(QtWidgets.QWidget):
                           or not getattr(self._view, "supports_prepared",
                                          False)
                           or self.__dict__.get("_delivered_refs", set())
-                          or self.__dict__.get("_read_refs", set()))):
+                          or self.__dict__.get("_read_refs", set())
+                          or any("stanza-unread" in item for item in prepared))):
             # Session marks are post-render state; a prepared fragment would
             # otherwise hide a delivered/read marker after a resume.
             prepared = []
@@ -2644,6 +2683,8 @@ class ChatWidget(QtWidgets.QWidget):
         for index, entry in enumerate(entries):
             if prepared:
                 html_cache = prepared[index]
+                if marker_html and marker_html in html_cache:
+                    html_cache = html_cache.replace(marker_html, "")
                 html = ((marker_html if self._take_unread_marker(entry)
                          else "") + html_cache)
                 self._view.add_prepared(html)
@@ -2659,6 +2700,9 @@ class ChatWidget(QtWidgets.QWidget):
         if fragments and all(fragments):
             QtCore.QTimer.singleShot(1500, self._save_render_cache)
         self._set_rendered(entries)
+        cleanup = getattr(self._view, "ensure_single_unread_marker", None)
+        if callable(cleanup) and self._unread_boundary:
+            cleanup()
         self._preserve_fraction = None
         if self._anchor_bottom:
             self._view.scroll_to_bottom()
@@ -3102,7 +3146,7 @@ class ChatWidget(QtWidgets.QWidget):
         if pending:
             QtCore.QTimer.singleShot(0, self._apply_pending_navigation)
         elif self._restore_anchor:
-            QtCore.QTimer.singleShot(0, self._restore_from_anchor)
+            self._schedule_anchor_restore()
         try:
             anchor_visible = self.isVisible()
         except Exception:  # noqa: BLE001 - test stubs may skip QWidget init
@@ -3284,6 +3328,7 @@ class ChatWidget(QtWidgets.QWidget):
 
     def _on_anchor_visible(self, _ref: str = "") -> None:
         """A restored anchor is now actually in the viewport."""
+        self._clear_anchor_restore()
         try:
             self.anchor_settled.emit(self.jid)
         except (AttributeError, RuntimeError):
@@ -3558,10 +3603,31 @@ class ChatWidget(QtWidgets.QWidget):
         self._restore_anchor = (anchor if (anchor.get("ref")
                                            or anchor.get("ts")) else {})
 
-    def _restore_from_anchor(self) -> None:
-        """Jump to the stored read anchor (applied once, then dropped)."""
-        anchor = self._restore_anchor
+    def _schedule_anchor_restore(self) -> None:
+        """Queue the read-anchor scroll once per pending request."""
+        if (self.__dict__.get("_anchor_restore_queued")
+                or self.__dict__.get("_released")
+                or not self._restore_anchor):
+            return
+        self._anchor_restore_queued = True
+        QtCore.QTimer.singleShot(0, self._restore_from_anchor)
+
+    def _clear_anchor_restore(self) -> None:
+        """The anchor request is confirmed, unreachable or cancelled."""
         self._restore_anchor = {}
+        self._anchor_restore_queued = False
+        self._anchor_page_running = False
+        self._anchor_watchdog_ticks = 0
+
+    def _restore_from_anchor(self) -> None:
+        """Jump to the stored read anchor.
+
+        The request is kept until the view confirms the target is visible (or
+        the archive proves it unreachable): a slow first render can otherwise
+        lose the parked scroll and leave the chat at the top.
+        """
+        self._anchor_restore_queued = False
+        anchor = dict(self._restore_anchor)
         if not anchor or self._released:
             return
         logger.debug("ANCHOR[restore] jid=%s ref=%r ts=%r",
@@ -3580,19 +3646,74 @@ class ChatWidget(QtWidgets.QWidget):
         if ref:
             self._jump_to_message(ref, fallback_unread=True)
             return
-        entry = self._entry_before_or_at(str(anchor.get("ts") or ""))
+        ts = str(anchor.get("ts") or "")
+        entry = self._entry_before_or_at(ts)
         if entry is not None and self._scroll_to_entry(
                 entry, anchor_restore=True, highlight=False):
             self._flash_first_unread()
+            return
+        if ts:
+            self._page_to_anchor_timestamp(ts)
             return
         # Nothing to page back to: open at the start of the unread block
         # instead of the newest message.  Scrolling to the bottom here marked
         # the whole block read on open (a room whose shared MDS point predates
         # the loaded window reset its counter on both clients).
+        self._clear_anchor_restore()
         self._finish_unread_resolve(None, fallback_unread=True)
         self._flash_first_unread()
         if not self._unread_boundary:
             self._view.scroll_to_bottom()
+
+    def _page_to_anchor_timestamp(self, ts: str) -> None:
+        """Page the local archive back until a timestamp-only anchor is loaded."""
+        if self.__dict__.get("_anchor_page_running"):
+            return
+        self._anchor_page_running = True
+        coro = self._load_anchor_timestamp_pages_async(ts)
+        task = self._start_task(coro)
+        if task is None:
+            coro.close()
+            self._anchor_page_running = False
+            self._clear_anchor_restore()
+            self._finish_unread_resolve(None, fallback_unread=True)
+            self._flash_first_unread()
+
+    async def _load_anchor_timestamp_pages_async(self, ts: str) -> None:
+        from stanza_im.core import history
+        pages = 0
+        try:
+            while (not self._released and pages < _JUMP_MAX_PAGES):
+                entry = self._entry_before_or_at(ts)
+                if entry is not None:
+                    logger.debug(
+                        "ANCHOR[page] jid=%s ts=%r pages=%d found=%r",
+                        self.jid, ts, pages,
+                        entry.get("stanza_id") or entry.get("archive_id"))
+                    self._anchor_page_running = False
+                    self._finish_unread_resolve(entry, fallback_unread=True)
+                    self._flash_first_unread()
+                    return
+                before = self.oldest_ts()
+                if (not before or self._db_exhausted
+                        or not await history.older_available_timestamp_async(
+                            self.jid, before)):
+                    break
+                pages += 1
+                rows = await history.load_older_timestamp_async(
+                    self.jid, before, self._batch_size())
+                if self._released:
+                    return
+                if not rows:
+                    break
+                self.prepend_history(rows, False, keep_position=False)
+        finally:
+            self._anchor_page_running = False
+        logger.debug("ANCHOR[page-miss] jid=%s ts=%r pages=%d", self.jid, ts,
+                     pages)
+        self._clear_anchor_restore()
+        self._finish_unread_resolve(None, fallback_unread=True)
+        self._flash_first_unread()
 
     def _anchor_watchdog(self) -> None:
         """Fallback when an automatic anchor restore never settles."""
@@ -3600,7 +3721,20 @@ class ChatWidget(QtWidgets.QWidget):
             return
         if not (self._restore_anchor or self.anchor_restore_pending()):
             return
+        view = self._view
+        busy = bool(
+            self._anchor_page_running
+            or getattr(view, "_deferred_scroll", None) is not None
+            or getattr(view, "_anchor_scroll", None) is not None
+            or not getattr(view, "_ready", True))
+        if busy and self._anchor_watchdog_ticks < 4:
+            self._anchor_watchdog_ticks += 1
+            logger.debug("ANCHOR[watchdog] jid=%s still busy, retry %d",
+                         self.jid, self._anchor_watchdog_ticks)
+            QtCore.QTimer.singleShot(2500, self._anchor_watchdog)
+            return
         logger.info("ANCHOR[watchdog] jid=%s fallback first unread", self.jid)
+        self._clear_anchor_restore()
         self._finish_unread_resolve(None, fallback_unread=True)
         self._flash_first_unread()
         cancel = getattr(self._view, "cancel_anchor_restore", None)
@@ -3616,6 +3750,7 @@ class ChatWidget(QtWidgets.QWidget):
         if self._released or not self._unread_boundary:
             return
         logger.info("ANCHOR[fallback] jid=%s first unread", self.jid)
+        self._clear_anchor_restore()
         self._finish_unread_resolve(None, fallback_unread=True)
         self._flash_first_unread()
         cancel = getattr(self._view, "cancel_anchor_restore", None)
@@ -4055,7 +4190,7 @@ class ChatWidget(QtWidgets.QWidget):
                 self.load_more_from_server()
 
     def _cancel_anchor_restore(self) -> None:
-        self._restore_anchor = {}
+        self._clear_anchor_restore()
         cancel = getattr(self._view, "cancel_anchor_restore", None)
         if callable(cancel):
             cancel()
@@ -5069,7 +5204,7 @@ class ChatWidget(QtWidgets.QWidget):
         logger.debug("ANCHOR[shown] jid=%s ref=%r ts=%r", self.jid,
                      self._restore_anchor.get("ref"),
                      self._restore_anchor.get("ts"))
-        QtCore.QTimer.singleShot(0, self._restore_from_anchor)
+        self._schedule_anchor_restore()
         QtCore.QTimer.singleShot(2500, self._anchor_watchdog)
 
     def _on_splitter_moved(self, _pos: int, _index: int) -> None:

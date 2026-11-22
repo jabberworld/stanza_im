@@ -9115,6 +9115,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """The chat DOM/scroll state is settled; reconcile what is visible."""
         if not jid:
             return
+        if self.__dict__.get("_reaction_pending"):
+            self._clear_visible_reactions(jid)
         QtCore.QTimer.singleShot(
             0, lambda key=jid: self._apply_visible_unread(key))
 
@@ -9131,6 +9133,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if self._chat_window.current_jid() != jid:
             return
+        if self.__dict__.get("_reaction_pending"):
+            self._clear_visible_reactions(jid)
         if _history_sync_state(self, jid):
             logger.debug("UNREAD[bottom] jid=%s ignored (history sync)", jid)
             return
@@ -9155,6 +9159,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         if not jid:
             return
+        if self.__dict__.get("_reaction_pending"):
+            self._clear_visible_reactions(jid)
         chat = (self._chat_window.get_chat(jid)
                 if self._chat_window is not None else None)
         anchor = None
@@ -9244,6 +9250,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         if not jid:
             return
+        if self.__dict__.get("_reaction_pending"):
+            self._clear_visible_reactions(jid)
         if _history_sync_state(self, jid):
             logger.debug("UNREAD[seen] jid=%s ignored (history sync)", jid)
             return
@@ -9330,6 +9338,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if not (self._chat_area_available()
                 and self._chat_window.current_jid() == jid):
+            return
+        if (getattr(chat, "_initial_load_done", True) is False
+                and not getattr(chat, "_messages", None)):
+            if attempt == 0:
+                logger.debug("UNREAD[skip] jid=%s reason=not-loaded", jid)
             return
         if _history_sync_state(self, jid):
             # The first window can predate the rows a MAM gap sync is storing.
@@ -12656,6 +12669,17 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if not self._is_own_message(jid, ref_id):
             return
+        chat_window = getattr(self, "_chat_window", None)
+        chat = chat_window.get_chat(jid) if chat_window is not None else None
+        if chat is not None and chat.is_ref_visible(ref_id):
+            # The user can already see the reaction; nothing to jump to.
+            pending = self._reaction_pending.get(jid)
+            if pending and ref_id in pending:
+                pending.pop(ref_id, None)
+                if not pending:
+                    self._reaction_pending.pop(jid, None)
+                self._push_reaction_pending(jid)
+            return
         pending = self._reaction_pending.setdefault(jid, {})
         value = pending.get(ref_id, 0) + delta
         if value <= 0:
@@ -12664,6 +12688,25 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._reaction_pending.pop(jid, None)
         else:
             pending[ref_id] = value
+        self._push_reaction_pending(jid)
+
+    def _clear_visible_reactions(self, jid: str) -> None:
+        """Forget pending reactions whose own messages are now on screen."""
+        pending = self.__dict__.get("_reaction_pending", {}).get(jid)
+        if not pending:
+            return
+        chat_window = self.__dict__.get("_chat_window")
+        chat = chat_window.get_chat(jid) if chat_window is not None else None
+        if chat is None:
+            return
+        removed = chat.clear_visible_reaction_refs(pending)
+        if not removed:
+            return
+        for ref in removed:
+            pending.pop(ref, None)
+        if not pending:
+            self._reaction_pending.pop(jid, None)
+        logger.debug("REACT[visible] jid=%s cleared=%s", jid, removed)
         self._push_reaction_pending(jid)
 
     def _push_reaction_pending(self, jid: str) -> None:
@@ -12687,7 +12730,7 @@ class MainWindow(QtWidgets.QMainWindow):
                               emojis: list[str]) -> None:
         """A 1:1 reaction arrived (XEP-0444)."""
         bare = frm.split("/")[0]
-        by = "Me" if (self._client and bare == self._client.jid_str) else frm
+        by = "Me" if (self._client and bare == self._client.jid_str) else bare
         self._start_task(self._store_reactions(bare, target_id, by, emojis))
 
     def _on_groupchat_message_reactions(self, room: str, nick: str, frm: str,

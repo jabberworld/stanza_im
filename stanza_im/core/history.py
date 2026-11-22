@@ -17,6 +17,7 @@ loop while the synchronous API keeps working unchanged for UI-side callers.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import logging
 import os
@@ -724,6 +725,53 @@ def _parse_reactions(raw) -> list[dict]:
     return out
 
 
+def _reaction_identity(by: str, occupant_id: str = "") -> str:
+    """The stable reactor key for a 1:1 bare/full JID or a MUC occupant."""
+    occupant_id = str(occupant_id or "")
+    if occupant_id:
+        return occupant_id
+    value = str(by or "")
+    bare, sep, _resource = value.partition("/")
+    if sep and "@" in bare:
+        return bare
+    return value
+
+
+def _reaction_time(value: str) -> float:
+    """Best-effort ordering for stored reaction timestamps."""
+    text = str(value or "").strip()
+    if not text:
+        return 0.0
+    try:
+        parsed = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.timestamp()
+
+
+def _merge_reactions(jid: str, entries: list[dict]) -> list[dict]:
+    """Collapse legacy bare/full-JID reactor duplicates into one entry."""
+    merged: list[dict] = []
+    positions: dict[str, int] = {}
+    for entry in entries or []:
+        occupant_id = str(entry.get("occupant_id") or "")
+        identity = _reaction_identity(entry.get("by"), occupant_id)
+        if not identity:
+            continue
+        normalized = dict(entry)
+        normalized["by"] = _reaction_identity(entry.get("by"), "")
+        index = positions.get(identity)
+        if index is None:
+            positions[identity] = len(merged)
+            merged.append(normalized)
+        elif (_reaction_time(normalized.get("at"))
+              >= _reaction_time(merged[index].get("at"))):
+            merged[index] = normalized
+    return merged
+
+
 def set_reactions(jid: str, ref_id: str, by: str, emojis: list[str],
                   at: str = "", occupant_id: str = "") -> bool:
     """Store *by*'s XEP-0444 reaction *emojis* for the message *ref_id*.
@@ -747,11 +795,13 @@ def set_reactions(jid: str, ref_id: str, by: str, emojis: list[str],
             if row is None:
                 return False
             entries = _parse_reactions(row[0])
-            key = occupant_id or by
+            stored_by = _reaction_identity(by, "")
+            key = _reaction_identity(by, occupant_id)
             entries = [e for e in entries
-                       if (e.get("occupant_id") or e.get("by")) != key]
+                       if _reaction_identity(
+                           e.get("by"), e.get("occupant_id")) != key]
             if clean:
-                entries.append({"by": by, "occupant_id": occupant_id,
+                entries.append({"by": stored_by, "occupant_id": occupant_id,
                                 "emojis": clean, "at": at})
             payload = json.dumps(entries, ensure_ascii=False) if entries else None
             conn.execute(
@@ -782,7 +832,7 @@ def reactions(jid: str, ref_id: str) -> list[dict]:
         return []
     if row is None:
         return []
-    return _parse_reactions(row[0])
+    return _merge_reactions(jid, _parse_reactions(row[0]))
 
 
 def retract_message(jid: str, ref_id: str, marker: bool = False,
