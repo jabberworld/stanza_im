@@ -92,7 +92,7 @@ class Config:
                  "idle_unload_minutes": 10, "muc_name_source": "from_name",
                  "open_incoming_tab": "except_low",
                  "spellcheck_enabled": True,
-                 "spellcheck_languages": []},
+                 "spellcheck_languages": [], "renderer": "webengine"},
         "chat_window": {"width": 640, "height": 480,
                         "x": 0, "y": 0, "maximized": False},
         "media_viewer": {"width": 900, "height": 680,

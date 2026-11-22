@@ -1684,6 +1684,12 @@ class PreferencesDialog(QtWidgets.QDialog):
                             self._spin("idle_unload_minutes", 0, 240))
         general_form.addRow(tr("prefs_history_limit"),
                             self._spin("history_limit_chat", 10, 1000))
+        general_form.addRow(
+            tr("prefs_chat_renderer"),
+            self._combo("renderer", [
+                ("prefs_chat_renderer_webengine", "webengine"),
+                ("prefs_chat_renderer_qml", "qml"),
+            ]))
 
         chat, chat_form = self._page()
         chat_form.addRow(self._check("show_status", tr("prefs_show_status")))
@@ -2265,6 +2271,7 @@ class PreferencesDialog(QtWidgets.QDialog):
             "close_to_tray": cfg.ui.close_to_tray,
             "language": getattr(cfg.ui, "language", "") or "",
             "history_limit_chat": chat.history_limit,
+            "renderer": getattr(chat, "renderer", "webengine"),
             "tab_title_length_chat": chat.tab_title_length,
             "open_incoming_tab": getattr(
                 chat, "open_incoming_tab", "except_low"),
@@ -2525,6 +2532,7 @@ class PreferencesDialog(QtWidgets.QDialog):
         cfg.performance.qtmm_hw_decode = bool(
             self._value("qtmm_hw_decode"))
         cfg.chat.history_limit = self._value("history_limit_chat")
+        cfg.chat.renderer = self._value("renderer") or "webengine"
         cfg.chat.tab_title_length = self._value("tab_title_length_chat")
         cfg.jid = self._value("jid")
         cfg.save_password = self._value("save_password")

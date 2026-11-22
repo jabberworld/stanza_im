@@ -184,7 +184,10 @@ class ChatWindow(QtWidgets.QMainWindow):
                 self._focus_tab(jid)
             return widget
 
-        widget = ChatWidget(jid, display_name, self._theme)
+        widget = ChatWidget(
+            jid, display_name, self._theme,
+            renderer=str(self._chat_options.get("renderer", "webengine")
+                         or "webengine"))
         widget.set_chat_options(self._chat_options)
         widget.set_own_jid(self._own_jid)
         widget.set_own_avatar(self._own_avatar)
@@ -271,7 +274,10 @@ class ChatWindow(QtWidgets.QMainWindow):
             self._focus_tab(room)
             return widget
 
-        widget = ChatWidget(room, display_name, self._muc_theme, is_muc=True)
+        widget = ChatWidget(
+            room, display_name, self._muc_theme, is_muc=True,
+            renderer=str(self._chat_options.get("renderer", "webengine")
+                         or "webengine"))
         widget.set_chat_options(self._chat_options)
         widget.set_own_jid(self._own_jid)
         widget.set_own_avatar(self._own_avatar)

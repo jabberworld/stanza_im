@@ -86,6 +86,9 @@ stanza_im/                      # Python package
 │   ├── chat_widget.py           # Single chat tab content
 │   ├── chat_render_prepare.py   # Headless prepared HTML renderer/warmup
 │   ├── chat_view.py             # QWebEngineView + QWebChannel bridge
+│   ├── chat_view_qml.py         # Experimental QML/QQuickWidget message view
+│   ├── chat_message_model.py    # QML virtualized message list model
+│   ├── chat_qml_bridge.py       # QML → ChatView signal bridge
 │   ├── chat_themes.py           # Adium-style theme HTML generator
 │   ├── theme.py                 # Palette/contrast helpers (light & dark Qt themes)
 │   ├── nick_colors.py           # Session MUC nickname → color allocation
@@ -178,6 +181,7 @@ stanza_im/                      # Python package
 │   ├── notes/                   # Notes plugin (XEP-0049 private storage)
 │   ├── attention/               # XEP-0224 attention plugin
 │   └── digest/                  # Unread/messages digest (sticky OSD)
+resources/qml/chat/              # QML message view/delegates (experimental)
 resources/                       # Images, chat skins, sounds, etc.
 old/                             # Original Jabbim code (reference only, gitignored)
 README.md                        # Общее описание проекта (назначение, возможности, зависимости)
@@ -1376,7 +1380,12 @@ is generated from the bundled `index.html` by
 ### 4. Chat Rendering via QWebEngineView (`chat_view.py`)
 
 Messages are rendered as HTML/CSS using Adium-compatible chat skins from
-`resources/chatskins/`. A `QWebChannel` bridge (`_ChatBridge`) exposes Python
+`resources/chatskins/`. An experimental QML backend
+(`ui/chat_view_qml.py`, `ui/chat_message_model.py`, `ui/chat_qml_bridge.py`,
+`resources/qml/chat/`) implements the same ChatView surface with a virtualized
+`ListView`; `chat.renderer = webengine|qml` selects it for new tabs. The QML
+backend is opt-in until feature parity is complete and keeps WebEngine as a
+fallback. A `QWebChannel` bridge (`_ChatBridge`) exposes Python
 methods to JavaScript for link clicks, file transfer buttons, etc.
 `ChatWidget._display_sender` renders an old 1:1 MAM row (whose stored `sender`
 is the bare JID) with the current roster name; MUC nicks are never rewritten.

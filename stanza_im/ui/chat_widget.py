@@ -522,9 +522,11 @@ class ChatWidget(QtWidgets.QWidget):
     geo_message_corrected = QtCore.pyqtSignal(str, str, str)  # chat_key, ref, new_body
 
     def __init__(self, jid: str, display_name: str, theme: ChatThemeFactory,
-                 is_muc: bool = False, parent=None):
+                 is_muc: bool = False, parent=None,
+                 renderer: str = "webengine"):
         super().__init__(parent)
         self.jid = jid
+        self._renderer = str(renderer or "webengine").lower()
         self.display_name = display_name
         self.is_muc = is_muc
         self._show_avatars = True
@@ -656,8 +658,7 @@ class ChatWidget(QtWidgets.QWidget):
         """Build and wire a fresh ``ChatView`` (shared by build/resume)."""
         # Imported lazily so that importing the UI (login window) never pulls
         # in QtWebEngine; the module registers the custom URL schemes on load.
-        from stanza_im.ui.chat_view import ChatView
-        view = ChatView(theme)
+        view = self._make_view(theme)
         view.set_avatar_radius(self._avatar_radius)
         view.set_notes_enabled(self._notes_enabled)
         view.mention_senders = self.is_muc
@@ -693,6 +694,18 @@ class ChatWidget(QtWidgets.QWidget):
         except (AttributeError, RuntimeError):
             pass
         return view
+
+    def _make_view(self, theme: ChatThemeFactory):
+        """Build the selected message renderer, keeping WebEngine as fallback."""
+        if self._renderer == "qml":
+            try:
+                from stanza_im.ui.chat_view_qml import QmlChatView
+                return QmlChatView(theme)
+            except Exception:
+                logger.exception("Could not create the QML chat view; "
+                                 "falling back to WebEngine")
+        from stanza_im.ui.chat_view import ChatView
+        return ChatView(theme)
 
     def _build_ui(self, theme: ChatThemeFactory):
         layout = QtWidgets.QVBoxLayout(self)

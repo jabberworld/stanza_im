@@ -72,6 +72,9 @@ stanza_im/
 │   ├── chat_widget.py  — Single chat tab (header + view + input)
 │   ├── chat_render_prepare.py — headless prepared HTML renderer/warmup
 │   ├── chat_view.py    — QWebEngineView + JS bridge (QTextBrowser fallback)
+│   ├── chat_view_qml.py — Experimental QML/QQuickWidget message view
+│   ├── chat_message_model.py — QML virtualized message model
+│   ├── chat_qml_bridge.py — QML → ChatView signal bridge
 │   ├── chat_themes.py  — Adium-style HTML generator
 │   ├── theme.py        — palette/contrast helpers (light & dark Qt themes)
 │   ├── nick_colors.py  — Session MUC nickname → color allocation
@@ -411,6 +414,7 @@ human-readable display name is set separately with `setApplicationDisplayName`.
 | `chat.text_scale` | `1.0` | Chat text zoom factor; clamped to 0.5–3.0 (50–300 %). Ctrl+wheel in the chat view and the Preferences → Appearance → Fonts slider share this value; reopened 1:1 and MUC tabs re-apply it via `ChatWidget.set_text_scale`. When the WebEngine page owns focus, Chromium consumes Ctrl+wheel, so the factor is also followed by polling `QWebEngineView.zoomFactor()` in the 250 ms scroll poll (Qt 6 has no `zoomFactorChanged` signal) and saved the same way. |
 | `chat.open_incoming_tab` | `except_low` | Auto-open a tab for an incoming 1:1/PM message: `always` / `except_low` (default; no tab for low-priority contacts) / `never`. The message is stored and counted regardless; an existing tab always receives it. |
 | `chat.idle_unload_minutes` | `10` | Unload the WebEngine page of cold tabs after this many idle minutes (`0` = off). `MainWindow._maybe_suspend_tabs` skips the current tab and any tab with an unread message; `ChatWidget.suspend`/`resume` free and rebuild the view (`_NullView` stand-in in between). |
+| `chat.renderer` | `webengine` | Message renderer: `webengine` (current) or `qml` (experimental QQuickWidget). Applies to new tabs; the QML backend has a virtualized message model and keeps the WebEngine/ChatView API contract. |
 | `chat.history_limit` | `50` | History window: how many recent messages a tab loads on open (10–1000, Preferences → Chat → «Общие»/«General»; applies to 1:1 and MUC). `MainWindow._load_history_async` loads this many from local SQLite and sets `ChatWidget._window_size`; DB/MAM requests page in `_HISTORY_PAGE` (60) steps. Backward MAM paging passes the visible oldest row's archive id as RSM `before` (`JabberClient.fetch_history_mam(before_id=...)`), because some MUC archives ignore the form `end` and return their oldest page. `application.history_limit` is a legacy mirror. |
 | `chat.spellcheck_enabled` | `true` | Optional enchant/pyenchant spell checking in the message input. Without the `enchant` module, `libenchant` or installed dictionaries it is a silent no-op. |
 | `chat.spellcheck_languages` | `[]` | Enchant dictionary tags to use. Empty = automatic: UI language + system locale + English, limited to installed dictionaries. Several tags may be selected; a word is accepted by any active dictionary. Words whose script has no active dictionary are skipped. |
@@ -1526,7 +1530,7 @@ chats never color senders. Toggling the setting re-renders MUC tabs
 re-runs `_refresh_nick_colors` and re-renders messages and the participant
 list).
 
-## 10. Chat View (`ui/chat_view.py`)
+## 10. Chat View (`ui/chat_view.py`, experimental `ui/chat_view_qml.py`)
 
 The module picks one of two `ChatView` classes at import: the WebEngine view, or
 a plain `QTextBrowser` fallback when QtWebEngine is missing **or** disabled

@@ -1,0 +1,110 @@
+"""Signals/slots exposed to the QML chat delegate."""
+from __future__ import annotations
+
+from PyQt6 import QtCore
+
+
+class ChatQmlBridge(QtCore.QObject):
+    """Translate QML user actions into the existing ChatView signal API."""
+
+    linkClicked = QtCore.pyqtSignal(str)
+    replyRequested = QtCore.pyqtSignal(str, str, str, str)
+    mediaSaveRequested = QtCore.pyqtSignal(str)
+    mediaCopyRequested = QtCore.pyqtSignal(str)
+    mediaOpenRequested = QtCore.pyqtSignal(str, str)
+    shareRequested = QtCore.pyqtSignal(str)
+    bookmarkRequested = QtCore.pyqtSignal(str)
+    addContactRequested = QtCore.pyqtSignal(str)
+    noteRequested = QtCore.pyqtSignal(str)
+    mentionClicked = QtCore.pyqtSignal()
+    reactionClicked = QtCore.pyqtSignal()
+    jumpClicked = QtCore.pyqtSignal()
+    reactionAnchor = QtCore.pyqtSignal(int, int, int, int)
+    nearTop = QtCore.pyqtSignal()
+    bottomReached = QtCore.pyqtSignal()
+    scrollPositionChanged = QtCore.pyqtSignal(float, float, float)
+    visibleRefsChanged = QtCore.pyqtSignal(str)
+    anchorVisible = QtCore.pyqtSignal(str)
+    viewportSettled = QtCore.pyqtSignal()
+
+    @QtCore.pyqtSlot(str)
+    def openLink(self, url: str) -> None:
+        self.linkClicked.emit(str(url or ""))
+
+    @QtCore.pyqtSlot(str)
+    def reply(self, ref: str) -> None:
+        self.replyRequested.emit(str(ref or ""), "", "", "")
+
+    @QtCore.pyqtSlot(str)
+    def saveMedia(self, url: str) -> None:
+        self.mediaSaveRequested.emit(str(url or ""))
+
+    @QtCore.pyqtSlot(str)
+    def copyMedia(self, url: str) -> None:
+        self.mediaCopyRequested.emit(str(url or ""))
+
+    @QtCore.pyqtSlot(str, str)
+    def openMedia(self, url: str, kind: str) -> None:
+        self.mediaOpenRequested.emit(str(url or ""), str(kind or ""))
+
+    @QtCore.pyqtSlot(str)
+    def shareText(self, content: str) -> None:
+        self.shareRequested.emit(str(content or ""))
+
+    @QtCore.pyqtSlot(str)
+    def bookmark(self, jid: str) -> None:
+        self.bookmarkRequested.emit(str(jid or ""))
+
+    @QtCore.pyqtSlot(str)
+    def addContact(self, jid: str) -> None:
+        self.addContactRequested.emit(str(jid or ""))
+
+    @QtCore.pyqtSlot(str)
+    def note(self, content: str) -> None:
+        self.noteRequested.emit(str(content or ""))
+
+    @QtCore.pyqtSlot()
+    def mention(self) -> None:
+        self.mentionClicked.emit()
+
+    @QtCore.pyqtSlot()
+    def reaction(self) -> None:
+        self.reactionClicked.emit()
+
+    @QtCore.pyqtSlot()
+    def jumpClickedRequest(self) -> None:
+        self.jumpClicked.emit()
+
+    @QtCore.pyqtSlot(int, int, int, int)
+    def reactionBox(self, x: int, y: int, w: int, h: int) -> None:
+        self.reactionAnchor.emit(int(x), int(y), int(w), int(h))
+
+    @QtCore.pyqtSlot()
+    def nearTopReached(self) -> None:
+        self.nearTop.emit()
+
+    @QtCore.pyqtSlot()
+    def atBottom(self) -> None:
+        self.bottomReached.emit()
+
+    @QtCore.pyqtSlot(float, float, float)
+    def scrollState(self, content_y: float, content_height: float,
+                    view_height: float) -> None:
+        self.scrollPositionChanged.emit(float(content_y),
+                                        float(content_height),
+                                        float(view_height))
+
+    @QtCore.pyqtSlot(str)
+    def visibleRefs(self, refs_json: str) -> None:
+        self.visibleRefsChanged.emit(str(refs_json or "[]"))
+
+    @QtCore.pyqtSlot(str)
+    def anchorBecameVisible(self, ref: str) -> None:
+        self.anchorVisible.emit(str(ref or ""))
+
+    @QtCore.pyqtSlot()
+    def settled(self) -> None:
+        self.viewportSettled.emit()
+
+
+__all__ = ["ChatQmlBridge"]

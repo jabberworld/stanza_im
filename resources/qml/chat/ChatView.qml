@@ -1,0 +1,320 @@
+import QtQuick 2.15
+
+Rectangle {
+    id: root
+    color: backgroundColor
+
+    property color backgroundColor: "#ffffff"
+    property color textColor: "#333333"
+    property color mutedColor: "#888888"
+    property color incomingColor: "#333333"
+    property color outgoingColor: "#0066cc"
+    property color statusColor: "#888888"
+    property color highlightColor: "#e53935"
+    property color unreadColor: "#dbeafe"
+    property string fontFamily: ""
+    property int fontSize: 11
+    property int avatarRadius: 20
+    property bool notesEnabled: false
+    property bool mentionSenders: false
+    property int unseenCount: 0
+    property int mentionCount: 0
+    property int reactionCount: 0
+    property string unreadLabel: "Unread messages"
+    property bool scrollSuspended: false
+    property bool anchorRestorePending: false
+    property bool bottomLocked: false
+    property real scrollFraction: list.contentHeight > list.height
+        ? Math.max(0, Math.min(1, list.contentY /
+            Math.max(1, list.contentHeight - list.height))) : 1
+    property bool atBottom: list.atYEnd
+
+    property bool _nearTopHit: false
+    property bool _bottomHit: false
+    property bool _programmatic: false
+
+    function scrollToBottom() {
+        if (list.count === 0)
+            return
+        root._programmatic = true
+        list.positionViewAtEnd()
+        Qt.callLater(function() { root._programmatic = false })
+    }
+
+    function scrollToFraction(fraction) {
+        var f = Math.max(0, Math.min(1, Number(fraction) || 0))
+        list.contentY = f * Math.max(0, list.contentHeight - list.height)
+    }
+
+    function scrollToIndex(index, center) {
+        var i = Number(index)
+        if (isNaN(i) || i < 0 || i >= list.count)
+            return
+        list.positionViewAtIndex(i, center ? ListView.Center : ListView.Beginning)
+    }
+
+    function sendVisibleRefs() {
+        var refs = []
+        var first = list.indexAt(1, list.contentY)
+        if (first < 0)
+            first = 0
+        for (var i = first; i < list.count; i++) {
+            var item = list.itemAtIndex(i)
+            if (!item)
+                continue
+            var top = item.y
+            if (top >= list.contentY + list.height)
+                break
+            if (top + item.height > list.contentY)
+                refs.push(chatModel.refAt(i))
+        }
+        chatBridge.visibleRefs(JSON.stringify(refs))
+    }
+
+    function setScrollSuspended(value) {
+        root.scrollSuspended = !!value
+        if (root.scrollSuspended)
+            root._bottomHit = false
+    }
+
+    function setAnchorRestorePending(value) {
+        root.anchorRestorePending = !!value
+        if (root.anchorRestorePending) {
+            root.bottomLocked = true
+            root._bottomHit = false
+        }
+    }
+
+    function releaseBottomLock() {
+        root.bottomLocked = false
+    }
+
+    ListView {
+        id: list
+        anchors.fill: parent
+        anchors.margins: 2
+        clip: true
+        cacheBuffer: 600
+        model: chatModel
+        spacing: 1
+        boundsBehavior: Flickable.StopAtBounds
+
+        delegate: Item {
+            id: row
+            width: list.width
+            height: content.implicitHeight + 8
+
+            Rectangle {
+                anchors.fill: parent
+                color: model.unreadMarker ? root.unreadColor : "transparent"
+                opacity: model.unreadMarker ? 0.55 : 0
+            }
+
+            Column {
+                id: content
+                x: 6
+                y: 4
+                width: Math.max(20, parent.width - 12)
+                spacing: 2
+
+                Text {
+                    visible: model.kind === "status" || model.unreadMarker
+                    width: parent.width
+                    text: model.unreadMarker
+                        ? root.unreadLabel
+                        : (model.kind === "status" ? model.bodyHtml : "")
+                    color: root.mutedColor
+                    font.family: root.fontFamily
+                    font.pixelSize: Math.max(9, root.fontSize - 1)
+                    font.italic: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.RichText
+                }
+
+                Row {
+                    visible: model.kind !== "status" && !model.unreadMarker
+                    width: parent.width
+                    spacing: 6
+
+                    Image {
+                        id: avatar
+                        width: 24
+                        height: 24
+                        visible: !!model.avatar
+                        source: model.avatar || ""
+                        asynchronous: true
+                        fillMode: Image.PreserveAspectFit
+                    }
+
+                    Column {
+                        width: Math.max(20, parent.width - (avatar.visible ? 30 : 0))
+                        spacing: 1
+
+                        Row {
+                            width: parent.width
+                            spacing: 5
+                            Text {
+                                text: model.sender || ""
+                                color: model.outgoing
+                                    ? root.outgoingColor
+                                    : (model.senderColor || root.incomingColor)
+                                font.family: root.fontFamily
+                                font.pixelSize: Math.max(9, root.fontSize - 1)
+                                font.bold: true
+                                elide: Text.ElideRight
+                                width: Math.max(20, parent.width - timeText.width - 6)
+                            }
+                            Text {
+                                id: timeText
+                                text: model.time || ""
+                                color: root.mutedColor
+                                font.family: root.fontFamily
+                                font.pixelSize: Math.max(8, root.fontSize - 2)
+                            }
+                        }
+
+                        Text {
+                            width: parent.width
+                            visible: !!(model.replyQuote
+                                && (model.replyQuote.snippet || model.replyQuote.sender))
+                            text: model.replyQuote
+                                ? ("↰ " + (model.replyQuote.sender || "") +
+                                   (model.replyQuote.snippet
+                                    ? ": " + model.replyQuote.snippet : ""))
+                                : ""
+                            color: root.mutedColor
+                            font.family: root.fontFamily
+                            font.pixelSize: Math.max(8, root.fontSize - 2)
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideRight
+                            maximumLineCount: 2
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: model.bodyHtml || ""
+                            color: model.outgoing
+                                ? root.outgoingColor : root.textColor
+                            linkColor: model.outgoing
+                                ? root.outgoingColor : root.incomingColor
+                            font.family: root.fontFamily
+                            font.pixelSize: root.fontSize
+                            wrapMode: Text.Wrap
+                            textFormat: Text.RichText
+                            onLinkActivated: function(link) {
+                                chatBridge.openLink(link)
+                            }
+                        }
+
+                        Image {
+                            visible: !!(model.media
+                                && model.media.thumbnail !== undefined)
+                            width: Math.min(root.width - 50, 260)
+                            height: Math.min(root.height - 80, 260)
+                            source: model.media && model.media.thumbnail
+                                ? model.media.thumbnail : ""
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: chatBridge.openMedia(
+                                    model.media.url || "", "image")
+                            }
+                        }
+
+                        Text {
+                            visible: !!(model.media && !model.media.thumbnail
+                                && model.media.url)
+                            width: parent.width
+                            text: model.media
+                                ? ("📎 " + (model.media.name
+                                    || model.media.url || "")) : ""
+                            color: root.mutedColor
+                            font.family: root.fontFamily
+                            font.pixelSize: Math.max(8, root.fontSize - 1)
+                            elide: Text.ElideRight
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: chatBridge.openMedia(
+                                    model.media.url || "",
+                                    model.media.kind || "file")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        onContentYChanged: {
+            if (root._programmatic)
+                return
+            var near = contentY <= 24
+            if (near && !root._nearTopHit && !root.scrollSuspended) {
+                root._nearTopHit = true
+                chatBridge.nearTopReached()
+            } else if (!near) {
+                root._nearTopHit = false
+            }
+            if (!root.scrollSuspended && !root.anchorRestorePending) {
+                var bottom = list.atYEnd
+                if (bottom && !root.bottomLocked && !root._bottomHit) {
+                    root._bottomHit = true
+                    chatBridge.atBottom()
+                } else if (!bottom) {
+                    root._bottomHit = false
+                }
+            }
+            chatBridge.scrollState(contentY, contentHeight, height)
+            root.sendVisibleRefs()
+        }
+
+        Component.onCompleted: {
+            root.sendVisibleRefs()
+            chatBridge.settled()
+        }
+    }
+
+    Row {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 16
+        spacing: 8
+        z: 10
+
+        Rectangle {
+            visible: root.mentionCount > 0
+            width: Math.max(34, mentionText.implicitWidth + 12)
+            height: 34
+            radius: 17
+            color: "#ececec"
+            Text { id: mentionText; anchors.centerIn: parent
+                text: "@" + (root.mentionCount > 99 ? " 99+" : " " + root.mentionCount)
+                color: "#555"; font.pixelSize: 16 }
+            MouseArea { anchors.fill: parent; onClicked: chatBridge.mention() }
+        }
+
+        Rectangle {
+            visible: root.unseenCount > 0
+            width: Math.max(34, jumpText.implicitWidth + 12)
+            height: 34
+            radius: 17
+            color: "#ececec"
+            Text { id: jumpText; anchors.centerIn: parent
+                text: "▼" + (root.unseenCount > 99 ? " 99+" : " " + root.unseenCount)
+                color: "#555"; font.pixelSize: 16 }
+            MouseArea { anchors.fill: parent; onClicked: chatBridge.jumpClickedRequest() }
+        }
+
+        Rectangle {
+            visible: root.reactionCount > 0
+            width: Math.max(34, reactionText.implicitWidth + 12)
+            height: 34
+            radius: 17
+            color: "#ececec"
+            Text { id: reactionText; anchors.centerIn: parent
+                text: "♥" + (root.reactionCount > 99 ? " 99+" : " " + root.reactionCount)
+                color: "#c0392b"; font.pixelSize: 16 }
+            MouseArea { anchors.fill: parent; onClicked: chatBridge.reaction() }
+        }
+    }
+}
