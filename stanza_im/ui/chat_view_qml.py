@@ -66,6 +66,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._avatar_radius = 20
         self._notes_enabled = False
         self._visible_refs: list[str] = []
+        self._pending_anchor_ref = ""
         self._last_scroll_fraction = 1.0
         self._scroll_suspended = False
         self._anchor_restore_pending = False
@@ -311,7 +312,16 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return
 
     def update_sender_avatar(self, sender: str, path: str) -> None:
-        return
+        sender = str(sender or "")
+        path = str(path or "")
+        if not sender:
+            return
+        for row in self._model.rows():
+            if str(row.get("sender") or "") != sender:
+                continue
+            ref = str(row.get("ref") or "")
+            if ref:
+                self._model.update_ref(ref, {"avatar": path})
 
     def refresh_avatars(self) -> None:
         return
@@ -351,13 +361,15 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             index = self._index_for_time(timestamp)
         if index < 0:
             return
+        row = self._model.row(index) or {}
+        target = str(row.get("ref") or message_id or "")
         self._call("scrollToIndex", int(index), True)
         if anchor_restore:
-            self._anchor_restore_pending = False
-            self._scroll_suspended = False
+            self._pending_anchor_ref = target
+            self._anchor_restore_pending = True
+            self._scroll_suspended = True
             self._apply_view_options()
-            QtCore.QTimer.singleShot(
-                0, lambda ref=str(message_id): self.anchor_visible.emit(ref))
+            return
 
     def scroll_to_time(self, timestamp: str,
                        anchor_restore: bool = False) -> None:
@@ -365,11 +377,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if index >= 0:
             self._call("scrollToIndex", int(index), True)
         if anchor_restore:
-            self._anchor_restore_pending = False
-            self._scroll_suspended = False
+            row = self._model.row(index) if index >= 0 else {}
+            self._pending_anchor_ref = str((row or {}).get("ref")
+                                           or timestamp)
+            self._anchor_restore_pending = True
+            self._scroll_suspended = True
             self._apply_view_options()
-            QtCore.QTimer.singleShot(
-                0, lambda ref=str(timestamp): self.anchor_visible.emit(ref))
 
     def _index_for_time(self, timestamp: str) -> int:
         stamp = str(timestamp or "")
