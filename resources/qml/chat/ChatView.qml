@@ -126,7 +126,7 @@ Rectangle {
                     chatBridge.messageContext(
                         model.replyAbleId || model.ref || "",
                         model.sender || "", model.time || "",
-                        model.body || "",
+                        bodyEdit.selectedText || model.body || "",
                         model.media && model.media.url
                             ? model.media.url : "",
                         p.x, p.y)
@@ -213,17 +213,20 @@ Rectangle {
                             maximumLineCount: 2
                         }
 
-                        Text {
+                        TextEdit {
+                            id: bodyEdit
                             width: parent.width
+                            height: contentHeight
                             text: model.bodyHtml || ""
                             color: model.outgoing
                                 ? root.outgoingColor : root.textColor
-                            linkColor: model.outgoing
-                                ? root.outgoingColor : root.incomingColor
                             font.family: root.fontFamily
                             font.pixelSize: root.fontSize
-                            wrapMode: Text.Wrap
-                            textFormat: Text.RichText
+                            wrapMode: TextEdit.Wrap
+                            textFormat: TextEdit.RichText
+                            readOnly: true
+                            selectByMouse: true
+                            activeFocusOnPress: false
                             onLinkActivated: function(link) {
                                 chatBridge.openLink(link)
                             }
