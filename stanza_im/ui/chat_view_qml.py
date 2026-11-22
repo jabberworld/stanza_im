@@ -11,7 +11,7 @@ import json
 import os
 import re
 
-from PyQt6 import QtCore, QtGui, QtQuickWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets, QtQuickWidgets
 
 from stanza_im.i18n import tr
 from stanza_im.include.constants import RESOURCES_DIR
@@ -107,6 +107,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.reactionClicked.connect(self.reaction_jump_requested)
         b.jumpClicked.connect(self.scroll_to_bottom)
         b.reactionAnchor.connect(self.reaction_anchor)
+        b.messageContextRequested.connect(self._show_message_context)
         b.nearTop.connect(self.near_top)
         b.bottomReached.connect(self.bottom_reached)
         b.scrollPositionChanged.connect(self._on_scroll_state)
@@ -209,7 +210,23 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         row["retractBy"] = str(values.get("retractBy")
                               or values.get("retract_by") or "")
         row["encrypted"] = bool(values.get("encrypted"))
-        row["media"] = values.get("media") or {}
+        media = dict(values.get("media") or {})
+        if not media.get("url"):
+            from stanza_im.include import media as media_mod
+            from stanza_im.include.utils import _URL_RE
+            match = _URL_RE.search(str(values.get("body") or ""))
+            if match:
+                url = match.group(0).rstrip(").,;!?")
+                kind = media_mod.media_kind(url)
+                if kind:
+                    media = {"url": url, "kind": kind,
+                             "media_type": "", "name": ""}
+        if media.get("url") and not media.get("kind"):
+            from stanza_im.include import media as media_mod
+            media["kind"] = media_mod.media_kind(
+                str(media.get("url") or ""),
+                str(media.get("media_type") or "") or None) or "file"
+        row["media"] = media
         row["unreadMarker"] = bool(values.get("unreadMarker",
                                              values.get("unread_marker")))
         row["outgoing"] = bool(values.get("outgoing"))
@@ -444,6 +461,50 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if not isinstance(values, list):
             return
         self._visible_refs = [str(value) for value in values if value]
+
+    def _show_message_context(self, ref: str, sender: str, time: str,
+                              body: str, media_url: str, x: int,
+                              y: int) -> None:
+        """Native context menu for a QML message row."""
+        menu = QtWidgets.QMenu(self)
+        text = str(body or "")
+        if text:
+            menu.addAction(
+                tr("ctx_copy"),
+                lambda: QtWidgets.QApplication.clipboard().setText(text))
+        action_text = ("[%s] %s: %s" % (time, sender, text)).strip()
+        if action_text:
+            menu.addAction(tr("ctx_share"),
+                           lambda t=action_text: self.share_requested.emit(t))
+        if media_url:
+            menu.addSeparator()
+            menu.addAction(
+                tr("media_copy_link"),
+                lambda u=media_url:
+                self.media_copy_requested.emit(u))
+            menu.addAction(
+                tr("media_save"),
+                lambda u=media_url: self.media_save_requested.emit(u))
+            menu.addAction(
+                tr("media_open_viewer"),
+                lambda u=media_url, k="image":
+                self.media_open_requested.emit(u, k))
+        if ref:
+            menu.addSeparator()
+            menu.addAction(
+                tr("chat_react"),
+                lambda r=ref: self.link_clicked.emit("stanza:react:" + r))
+            menu.addAction(
+                tr("chat_reply"),
+                lambda r=ref: self.reply_requested.emit(r, sender, sender, text))
+        if text and self._notes_enabled:
+            menu.addAction(
+                tr("chat_to_note"),
+                lambda t=action_text: self.note_requested.emit(t))
+        try:
+            menu.exec(QtCore.QPoint(int(x), int(y)))
+        finally:
+            menu.deleteLater()
 
     # ── ChatView API: counters / controls ───────────────────────
 

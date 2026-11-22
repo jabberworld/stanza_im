@@ -118,6 +118,21 @@ Rectangle {
                 z: -1
             }
 
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: {
+                    var p = mapToGlobal(mouse.x, mouse.y)
+                    chatBridge.messageContext(
+                        model.replyAbleId || model.ref || "",
+                        model.sender || "", model.time || "",
+                        model.body || "",
+                        model.media && model.media.url
+                            ? model.media.url : "",
+                        p.x, p.y)
+                }
+            }
+
             Column {
                 id: content
                 x: 6
