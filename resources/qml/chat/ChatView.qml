@@ -103,6 +103,9 @@ Rectangle {
             id: row
             width: list.width
             height: content.implicitHeight + 8
+            property var quickData: model.quickResponse
+            property bool quickActive: model.quickResponseActive
+            property string quickRef: model.quickResponseRef || ""
 
             Rectangle {
                 anchors.fill: parent
@@ -246,6 +249,59 @@ Rectangle {
                             font.family: root.fontFamily
                             font.pixelSize: Math.max(8, root.fontSize - 1)
                             elide: Text.ElideRight
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: 6
+                            visible: !!(row.quickData
+                                && (row.quickData.responses
+                                    || row.quickData.actions))
+
+                            Repeater {
+                                model: (row.quickActive
+                                    && row.quickData
+                                    && row.quickData.responses)
+                                    ? row.quickData.responses : []
+                                delegate: Rectangle {
+                                    height: 24; radius: 4
+                                    width: quickText.implicitWidth + 12
+                                    color: "#e8f0fe"
+                                    Text { id: quickText; anchors.centerIn: parent
+                                        text: modelData.label || modelData.value
+                                        color: "#1a73e8"; font.pixelSize: 11 }
+                                    MouseArea { anchors.fill: parent
+                                        onClicked: chatBridge.openLink(
+                                            "stanza:quick:response/" +
+                                            encodeURIComponent(
+                                                row.quickRef || "") +
+                                            "/" + encodeURIComponent(
+                                                modelData.value || "") + "/" +
+                                            encodeURIComponent(
+                                                modelData.lang || "")) }
+                                }
+                            }
+
+                            Repeater {
+                                model: row.quickData
+                                    ? (row.quickData.actions || []) : []
+                                delegate: Rectangle {
+                                    height: 24; radius: 4
+                                    width: quickActionText.implicitWidth + 12
+                                    color: "#f1f3f4"
+                                    Text { id: quickActionText
+                                        anchors.centerIn: parent
+                                        text: modelData.label || modelData.id
+                                        color: "#3c4043"; font.pixelSize: 11 }
+                                    MouseArea { anchors.fill: parent
+                                        onClicked: chatBridge.openLink(
+                                            "stanza:quick:action/" +
+                                            encodeURIComponent(
+                                                row.quickRef || "") +
+                                            "/" + encodeURIComponent(
+                                                modelData.id || "")) }
+                                }
+                            }
                         }
 
                         Image {
