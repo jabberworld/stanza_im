@@ -110,6 +110,14 @@ Rectangle {
                 opacity: model.unreadMarker ? 0.55 : 0
             }
 
+            MouseArea {
+                id: rowHover
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+                z: -1
+            }
+
             Column {
                 id: content
                 x: 6
@@ -206,6 +214,22 @@ Rectangle {
                             }
                         }
 
+                        Text {
+                            visible: !!(model.reactions
+                                && model.reactions.length > 0)
+                            width: parent.width
+                            text: model.reactions
+                                ? model.reactions.map(function(r) {
+                                    return r.emoji + (r.count > 1
+                                        ? " " + r.count : "")
+                                  }).join("  ")
+                                : ""
+                            color: root.mutedColor
+                            font.family: root.fontFamily
+                            font.pixelSize: Math.max(8, root.fontSize - 1)
+                            elide: Text.ElideRight
+                        }
+
                         Image {
                             visible: !!(model.media
                                 && model.media.thumbnail !== undefined)
@@ -243,7 +267,46 @@ Rectangle {
                     }
                 }
             }
+
+            Row {
+                id: messageActions
+                visible: rowHover.containsMouse && !model.unreadMarker
+                    && model.kind !== "status"
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.topMargin: 2
+                anchors.rightMargin: 4
+                spacing: 5
+                z: 2
+
+                Text { text: "🙂"; font.pixelSize: 13; color: "#555"
+                    MouseArea { anchors.fill: parent
+                        onClicked: chatBridge.openLink(
+                            "stanza:react:" + encodeURIComponent(
+                                model.replyAbleId || model.ref)) } }
+                Text { text: "↰"; font.pixelSize: 13; color: "#555"
+                    MouseArea { anchors.fill: parent
+                        onClicked: chatBridge.openLink(
+                            "stanza:reply:" + encodeURIComponent(
+                                model.replyAbleId || model.ref) + "//" +
+                            encodeURIComponent(model.sender || "") + "/" +
+                            encodeURIComponent(model.body || "")) } }
+                Text { visible: model.outgoing; text: "✎"; font.pixelSize: 13
+                    color: "#555"
+                    MouseArea { anchors.fill: parent
+                        onClicked: chatBridge.openLink(
+                            "stanza:edit:" + encodeURIComponent(
+                                model.replyAbleId || model.ref)) } }
+                Text { text: "✕"; font.pixelSize: 13; color: "#555"
+                    MouseArea { anchors.fill: parent
+                        onClicked: chatBridge.openLink(
+                            "stanza:delete:" + encodeURIComponent(
+                                model.replyAbleId || model.ref)) } }
+            }
         }
+
+        onContentHeightChanged: root.sendVisibleRefs()
+        onCountChanged: root.sendVisibleRefs()
 
         onContentYChanged: {
             if (root._programmatic)

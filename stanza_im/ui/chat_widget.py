@@ -2195,9 +2195,13 @@ class ChatWidget(QtWidgets.QWidget):
                 entry["edited"] = True
                 dom_ref = entry.get("message_id") or self._reply_target_id(entry) \
                     or ref_id
-                html = self._view.render_message_html(
-                    **self._entry_view_kwargs(entry))
-                self._view.replace_message_ref(dom_ref, html)
+                updater = getattr(self._view, "update_message", None)
+                if callable(updater):
+                    updater(dom_ref, self._entry_view_kwargs(entry))
+                else:
+                    html = self._view.render_message_html(
+                        **self._entry_view_kwargs(entry))
+                    self._view.replace_message_ref(dom_ref, html)
                 self.geo_message_corrected.emit(
                     self.jid, str(ref_id or ""), new_body)
                 return True
@@ -2229,10 +2233,14 @@ class ChatWidget(QtWidgets.QWidget):
         if entry is not None:
             entry["reactions"] = reactions
             try:
-                from stanza_im.ui.chat_themes import _render_reactions_chips
-                self._view.update_reactions(
-                    ref_id, _render_reactions_chips(
-                        self.compute_reactions(entry)))
+                chips = self.compute_reactions(entry)
+                updater = getattr(self._view, "update_reactions_data", None)
+                if callable(updater):
+                    updater(ref_id, chips)
+                else:
+                    from stanza_im.ui.chat_themes import _render_reactions_chips
+                    self._view.update_reactions(
+                        ref_id, _render_reactions_chips(chips))
                 logger.debug("REACT[update] jid=%s ref=%s", self.jid, ref_id)
             except Exception:
                 logger.debug("Could not update reactions", exc_info=True)
@@ -2270,9 +2278,13 @@ class ChatWidget(QtWidgets.QWidget):
             dom_ref = entry.get("message_id") or self._reply_target_id(entry) \
                 or ref_id
             try:
-                html = self._view.render_message_html(
-                    **self._entry_view_kwargs(entry))
-                self._view.replace_message_ref(dom_ref, html)
+                updater = getattr(self._view, "update_message", None)
+                if callable(updater):
+                    updater(dom_ref, self._entry_view_kwargs(entry))
+                else:
+                    html = self._view.render_message_html(
+                        **self._entry_view_kwargs(entry))
+                    self._view.replace_message_ref(dom_ref, html)
             except Exception:
                 logger.debug("Could not re-render retracted message",
                              exc_info=True)

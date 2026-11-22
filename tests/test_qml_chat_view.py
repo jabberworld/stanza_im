@@ -112,6 +112,16 @@ widget.add_message(sender="Bob", body="hi", timestamp="12:00",
 app.processEvents()
 check("ChatWidget messages reach the QML model",
       widget._view._model.rowCount() == 1)
+check("ChatWidget edits update the QML row",
+      widget.edit_message_by_ref("m1", "edited")
+      and widget._view._model.row(0)["body"] == "edited"
+      and widget._view._model.row(0)["edited"] is True)
+check("ChatWidget reactions update the QML row",
+      widget.set_reactions("m1", [{"by": "Bob", "emojis": ["👍"]}])
+      and widget._view._model.row(0)["reactions"])
+check("ChatWidget retractions update the QML row",
+      widget.retract_message_by_ref("m1")
+      and widget._view._model.row(0)["retracted"] is True)
 widget.detach()
 widget.close()
 

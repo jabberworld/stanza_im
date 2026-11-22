@@ -280,6 +280,16 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def update_reactions(self, ref_id: str, reactions_html: str) -> None:
         return
 
+    def update_reactions_data(self, ref_id: str,
+                              reactions: list[dict]) -> bool:
+        return self._model.update_ref(str(ref_id or ""),
+                                      {"reactions": list(reactions or [])})
+
+    def update_message(self, ref_id: str, values: dict) -> bool:
+        """Replace a rendered row from a ChatWidget entry payload."""
+        row = self._row(values)
+        return self._model.update_ref(str(ref_id or ""), row)
+
     def replace_message_ref(self, ref_id: str, html_node: str) -> None:
         return
 
@@ -327,6 +337,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._call("scrollToIndex", int(index), True)
         if anchor_restore:
             self._anchor_restore_pending = False
+            self._scroll_suspended = False
+            self._apply_view_options()
             QtCore.QTimer.singleShot(
                 0, lambda ref=str(message_id): self.anchor_visible.emit(ref))
 
@@ -336,6 +348,9 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if index >= 0:
             self._call("scrollToIndex", int(index), True)
         if anchor_restore:
+            self._anchor_restore_pending = False
+            self._scroll_suspended = False
+            self._apply_view_options()
             QtCore.QTimer.singleShot(
                 0, lambda ref=str(timestamp): self.anchor_visible.emit(ref))
 
@@ -400,7 +415,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return list(self._visible_refs)
 
     def refresh_visible_refs(self) -> None:
-        self._bridge.settled.emit()
+        self._call("sendVisibleRefs")
+        self._bridge.viewportSettled.emit()
 
     def request_anchor_update(self) -> None:
         if not self.is_scrolled_up():
@@ -454,10 +470,24 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._set_property("reactionCount", self._reaction_count)
 
     def move_unread_separator(self, target_ref: str) -> None:
-        return
+        target = str(target_ref or "")
+        target_index = self._model.find_index(target) if target else -1
+        for index, row in enumerate(self._model.rows()):
+            wanted = (index == target_index)
+            if bool(row.get("unreadMarker")) != wanted:
+                ref = str(row.get("ref") or "")
+                if ref:
+                    self._model.update_ref(ref, {"unreadMarker": wanted})
 
     def clear_unread_separator(self) -> bool:
-        return False
+        changed = False
+        for row in self._model.rows():
+            if not row.get("unreadMarker"):
+                continue
+            ref = str(row.get("ref") or "")
+            if ref and self._model.update_ref(ref, {"unreadMarker": False}):
+                changed = True
+        return changed
 
     def flash_unread_separator(self) -> None:
         return
