@@ -67,6 +67,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._notes_enabled = False
         self._visible_refs: list[str] = []
         self._pending_anchor_ref = ""
+        self._last_seen_sig: tuple[str, str] = ("", "")
         self._last_scroll_fraction = 1.0
         self._scroll_suspended = False
         self._anchor_restore_pending = False
@@ -293,6 +294,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def clear(self) -> None:
         self._model.clear()
         self._visible_refs = []
+        self._last_seen_sig = ("", "")
         self._last_scroll_fraction = 0.0
 
     def update_reactions(self, ref_id: str, reactions_html: str) -> None:

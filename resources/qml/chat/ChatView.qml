@@ -304,9 +304,27 @@ Rectangle {
                             }
                         }
 
+                        Loader {
+                            id: inlineMedia
+                            active: !!(model.media && model.media.url
+                                && (model.media.kind === "video"
+                                    || model.media.kind === "audio"))
+                            source: "InlineMedia.qml"
+                            visible: status === Loader.Ready
+                            onLoaded: {
+                                item.mediaUrl = model.media.url
+                                item.mediaKind = model.media.kind
+                                item.poster = model.media.thumbnail || ""
+                                item.maxWidth = Math.min(root.width - 50, 260)
+                                item.maxHeight = Math.min(root.height - 80, 260)
+                            }
+                        }
+
                         Image {
                             visible: !!(model.media
-                                && model.media.thumbnail !== undefined)
+                                && model.media.thumbnail !== undefined
+                                && model.media.kind !== "video"
+                                && model.media.kind !== "audio")
                             width: Math.min(root.width - 50, 260)
                             height: Math.min(root.height - 80, 260)
                             source: model.media && model.media.thumbnail
@@ -321,8 +339,10 @@ Rectangle {
                         }
 
                         Text {
-                            visible: !!(model.media && !model.media.thumbnail
-                                && model.media.url)
+                            visible: !!(model.media && model.media.url
+                                && model.media.kind !== "video"
+                                && model.media.kind !== "audio"
+                                && !model.media.thumbnail)
                             width: parent.width
                             text: model.media
                                 ? ("📎 " + (model.media.name
