@@ -3393,6 +3393,11 @@ nicks of the same length never share one cached file. A path from the older
 naming scheme (e.g. a vCard cache entry) is copied to the current name by
 `include.avatars.ensure_avatar` when it is applied
 (`MainWindow._refresh_avatar`), so the sidebar and the chat agree on the file.
+Every avatar byte stream is decoded once before it is stored or turned into a
+data URI; a corrupt cached PNG/JPEG is removed, logged once as
+`AVATAR[invalid]`, and replaced by the placeholder instead of being decoded
+again for every message (which used to flood `libpng` errors and wedge the QML
+image reader).
 `VCardCache` metadata has a **3-day TTL**; its JSON write is deferred/coalesced
 (`put(..., defer=True)` + background `flush`) and PHOTO base64 is removed from
 the card/contact/event after the avatar file is saved. `xep_0153` advertises our vCard avatar hash in presence

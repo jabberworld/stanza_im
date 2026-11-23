@@ -17,7 +17,7 @@ os.environ["XDG_DATA_HOME"] = os.path.join(_SCRATCH, "data")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from stanza_im.app import _XmlRedactFilter  # noqa: E402
+from stanza_im.app import _BinaryResultFilter, _XmlRedactFilter  # noqa: E402
 from stanza_im.core import vcard_cache  # noqa: E402
 from stanza_im.core.vcard_cache import VCardCache  # noqa: E402
 from stanza_im.include import avatars  # noqa: E402
@@ -45,7 +45,10 @@ check("the flushed card can be reloaded",
       VCardCache(vc.path).get("bob@example.com", max_age=10**9)["fn"] == "Bob")
 
 # 2. identical avatar bytes are not rewritten --------------------------------
-raw = b"\x89PNG\r\n\x1a\nsame-avatar"
+import base64
+raw = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAA7EAAAOxAGV"
+    "Kw4bAAAAFklEQVQImWP8z8DAwMDAxMDAwMDAAAANHQEDDMfniQAAAABJRU5ErkJggg==")
 path = avatars.save_avatar("bob@example.com", raw)
 stamp = os.stat(path).st_mtime_ns
 time.sleep(0.02)
@@ -103,6 +106,13 @@ _XmlRedactFilter().filter(record)
 check("BINVAL is omitted from the diagnostic log",
       "<BINVAL>[omitted]</BINVAL>" in record.getMessage()
       and "AAAA" not in record.getMessage())
+
+binary = logging.LogRecord(
+    "qasync._QThreadWorker", logging.DEBUG, __file__, 1,
+    "Setting Future result: %s", (b"\xff" * 4096,), None)
+_BinaryResultFilter().filter(binary)
+check("qasync binary worker results are not written into the log",
+      binary.getMessage() == "Setting Future result: <binary 4096 bytes>")
 
 if FAILURES:
     print("FAILURES:", FAILURES)

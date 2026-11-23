@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import os
 import re
-import shutil
 from collections import OrderedDict
 
 from PyQt6 import QtCore, QtGui
 
 from stanza_im.include.constants import AVATARS_DIR
+
+logger = logging.getLogger(__name__)
 
 PLACEHOLDER_FILENAME = "_default.png"
 
@@ -28,6 +30,55 @@ _MISSING = object()
 # underscores; the digest keeps two such keys from sharing one file.
 _DIGEST_LEN = 10
 _PREFIX_MAX = 180
+_MAX_AVATAR_BYTES = 8 * 1024 * 1024
+_INVALID_PATHS: set[str] = set()
+_INVALID_LOGGED: set[str] = set()
+
+
+def _valid_image_bytes(raw: bytes) -> bool:
+    """Return True when *raw* is a complete, decodable image."""
+    raw = bytes(raw or b"")
+    if not raw or len(raw) > _MAX_AVATAR_BYTES:
+        return False
+    if image_mime(raw) == "application/octet-stream":
+        return False
+    try:
+        image = QtGui.QImage()
+        return bool(image.loadFromData(raw)) and not image.isNull()
+    except Exception:
+        return False
+
+
+def _mark_invalid(path: str) -> None:
+    path = str(path or "")
+    if not path:
+        return
+    _INVALID_PATHS.add(path)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    if path not in _INVALID_LOGGED:
+        _INVALID_LOGGED.add(path)
+        logger.warning("AVATAR[invalid] removed corrupt image %s", path)
+
+
+def _read_valid_image(path: str) -> bytes | None:
+    """Read *path* only when it still decodes as an image."""
+    path = str(path or "")
+    if not path:
+        return None
+    if path in _INVALID_PATHS:
+        return None
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    if _valid_image_bytes(raw):
+        return raw
+    _mark_invalid(path)
+    return None
 
 
 def _key(jid: str) -> str:
@@ -56,12 +107,15 @@ def avatar_path(jid: str) -> str:
 
 
 def has_avatar(jid: str) -> bool:
-    return os.path.exists(avatar_path(jid))
+    path = avatar_path(jid)
+    return os.path.isfile(path) and _read_valid_image(path) is not None
 
 
 def clear_cache() -> int:
     """Delete every cached avatar (keeps the generated placeholder)."""
     _URI_CACHE.clear()
+    _INVALID_PATHS.clear()
+    _INVALID_LOGGED.clear()
     removed = 0
     try:
         names = os.listdir(AVATARS_DIR)
@@ -91,17 +145,22 @@ def save_avatar(jid: str, raw: bytes) -> str:
     ensure_dirs()
     path = avatar_path(jid)
     raw = bytes(raw or b"")
+    if not _valid_image_bytes(raw):
+        logger.warning("AVATAR[invalid] ignored corrupt image for %s", jid)
+        return ""
     try:
         if (os.path.isfile(path)
                 and os.path.getsize(path) == len(raw)):
             with open(path, "rb") as fh:
                 if fh.read() == raw:
+                    _INVALID_PATHS.discard(path)
                     _URI_CACHE.pop(_key(jid), None)
                     return path
     except OSError:
         pass
     with open(path, "wb") as fh:
         fh.write(raw)
+    _INVALID_PATHS.discard(path)
     _URI_CACHE.pop(_key(jid), None)
     return path
 
@@ -117,15 +176,20 @@ def ensure_avatar(jid: str, path: str) -> str:
     canonical = avatar_path(jid)
     path = str(path or "")
     if path and os.path.isfile(path):
+        raw = _read_valid_image(path)
+        if raw is None:
+            return ""
         if os.path.abspath(path) != os.path.abspath(canonical):
-            if not os.path.isfile(canonical):
+            if (not os.path.isfile(canonical)
+                    or _read_valid_image(canonical) is None):
                 try:
-                    shutil.copyfile(path, canonical)
+                    with open(canonical, "wb") as fh:
+                        fh.write(raw)
                 except OSError:
                     return path
             _URI_CACHE.pop(_key(jid), None)
         return canonical
-    return canonical if os.path.isfile(canonical) else ""
+    return canonical if _read_valid_image(canonical) is not None else ""
 
 
 def rounded_avatar(pix: QtGui.QPixmap, size: int,
@@ -209,23 +273,24 @@ def avatar_data_uri(jid: str) -> str | None:
         _URI_CACHE.move_to_end(jid)
         return uri
     path = avatar_path(jid)
-    uri = None
-    if os.path.isfile(path):
-        with open(path, "rb") as fh:
-            uri = png_data_uri(fh.read())
+    raw = _read_valid_image(path)
+    uri = png_data_uri(raw) if raw else None
     _remember_uri(jid, uri)
     return uri
 
 
 def avatar_file_data_uri(path: str) -> str | None:
     """Return a data URI for an already resolved avatar cache path."""
-    if not path or not os.path.isfile(path):
-        return None
-    try:
-        with open(path, "rb") as fh:
-            return png_data_uri(fh.read())
-    except OSError:
-        return None
+    path = str(path or "")
+    key = "file:" + path
+    uri = _URI_CACHE.get(key, _MISSING)
+    if uri is not _MISSING:
+        _URI_CACHE.move_to_end(key)
+        return uri
+    raw = _read_valid_image(path)
+    uri = png_data_uri(raw) if raw else None
+    _remember_uri(key, uri)
+    return uri
 
 
 _VCARD_NS = "vcard-temp"

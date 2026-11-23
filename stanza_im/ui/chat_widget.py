@@ -2592,15 +2592,21 @@ class ChatWidget(QtWidgets.QWidget):
             # Avatars are not always PNG (vCards may carry JPEG/GIF/WebP); let
             # Qt detect the format, then re-encode the clipped variant as PNG.
             if not pix.loadFromData(base64.b64decode(payload)):
-                return uri
+                # A corrupt cached avatar must never be handed to QML again:
+                # every message would retry the same libpng failure.
+                fallback = default_avatar_uri()
+                self._rounded_avatar_cache[key] = fallback
+                return fallback
             rounded = rounded_avatar(pix, 64, self._avatar_radius)
             buffer = QtCore.QBuffer()
             buffer.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
             rounded.save(buffer, "PNG")
             result = ("data:image/png;base64,"
                       + base64.b64encode(bytes(buffer.data())).decode("ascii"))
-        except Exception:  # noqa: BLE001 - fall back to the original avatar
-            return uri
+        except Exception:  # noqa: BLE001 - never hand a broken URI to QML
+            fallback = default_avatar_uri()
+            self._rounded_avatar_cache[key] = fallback
+            return fallback
         if len(self._rounded_avatar_cache) >= self._ROUND_CACHE_MAX:
             self._rounded_avatar_cache.pop(
                 next(iter(self._rounded_avatar_cache)))

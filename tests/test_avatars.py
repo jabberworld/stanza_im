@@ -238,6 +238,26 @@ check("the cached avatars stay distinct",
       avatars_mod.avatar_data_uri(f"{room}/Мария")
       != avatars_mod.avatar_data_uri(f"{room}/Ольга"))
 
+# A corrupt cached PNG used to be decoded for every message; libpng then
+# emitted "invalid distance" / "bad header" repeatedly and could wedge the
+# QML image reader.  It must be rejected and removed once.
+bad_jid = f"{room}/Corrupt"
+bad_path = avatars_mod.avatar_path(bad_jid)
+avatars_mod.ensure_dirs()
+with open(bad_path, "wb") as fh:
+    fh.write(_PNG[:24] + b"\x00" * 8)
+check("a corrupt cached avatar is not reported as present",
+      avatars_mod.has_avatar(bad_jid) is False)
+check("a corrupt cached avatar is removed",
+      not os.path.isfile(bad_path))
+check("a corrupt cached avatar has no data URI",
+      avatars_mod.avatar_data_uri(bad_jid) is None)
+check("a corrupt avatar is not accepted when saved",
+      avatars_mod.save_avatar("bad@example.com", b"not-an-image") == ""
+      and not os.path.isfile(avatars_mod.avatar_path("bad@example.com")))
+check("a corrupt file is not migrated by ensure_avatar",
+      avatars_mod.ensure_avatar("bad@example.com", bad_path) == "")
+
 # ── old cache names are migrated to the current scheme ──────────
 legacy_nick = "Миграция"
 legacy_jid = f"{room}/{legacy_nick}"

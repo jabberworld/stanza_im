@@ -198,6 +198,29 @@ class _XmlRedactFilter(logging.Filter):
         return True
 
 
+class _BinaryResultFilter(logging.Filter):
+    """Keep qasync's worker-result debug output small.
+
+    ``qasync._QThreadWorker`` logs the whole worker result with ``%s``.  A
+    media-preview worker returning a JPEG therefore used to write a
+    multi-hundred-kilobyte binary blob into the log on every image.  The
+    result is irrelevant for diagnostics; log its size instead.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not str(record.name or "").startswith("qasync"):
+            return True
+        if not str(record.msg or "").startswith("Setting Future result:"):
+            return True
+        args = record.args if isinstance(record.args, tuple) else ()
+        for value in args:
+            if isinstance(value, (bytes, bytearray, memoryview)):
+                record.msg = "Setting Future result: <binary %d bytes>"
+                record.args = (len(bytes(value)),)
+                break
+        return True
+
+
 class _SlixmppNoiseFilter(logging.Filter):
     """Trim slixmpp's noisy records.
 
@@ -279,6 +302,12 @@ def configure_logging(debug: bool, xml_dump: bool,
         if isinstance(existing, _SlixmppNoiseFilter):
             root.removeFilter(existing)
     root.addFilter(_SlixmppNoiseFilter())
+    for name in ("qasync", "qasync._QThreadWorker"):
+        qlog = logging.getLogger(name)
+        for existing in list(qlog.filters):
+            if isinstance(existing, _BinaryResultFilter):
+                qlog.removeFilter(existing)
+        qlog.addFilter(_BinaryResultFilter())
 
 
 def get_event_loop() -> asyncio.AbstractEventLoop:
