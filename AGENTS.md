@@ -1383,9 +1383,13 @@ Messages are rendered as HTML/CSS using Adium-compatible chat skins from
 `resources/chatskins/`. An experimental QML backend
 (`ui/chat_view_qml.py`, `ui/chat_message_model.py`, `ui/chat_qml_bridge.py`,
 `resources/qml/chat/`) implements the same ChatView surface with a virtualized
-`ListView`; `chat.renderer = webengine|qml` selects it for new tabs. The QML
-backend is opt-in until feature parity is complete and keeps WebEngine as a
-fallback. A `QWebChannel` bridge (`_ChatBridge`) exposes Python
+`ListView`; `chat.renderer = webengine|qml` selects it for new tabs
+(Preferences → Chat → «Общие»). The QML backend is opt-in until feature parity
+is complete and keeps WebEngine as a fallback. Test it with
+`QT_QUICK_BACKEND=software QSG_RHI_BACKEND=software python3 tests/test_qml_chat_view.py`;
+switch the selector and reopen a tab (the setting is applied at tab creation).
+Known gaps before making it default: full OMEMO/`aesgcm` media gating, complete
+MUC context/moderation UX, prepared-cache parity and real memory/CPU benchmarks. A `QWebChannel` bridge (`_ChatBridge`) exposes Python
 methods to JavaScript for link clicks, file transfer buttons, etc.
 `ChatWidget._display_sender` renders an old 1:1 MAM row (whose stored `sender`
 is the bare JID) with the current roster name; MUC nicks are never rewritten.
@@ -4656,6 +4660,13 @@ it is missing (fresh clone, or the repository volume was not mounted into the
 new container) rebuild it from `.testenv/README.md` → *Rebuild*; `manifest.txt`
 lists the exact pinned versions (slixmpp 1.10.0, PyQt6 6.11.0, aiortc 1.15.0,
 …) and the `.deb` package names.
+
+`QtMultimedia` needs the bookworm codec libraries `libflac12`, `libvorbis0a`,
+`libvorbisenc2`, `libopus0`, `libogg0`, `libmpg123-0` and `libmp3lame0` in
+`.testenv/qtlibs` (already added). Debian 13 provides `libFLAC.so.14`, while
+the PyQt6 wheel requires `libFLAC.so.12`; use a compatible `libflac12` or a
+Trixie-built PyQt6/QtMultimedia. The vendored Python packages are CPython 3.11,
+so a Trixie host with Python 3.13 needs its own venv.
 
 `QtWebEngine` now loads (all deps present). Note the **test suite was written
 for the `QTextBrowser` fallback** in some places (`test_history_window`,
