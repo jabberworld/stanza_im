@@ -230,6 +230,15 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 str(media.get("url") or ""),
                 str(media.get("media_type") or "") or None) or "file"
         row["media"] = media
+        service = getattr(self._theme, "_media", None)
+        if service is not None and media.get("url"):
+            try:
+                service.markup(
+                    str(media.get("url") or ""), media,
+                    limit_mb=int(getattr(self._theme, "_media_limit_mb", 0)
+                                 or 0))
+            except Exception:
+                pass
         row["unreadMarker"] = bool(values.get("unreadMarker",
                                              values.get("unread_marker")))
         row["outgoing"] = bool(values.get("outgoing"))
