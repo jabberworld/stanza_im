@@ -358,7 +358,13 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return ""
 
     def set_quick_responses(self, active_refs) -> None:
-        return
+        refs = {str(ref) for ref in (active_refs or []) if ref}
+        for row in self._model.rows():
+            ref = str(row.get("quickResponseRef") or "")
+            active = bool(ref and ref in refs)
+            if bool(row.get("quickResponseActive")) != active:
+                if ref:
+                    self._model.update_ref(ref, {"quickResponseActive": active})
 
     # ── ChatView API: scroll / viewport ──────────────────────────
 

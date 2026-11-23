@@ -122,6 +122,8 @@ Rectangle {
             property var quickData: model.quickResponse
             property bool quickActive: model.quickResponseActive
             property string quickRef: model.quickResponseRef || ""
+            property string stableRef: model.replyAbleId || model.ref || ""
+            property var reactionsData: model.reactions || []
 
             Rectangle {
                 anchors.fill: parent
@@ -208,6 +210,13 @@ Rectangle {
                                 font.bold: true
                                 elide: Text.ElideRight
                                 width: Math.max(20, parent.width - timeText.width - 6)
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: root.mentionSenders && !model.outgoing
+                                    onClicked: chatBridge.openLink(
+                                        "stanza:mention:" + encodeURIComponent(
+                                            model.sender || ""))
+                                }
                             }
                             Text {
                                 id: timeText
@@ -254,20 +263,44 @@ Rectangle {
                             }
                         }
 
-                        Text {
-                            visible: !!(model.reactions
-                                && model.reactions.length > 0)
+                        Flow {
                             width: parent.width
-                            text: model.reactions
-                                ? model.reactions.map(function(r) {
-                                    return r.emoji + (r.count > 1
-                                        ? " " + r.count : "")
-                                  }).join("  ")
-                                : ""
-                            color: root.mutedColor
-                            font.family: root.fontFamily
-                            font.pixelSize: Math.max(8, root.fontSize - 1)
-                            elide: Text.ElideRight
+                            spacing: 4
+                            visible: row.reactionsData.length > 0
+                            Repeater {
+                                model: row.reactionsData
+                                delegate: Rectangle {
+                                    height: 20
+                                    radius: 10
+                                    width: chipText.implicitWidth + 10
+                                    color: modelData.mine
+                                        ? "#dbeafe" : "#f0f0f0"
+                                    Text {
+                                        id: chipText
+                                        anchors.centerIn: parent
+                                        text: modelData.emoji +
+                                            (modelData.count > 1
+                                                ? " " + modelData.count : "")
+                                        font.pixelSize: Math.max(8,
+                                            root.fontSize - 1)
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: {
+                                            var ref = encodeURIComponent(
+                                                row.stableRef || "")
+                                            var emoji = encodeURIComponent(
+                                                modelData.emoji || "")
+                                            chatBridge.openLink(
+                                                modelData.mine
+                                                    ? "stanza:unreact:" + ref +
+                                                      "/" + emoji
+                                                    : "stanza:react-like:" + ref +
+                                                      "/" + emoji)
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         Flow {
