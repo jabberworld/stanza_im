@@ -17,6 +17,7 @@ _ROLE_NAMES = (
     "body",
     "bodyHtml",
     "displayHtml",
+    "displayText",
     "time",
     "rawTime",
     "stanzaId",
@@ -138,6 +139,13 @@ class MessageListModel(QtCore.QAbstractListModel):
     def refAt(self, index: int) -> str:
         row = self.row(int(index))
         return str((row or {}).get("ref") or "")
+
+    @QtCore.pyqtSlot(int, result=str)
+    def displayTextAt(self, index: int) -> str:
+        row = self.row(int(index))
+        if not row:
+            return ""
+        return str(row.get("displayText") or row.get("body") or "")
 
     def find_index(self, ref: str) -> int:
         ref = str(ref or "")

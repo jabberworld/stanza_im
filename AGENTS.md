@@ -1392,9 +1392,15 @@ It mirrors the WebEngine typography (16 px body, 11 px sender, 9 px time), keeps
 the selectable `TextEdit` body for «В заметки», renders `/me` as an action row,
 uses local thumbnail files for cached images, exposes a vertical `ScrollBar`,
 and reports `visibleRefs`/`last_seen` so the jump button, partial-read state and
-anchor restore work. Known gaps before making it default: full OMEMO/`aesgcm`
-media gating, complete MUC context/moderation UX, prepared-cache parity and
-real memory/CPU benchmarks. A `QWebChannel` bridge (`_ChatBridge`) exposes Python
+anchor restore work. A shared QML selection controller tracks an anchor/focus
+`(row, character)` pair: visible rows are selected through `TextEdit.select()`,
+offscreen rows through `displayTextAt()`, so text can be selected across several
+messages and still reaches the context menu, Forward and «В заметки». The
+bottom is pinned with a tolerant `atBottom` (2 px) plus repeated
+`positionViewAtEnd` after delegate-height changes; hover actions sit before the
+timestamp in the header. Known gaps before making it default: full
+OMEMO/`aesgcm` media gating, complete MUC context/moderation UX,
+prepared-cache parity and real memory/CPU benchmarks. A `QWebChannel` bridge (`_ChatBridge`) exposes Python
 methods to JavaScript for link clicks, file transfer buttons, etc.
 `ChatWidget._display_sender` renders an old 1:1 MAM row (whose stored `sender`
 is the bare JID) with the current roster name; MUC nicks are never rewritten.

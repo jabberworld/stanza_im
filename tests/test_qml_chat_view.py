@@ -19,7 +19,7 @@ os.environ.setdefault("QSG_RHI_BACKEND", "software")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtWidgets
 
 from stanza_im.core.storage import Config
 from stanza_im.i18n import load as i18n_load
@@ -204,6 +204,30 @@ check("cached image previews expose a local file for QML",
       bool(pic_media.get("thumbnailFile"))
       and str(pic_media["thumbnailFile"]).startswith("file://"))
 media_view.deleteLater()
+app.processEvents()
+
+sel_view = QmlChatView(ChatThemeFactory())
+sel_view.resize(360, 240)
+sel_view.show()
+for index, body in enumerate(("one two", "three four", "five six")):
+    sel_view.add_message(
+        sender="Bob", body=body, timestamp="12:04",
+        direction="incoming", message_id="sel-%d" % index,
+        raw_timestamp="2026-11-22T12:04:%02dZ" % index)
+app.processEvents()
+root3 = sel_view.rootObject()
+sel_view._call("selectRange", 0, 0, 2, 4)
+selected = QtCore.QMetaObject.invokeMethod(
+    root3, "selectionText", QtCore.Q_RETURN_ARG(QtCore.QVariant))
+check("selection spans multiple message rows",
+      selected == "one two\nthree four\nfive")
+check("the model exposes plain text for offscreen selection",
+      sel_view._model.displayTextAt(1) == "three four")
+sel_view._call("clearSelection")
+check("selection can be cleared",
+      root3.property("selectionActive") is False)
+sel_view.shutdown()
+sel_view.deleteLater()
 app.processEvents()
 
 view2.shutdown()

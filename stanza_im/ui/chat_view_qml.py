@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 _QML_FILE = os.path.join(RESOURCES_DIR, "qml", "chat", "ChatView.qml")
 _ROLE_NAMES = (
     "kind", "sender", "senderColor", "body", "bodyHtml", "displayHtml",
-    "time", "rawTime", "stanzaId",
+    "displayText", "time", "rawTime", "stanzaId",
     "avatar", "direction", "isNext", "messageId", "replyAbleId",
     "replyAuthor", "replyQuote", "reactions", "edited", "retracted",
     "retractMarker", "retractReason", "retractBy", "encrypted", "media",
@@ -234,11 +234,13 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         row["bodyHtml"] = str(body_html or "")
         if action:
             from stanza_im.include.utils import escape_html
+            sender = str(row.get("sender") or "")
             row["displayHtml"] = (
-                "* %s %s" % (escape_html(str(row.get("sender") or "")),
-                             row["bodyHtml"]))
+                "* %s %s" % (escape_html(sender), row["bodyHtml"]))
+            row["displayText"] = "* %s %s" % (sender, body)
         else:
             row["displayHtml"] = row["bodyHtml"]
+            row["displayText"] = body
         row["time"] = str(values.get("time") or values.get("timestamp") or "")
         row["rawTime"] = str(values.get("rawTime")
                             or values.get("raw_timestamp") or "")
@@ -382,6 +384,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return
 
     def clear(self) -> None:
+        self._call("clearSelection")
         self._model.clear()
         self._visible_refs = []
         self._last_seen_sig = ("", "", "")

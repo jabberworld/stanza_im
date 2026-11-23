@@ -37,8 +37,11 @@ Rectangle {
     property real scrollFraction: list.contentHeight > list.height
         ? Math.max(0, Math.min(1, list.contentY /
             Math.max(1, list.contentHeight - list.height))) : 1
-    property bool atBottom: list.atYEnd
-    property bool scrolledUp: !list.atYEnd
+    property bool _stickBottom: false
+    property bool atBottom: _stickBottom || list.atYEnd
+        || list.contentHeight <= list.height
+        || (list.contentY + list.height >= list.contentHeight - 2)
+    property bool scrolledUp: !atBottom
     property int firstVisibleIndex: list.indexAt(1, list.contentY)
 
     property bool _nearTopHit: false
@@ -46,23 +49,38 @@ Rectangle {
     property bool _programmatic: false
     property int _preserveToken: 0
     property string _lastVisibleJson: ""
+    property bool selectionActive: false
+    property int selectionAnchorIndex: -1
+    property int selectionAnchorPos: 0
+    property int selectionFocusIndex: -1
+    property int selectionFocusPos: 0
+    property bool selectionMoved: false
+
+    function _pinBottom() {
+        if (!root._stickBottom || list.count === 0)
+            return
+        list.positionViewAtEnd()
+        if (list.contentHeight > list.height)
+            list.contentY = list.contentHeight - list.height
+    }
 
     function scrollToBottom() {
         if (list.count === 0)
             return
         root._preserveToken += 1
+        root._stickBottom = true
         root._programmatic = true
-        list.positionViewAtEnd()
+        root._pinBottom()
         Qt.callLater(function() {
+            root._pinBottom()
             root._programmatic = false
-            if (list.contentHeight > list.height)
-                list.contentY = list.contentHeight - list.height
             root.sendVisibleRefsNow()
         })
     }
 
     function scrollToFraction(fraction) {
         root._preserveToken += 1
+        root._stickBottom = false
         var f = Math.max(0, Math.min(1, Number(fraction) || 0))
         list.contentY = f * Math.max(0, list.contentHeight - list.height)
     }
@@ -79,6 +97,7 @@ Rectangle {
 
     function scrollToIndex(index, center) {
         root._preserveToken += 1
+        root._stickBottom = false
         var i = Number(index)
         if (isNaN(i) || i < 0 || i >= list.count)
             return
@@ -124,6 +143,172 @@ Rectangle {
         return media.thumbnailFile || media.thumbnail || ""
     }
 
+    function _textLength(index) {
+        var item = list.itemAtIndex(index)
+        if (item && item.bodyEditor)
+            return item.bodyEditor.length
+        return String(chatModel.displayTextAt(index)).length
+    }
+
+    function _selectionBounds() {
+        var firstIndex = root.selectionAnchorIndex
+        var firstPos = root.selectionAnchorPos
+        var lastIndex = root.selectionFocusIndex
+        var lastPos = root.selectionFocusPos
+        if (lastIndex < firstIndex
+                || (lastIndex === firstIndex && lastPos < firstPos)) {
+            var swapIndex = firstIndex
+            var swapPos = firstPos
+            firstIndex = lastIndex
+            firstPos = lastPos
+            lastIndex = swapIndex
+            lastPos = swapPos
+        }
+        return { firstIndex: firstIndex, firstPos: firstPos,
+                 lastIndex: lastIndex, lastPos: lastPos }
+    }
+
+    function _rangeForRow(index) {
+        if (!root.selectionActive)
+            return null
+        var bounds = root._selectionBounds()
+        if (index < bounds.firstIndex || index > bounds.lastIndex)
+            return null
+        var length = root._textLength(index)
+        var start = index === bounds.firstIndex ? bounds.firstPos : 0
+        var end = index === bounds.lastIndex ? bounds.lastPos : length
+        if (start > end) {
+            var swap = start
+            start = end
+            end = swap
+        }
+        return [Math.max(0, start), Math.min(length, end)]
+    }
+
+    function applySelectionToRow(item, index) {
+        if (!item || !item.bodyEditor)
+            return
+        var range = root._rangeForRow(index)
+        if (!range || range[1] <= range[0]) {
+            item.bodyEditor.deselect()
+            return
+        }
+        item.bodyEditor.select(range[0], range[1])
+    }
+
+    function applyVisibleSelection() {
+        if (!root.selectionActive)
+            return
+        for (var i = 0; i < list.count; i++) {
+            var item = list.itemAtIndex(i)
+            if (item)
+                root.applySelectionToRow(item, i)
+        }
+    }
+
+    function clearSelection() {
+        for (var i = 0; i < list.count; i++) {
+            var item = list.itemAtIndex(i)
+            if (item && item.bodyEditor)
+                item.bodyEditor.deselect()
+        }
+        root.selectionActive = false
+        root.selectionMoved = false
+        root.selectionAnchorIndex = -1
+        root.selectionFocusIndex = -1
+        root.selectionAnchorPos = 0
+        root.selectionFocusPos = 0
+    }
+
+    function beginSelection(index, editor, x, y) {
+        root.clearSelection()
+        root.selectionActive = true
+        root.selectionAnchorIndex = index
+        root.selectionFocusIndex = index
+        var pos = Math.max(0, Math.min(editor.length, editor.positionAt(x, y)))
+        root.selectionAnchorPos = pos
+        root.selectionFocusPos = pos
+        root.selectionMoved = false
+    }
+
+    function updateSelectionAt(x, y) {
+        if (!root.selectionActive)
+            return
+        var index = list.indexAt(x, y)
+        if (index < 0) {
+            if (y < 0)
+                index = 0
+            else if (y > list.contentHeight)
+                index = list.count - 1
+            else
+                return
+        }
+        if (index < 0 || index >= list.count)
+            return
+        var item = list.itemAtIndex(index)
+        var pos = 0
+        if (item && item.bodyEditor) {
+            var local = item.bodyEditor.mapFromItem(list.contentItem, x, y)
+            pos = Math.max(0, Math.min(item.bodyEditor.length,
+                item.bodyEditor.positionAt(local.x, local.y)))
+        } else {
+            pos = y < 0 ? 0 : root._textLength(index)
+        }
+        root.selectionFocusIndex = index
+        root.selectionFocusPos = pos
+        root.selectionMoved = root.selectionMoved
+            || index !== root.selectionAnchorIndex
+            || pos !== root.selectionAnchorPos
+        root.applyVisibleSelection()
+    }
+
+    function selectRange(firstIndex, firstPos, lastIndex, lastPos) {
+        root.clearSelection()
+        root.selectionActive = true
+        root.selectionAnchorIndex = firstIndex
+        root.selectionAnchorPos = firstPos
+        root.selectionFocusIndex = lastIndex
+        root.selectionFocusPos = lastPos
+        root.selectionMoved = firstIndex !== lastIndex
+            || firstPos !== lastPos
+        root.applyVisibleSelection()
+    }
+
+    function endSelection(editor, x, y) {
+        if (!root.selectionActive)
+            return
+        if (!root.selectionMoved) {
+            var link = editor.linkAt(x, y) || ""
+            root.clearSelection()
+            if (link)
+                chatBridge.openLink(link)
+            return
+        }
+        root.applyVisibleSelection()
+    }
+
+    function selectionText() {
+        if (!root.selectionActive)
+            return ""
+        var bounds = root._selectionBounds()
+        var parts = []
+        for (var i = bounds.firstIndex; i <= bounds.lastIndex; i++) {
+            var range = root._rangeForRow(i)
+            if (!range || range[1] <= range[0])
+                continue
+            var item = list.itemAtIndex(i)
+            var value = ""
+            if (item && item.bodyEditor)
+                value = item.bodyEditor.getText(range[0], range[1])
+            else
+                value = String(chatModel.displayTextAt(i))
+                    .substring(range[0], range[1])
+            if (value)
+                parts.push(value)
+        }
+        return parts.join("\n")
+    }
+
     function setScrollSuspended(value) {
         root.scrollSuspended = !!value
         if (root.scrollSuspended)
@@ -155,7 +340,8 @@ Rectangle {
         anchors.margins: 2
         anchors.rightMargin: 14
         clip: true
-        cacheBuffer: 180
+        cacheBuffer: 600
+        reuseItems: false
         model: chatModel
         spacing: 1
         boundsBehavior: Flickable.StopAtBounds
@@ -175,6 +361,10 @@ Rectangle {
             property string quickRef: model.quickResponseRef || ""
             property string stableRef: model.replyAbleId || model.ref || ""
             property var reactionsData: model.reactions || []
+            property alias bodyEditor: bodyEdit
+            property alias bodyMouse: bodySelect
+
+            Component.onCompleted: root.applySelectionToRow(row, index)
 
             Rectangle {
                 anchors.fill: parent
@@ -203,7 +393,8 @@ Rectangle {
                     chatBridge.messageContext(
                         model.replyAbleId || model.ref || "",
                         model.sender || "", model.time || "",
-                        bodyEdit.selectedText || model.body || "",
+                        root.selectionText() || bodyEdit.selectedText
+                            || model.body || "",
                         model.media && model.media.url
                             ? model.media.url : "",
                         link, p.x, p.y)
@@ -255,9 +446,7 @@ Rectangle {
 
                         Row {
                             id: headerRow
-                            width: Math.max(20, parent.width
-                                - (messageActions.visible
-                                    ? messageActions.width + 12 : 0))
+                            width: parent.width
                             spacing: 5
                             Text {
                                 id: senderText
@@ -270,14 +459,81 @@ Rectangle {
                                 font.bold: true
                                 elide: Text.ElideRight
                                 width: Math.max(20, headerRow.width
-                                    - timeText.width - 6)
+                                    - timeText.width - 6
+                                    - (messageActions.visible
+                                        ? messageActions.width + 8 : 0))
                                 MouseArea {
-                                    anchors.fill: parent
+                                    width: Math.min(senderText.contentWidth,
+                                        senderText.width)
+                                    height: senderText.height
                                     enabled: root.mentionSenders && !model.outgoing
+                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: chatBridge.openLink(
                                         "stanza:mention:" + encodeURIComponent(
                                             model.sender || ""))
                                 }
+                            }
+                            Row {
+                                id: messageActions
+                                visible: rowHover.containsMouse
+                                    && !model.unreadMarker
+                                    && model.kind !== "status"
+                                width: implicitWidth
+                                spacing: 5
+                                z: 2
+
+                                Text { text: "🙂"
+                                    font.family: root.emojiFontFamily
+                                    font.pixelSize: Math.max(
+                                        16, root.senderFontSize)
+                                    color: "#555"
+                                    MouseArea { anchors.fill: parent
+                                        onClicked: chatBridge.openLink(
+                                            "stanza:react:"
+                                            + encodeURIComponent(
+                                                model.replyAbleId
+                                                || model.ref)) } }
+                                Text { text: "↰"
+                                    font.pixelSize: Math.max(
+                                        16, root.senderFontSize)
+                                    color: "#555"
+                                    MouseArea { anchors.fill: parent
+                                        onClicked: chatBridge.openLink(
+                                            "stanza:reply:"
+                                            + encodeURIComponent(
+                                                model.replyAbleId
+                                                || model.ref) + "//"
+                                            + encodeURIComponent(
+                                                model.sender || "") + "/"
+                                            + encodeURIComponent(
+                                                model.body || "")) } }
+                                Text { visible: model.outgoing; text: "✎"
+                                    font.pixelSize: Math.max(
+                                        16, root.senderFontSize)
+                                    color: "#555"
+                                    MouseArea { anchors.fill: parent
+                                        onClicked: chatBridge.openLink(
+                                            "stanza:edit:"
+                                            + encodeURIComponent(
+                                                model.replyAbleId
+                                                || model.ref)) } }
+                                Text { visible: model.outgoing
+                                        || model.moderatable
+                                    text: "✕"
+                                    font.pixelSize: Math.max(
+                                        16, root.senderFontSize)
+                                    color: "#555"
+                                    MouseArea { anchors.fill: parent
+                                        onClicked: chatBridge.openLink(
+                                            model.outgoing
+                                                ? "stanza:delete:"
+                                                    + encodeURIComponent(
+                                                        model.replyAbleId
+                                                        || model.ref)
+                                                : "stanza:moderate:"
+                                                    + encodeURIComponent(
+                                                        model.replyAbleId
+                                                        || model.ref)) } }
                             }
                             Text {
                                 id: timeText
@@ -318,21 +574,81 @@ Rectangle {
                             wrapMode: TextEdit.Wrap
                             textFormat: TextEdit.RichText
                             readOnly: true
-                            selectByMouse: true
+                            selectByMouse: false
+                            persistentSelection: true
                             activeFocusOnPress: false
                             cursorVisible: false
                             onLinkActivated: function(link) {
                                 chatBridge.openLink(link)
                             }
-                            WheelHandler {
-                                onWheel: function(event) {
-                                    if (!event.angleDelta.y)
+
+                            MouseArea {
+                                id: bodySelect
+                                objectName: "bodySelect"
+                                anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton
+                                    | Qt.RightButton
+                                hoverEnabled: true
+                                cursorShape: Qt.IBeamCursor
+                                onPressed: function(mouse) {
+                                    if (mouse.button === Qt.RightButton) {
+                                        var p = mapToGlobal(
+                                            mouse.x, mouse.y)
+                                        var link = bodyEdit.linkAt(
+                                            mouse.x, mouse.y) || ""
+                                        chatBridge.messageContext(
+                                            model.replyAbleId
+                                                || model.ref || "",
+                                            model.sender || "",
+                                            model.time || "",
+                                            root.selectionText()
+                                                || model.body || "",
+                                            model.media
+                                                && model.media.url
+                                                ? model.media.url : "",
+                                            link, p.x, p.y)
                                         return
-                                    var maxY = Math.max(0, list.contentHeight
-                                        - list.height)
-                                    list.contentY = Math.max(0, Math.min(maxY,
-                                        list.contentY - event.angleDelta.y))
-                                    event.accepted = true
+                                    }
+                                    root.beginSelection(index, bodyEdit,
+                                        mouse.x, mouse.y)
+                                }
+                                onPositionChanged: function(mouse) {
+                                    if (!pressed || !(mouse.buttons
+                                            & Qt.LeftButton))
+                                        return
+                                    var point = mapToItem(
+                                        list.contentItem,
+                                        mouse.x, mouse.y)
+                                    if (point.y < 0) {
+                                        list.contentY = Math.max(
+                                            0, list.contentY - 18)
+                                    } else if (point.y > list.height) {
+                                        list.contentY = Math.min(
+                                            Math.max(0, list.contentHeight
+                                                - list.height),
+                                            list.contentY + 18)
+                                    }
+                                    root.updateSelectionAt(
+                                        point.x, point.y)
+                                }
+                                onReleased: function(mouse) {
+                                    if (mouse.button === Qt.LeftButton)
+                                        root.endSelection(bodyEdit,
+                                            mouse.x, mouse.y)
+                                }
+                                WheelHandler {
+                                    onWheel: function(event) {
+                                        if (!event.angleDelta.y)
+                                            return
+                                        var maxY = Math.max(0,
+                                            list.contentHeight
+                                            - list.height)
+                                        list.contentY = Math.max(0,
+                                            Math.min(maxY,
+                                                list.contentY
+                                                - event.angleDelta.y))
+                                        event.accepted = true
+                                    }
                                 }
                             }
                         }
@@ -495,55 +811,31 @@ Rectangle {
                 }
             }
 
-            Row {
-                id: messageActions
-                visible: rowHover.containsMouse && !model.unreadMarker
-                    && model.kind !== "status"
-                anchors.top: parent.top
-                anchors.right: parent.right
-                anchors.topMargin: 2
-                anchors.rightMargin: 4
-                width: implicitWidth
-                spacing: 5
-                z: 2
-
-                Text { text: "🙂"; font.family: root.emojiFontFamily
-                    font.pixelSize: 13; color: "#555"
-                    MouseArea { anchors.fill: parent
-                        onClicked: chatBridge.openLink(
-                            "stanza:react:" + encodeURIComponent(
-                                model.replyAbleId || model.ref)) } }
-                Text { text: "↰"; font.pixelSize: 13; color: "#555"
-                    MouseArea { anchors.fill: parent
-                        onClicked: chatBridge.openLink(
-                            "stanza:reply:" + encodeURIComponent(
-                                model.replyAbleId || model.ref) + "//" +
-                            encodeURIComponent(model.sender || "") + "/" +
-                            encodeURIComponent(model.body || "")) } }
-                Text { visible: model.outgoing; text: "✎"; font.pixelSize: 13
-                    color: "#555"
-                    MouseArea { anchors.fill: parent
-                        onClicked: chatBridge.openLink(
-                            "stanza:edit:" + encodeURIComponent(
-                                model.replyAbleId || model.ref)) } }
-                Text { visible: model.outgoing || model.moderatable
-                    text: "✕"; font.pixelSize: 13; color: "#555"
-                    MouseArea { anchors.fill: parent
-                        onClicked: chatBridge.openLink(
-                            model.outgoing
-                                ? "stanza:delete:" + encodeURIComponent(
-                                    model.replyAbleId || model.ref)
-                                : "stanza:moderate:" + encodeURIComponent(
-                                    model.replyAbleId || model.ref)) } }
-            }
         }
 
-        onContentHeightChanged: root.sendVisibleRefs()
-        onCountChanged: root.sendVisibleRefs()
+        onContentHeightChanged: {
+            if (root._stickBottom || root.atBottom)
+                Qt.callLater(root._pinBottom)
+            if (root.selectionActive)
+                root.applyVisibleSelection()
+            root.sendVisibleRefs()
+        }
+        onCountChanged: {
+            if (root.selectionActive)
+                root.applyVisibleSelection()
+            root.sendVisibleRefs()
+        }
 
         onContentYChanged: {
             if (root._programmatic)
                 return
+            var realBottom = list.atYEnd
+                || list.contentHeight <= list.height
+                || (contentY + list.height >= list.contentHeight - 2)
+            if (!realBottom)
+                root._stickBottom = false
+            if (root.selectionActive)
+                root.applyVisibleSelection()
             var near = contentY <= 24
             if (near && !root._nearTopHit && !root.scrollSuspended) {
                 root._nearTopHit = true
@@ -552,11 +844,13 @@ Rectangle {
                 root._nearTopHit = false
             }
             if (!root.scrollSuspended && !root.anchorRestorePending) {
-                var bottom = list.atYEnd
-                if (bottom && !root.bottomLocked && !root._bottomHit) {
-                    root._bottomHit = true
-                    chatBridge.atBottom()
-                } else if (!bottom) {
+                if (realBottom) {
+                    root._stickBottom = true
+                    if (!root.bottomLocked && !root._bottomHit) {
+                        root._bottomHit = true
+                        chatBridge.atBottom()
+                    }
+                } else {
                     root._bottomHit = false
                 }
             }
