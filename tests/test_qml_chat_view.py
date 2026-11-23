@@ -19,7 +19,7 @@ os.environ.setdefault("QSG_RHI_BACKEND", "software")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
 from stanza_im.core.storage import Config
 from stanza_im.i18n import load as i18n_load
@@ -228,6 +228,66 @@ check("selection can be cleared",
       root3.property("selectionActive") is False)
 sel_view.shutdown()
 sel_view.deleteLater()
+app.processEvents()
+
+scroll_view = QmlChatView(ChatThemeFactory())
+scroll_view.resize(500, 320)
+scroll_view.show()
+for index in range(40):
+    body = ("message %d " % index
+            + ("long text " * 18 if index % 6 == 0 else "short"))
+    scroll_view.add_message(
+        sender="Alice", body=body, timestamp="12:05",
+        direction="incoming", message_id="scroll-%d" % index,
+        raw_timestamp="2026-11-22T12:05:%02dZ" % index)
+app.processEvents()
+QtTest.QTest.qWait(200)
+scroll_root = scroll_view.rootObject()
+
+
+def _find_class(item, class_name):
+    if item.metaObject().className() == class_name:
+        return item
+    for child in item.childItems():
+        found = _find_class(child, class_name)
+        if found is not None:
+            return found
+    return None
+
+
+scroll_list = _find_class(scroll_root, "QQuickListView")
+heights = []
+positions = []
+for _ in range(8):
+    event = QtGui.QWheelEvent(
+        QtCore.QPointF(250, 150), QtCore.QPointF(250, 150),
+        QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
+        QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.Qt.ScrollPhase.ScrollUpdate, False)
+    QtWidgets.QApplication.sendEvent(scroll_view, event)
+    app.processEvents()
+    heights.append(float(scroll_list.property("contentHeight")))
+    positions.append(float(scroll_list.property("contentY")))
+check("wheel scrolling keeps the content height stable",
+      len(set(heights)) == 1)
+check("upward wheel scrolling does not jump back",
+      all(a <= b for a, b in zip(positions, positions[1:])))
+
+body_texts = []
+
+
+def _collect_body_text(item):
+    if item.metaObject().className() == "QQuickPre64TextEdit":
+        body_texts.append(str(item.property("text") or ""))
+    for child in item.childItems():
+        _collect_body_text(child)
+
+
+_collect_body_text(scroll_root)
+check("visible message bodies have text during scrolling",
+      body_texts and all(body_texts))
+scroll_view.shutdown()
+scroll_view.deleteLater()
 app.processEvents()
 
 view2.shutdown()

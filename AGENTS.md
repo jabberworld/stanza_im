@@ -1395,10 +1395,14 @@ and reports `visibleRefs`/`last_seen` so the jump button, partial-read state and
 anchor restore work. A shared QML selection controller tracks an anchor/focus
 `(row, character)` pair: visible rows are selected through `TextEdit.select()`,
 offscreen rows through `displayTextAt()`, so text can be selected across several
-messages and still reaches the context menu, Forward and «В заметки». The
-bottom is pinned with a tolerant `atBottom` (2 px) plus repeated
-`positionViewAtEnd` after delegate-height changes; hover actions sit before the
-timestamp in the header. Known gaps before making it default: full
+messages and still reaches the context menu, Forward and «В заметки». Delegate
+height is measured by a hidden `Text` mirror instead of `TextEdit.contentHeight`
+(which changes while delegates are virtualized) and the list keeps a large
+prefetch buffer, so scrolling does not rewrite `contentHeight` under the
+viewport. The bottom is pinned with a tolerant `atBottom` (2 px) plus repeated
+`positionViewAtEnd` after delegate-height changes; user movement clears the
+bottom-follow flag before a height change can pull the view back. Hover actions
+sit before the timestamp in the header. Known gaps before making it default: full
 OMEMO/`aesgcm` media gating, complete MUC context/moderation UX,
 prepared-cache parity and real memory/CPU benchmarks. A `QWebChannel` bridge (`_ChatBridge`) exposes Python
 methods to JavaScript for link clicks, file transfer buttons, etc.

@@ -47,6 +47,8 @@ Rectangle {
     property bool _nearTopHit: false
     property bool _bottomHit: false
     property bool _programmatic: false
+    property bool _pinning: false
+    property real _lastContentY: 0
     property int _preserveToken: 0
     property string _lastVisibleJson: ""
     property bool selectionActive: false
@@ -59,9 +61,11 @@ Rectangle {
     function _pinBottom() {
         if (!root._stickBottom || list.count === 0)
             return
+        root._pinning = true
         list.positionViewAtEnd()
         if (list.contentHeight > list.height)
             list.contentY = list.contentHeight - list.height
+        Qt.callLater(function() { root._pinning = false })
     }
 
     function scrollToBottom() {
@@ -340,7 +344,7 @@ Rectangle {
         anchors.margins: 2
         anchors.rightMargin: 14
         clip: true
-        cacheBuffer: 600
+        cacheBuffer: 20000
         reuseItems: false
         model: chatModel
         spacing: 1
@@ -561,11 +565,23 @@ Rectangle {
                             maximumLineCount: 2
                         }
 
+                        Text {
+                            id: bodyMeasure
+                            width: parent.width
+                            visible: false
+                            text: model.displayHtml || model.bodyHtml || ""
+                            font.family: root.bodyFontFamily
+                            font.pixelSize: root.bodyFontSize
+                            font.italic: model.kind === "action"
+                            wrapMode: Text.Wrap
+                            textFormat: Text.RichText
+                        }
+
                         TextEdit {
                             id: bodyEdit
                             objectName: "bodyEdit"
                             width: parent.width
-                            height: contentHeight
+                            height: Math.max(1, bodyMeasure.implicitHeight)
                             text: model.displayHtml || model.bodyHtml || ""
                             color: root.textColor
                             font.family: root.bodyFontFamily
@@ -813,8 +829,17 @@ Rectangle {
 
         }
 
+        onMovementStarted: {
+            if (!root._programmatic && !root._pinning)
+                root._stickBottom = false
+        }
+        onFlickStarted: {
+            if (!root._programmatic && !root._pinning)
+                root._stickBottom = false
+        }
+
         onContentHeightChanged: {
-            if (root._stickBottom || root.atBottom)
+            if (root._stickBottom)
                 Qt.callLater(root._pinBottom)
             if (root.selectionActive)
                 root.applyVisibleSelection()
@@ -827,13 +852,16 @@ Rectangle {
         }
 
         onContentYChanged: {
-            if (root._programmatic)
+            if (root._programmatic || root._pinning)
                 return
             var realBottom = list.atYEnd
                 || list.contentHeight <= list.height
                 || (contentY + list.height >= list.contentHeight - 2)
+            if (contentY < root._lastContentY)
+                root._stickBottom = false
             if (!realBottom)
                 root._stickBottom = false
+            root._lastContentY = contentY
             if (root.selectionActive)
                 root.applyVisibleSelection()
             var near = contentY <= 24
