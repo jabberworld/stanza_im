@@ -31,6 +31,7 @@ _ROLE_NAMES = (
     "retractMarker",
     "retractReason",
     "retractBy",
+    "moderatable",
     "encrypted",
     "media",
     "unreadMarker",

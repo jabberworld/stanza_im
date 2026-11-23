@@ -22,6 +22,7 @@ Rectangle {
     property int reactionCount: 0
     property string unreadLabel: "Unread messages"
     property string highlightRef: ""
+    property string typingText: ""
     property bool scrollSuspended: false
     property bool anchorRestorePending: false
     property bool bottomLocked: false
@@ -443,11 +444,15 @@ Rectangle {
                         onClicked: chatBridge.openLink(
                             "stanza:edit:" + encodeURIComponent(
                                 model.replyAbleId || model.ref)) } }
-                Text { text: "✕"; font.pixelSize: 13; color: "#555"
+                Text { visible: model.outgoing || model.moderatable
+                    text: "✕"; font.pixelSize: 13; color: "#555"
                     MouseArea { anchors.fill: parent
                         onClicked: chatBridge.openLink(
-                            "stanza:delete:" + encodeURIComponent(
-                                model.replyAbleId || model.ref)) } }
+                            model.outgoing
+                                ? "stanza:delete:" + encodeURIComponent(
+                                    model.replyAbleId || model.ref)
+                                : "stanza:moderate:" + encodeURIComponent(
+                                    model.replyAbleId || model.ref)) } }
             }
         }
 
@@ -481,6 +486,19 @@ Rectangle {
             root.sendVisibleRefs()
             chatBridge.settled()
         }
+    }
+
+    Text {
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 10
+        anchors.bottomMargin: 16
+        text: root.typingText
+        visible: !!root.typingText
+        color: root.mutedColor
+        font.family: root.fontFamily
+        font.pixelSize: Math.max(9, root.fontSize - 1)
+        z: 9
     }
 
     Row {

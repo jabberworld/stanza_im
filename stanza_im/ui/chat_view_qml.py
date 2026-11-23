@@ -211,6 +211,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                                   or values.get("retract_reason") or "")
         row["retractBy"] = str(values.get("retractBy")
                               or values.get("retract_by") or "")
+        row["moderatable"] = bool(values.get("moderatable"))
         row["encrypted"] = bool(values.get("encrypted"))
         media = dict(values.get("media") or {})
         if not media.get("url"):
@@ -349,7 +350,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                                {"readTitle": str(title or "")})
 
     def set_typing_indicator(self, text: str = "") -> None:
-        return
+        self._set_property("typingText", str(text or ""))
 
     def set_mds_throttle(self, seconds: int) -> None:
         return
