@@ -20,7 +20,8 @@ class ChatQmlBridge(QtCore.QObject):
     reactionClicked = QtCore.pyqtSignal()
     jumpClicked = QtCore.pyqtSignal()
     reactionAnchor = QtCore.pyqtSignal(int, int, int, int)
-    messageContextRequested = QtCore.pyqtSignal(str, str, str, str, str, int, int)
+    messageContextRequested = QtCore.pyqtSignal(
+        str, str, str, str, str, str, int, int)
     nearTop = QtCore.pyqtSignal()
     bottomReached = QtCore.pyqtSignal()
     scrollPositionChanged = QtCore.pyqtSignal(float, float, float)
@@ -80,12 +81,14 @@ class ChatQmlBridge(QtCore.QObject):
     def reactionBox(self, x: int, y: int, w: int, h: int) -> None:
         self.reactionAnchor.emit(int(x), int(y), int(w), int(h))
 
-    @QtCore.pyqtSlot(str, str, str, str, str, int, int)
+    @QtCore.pyqtSlot(str, str, str, str, str, str, int, int)
     def messageContext(self, ref: str, sender: str, time: str, body: str,
-                       media_url: str, x: int, y: int) -> None:
+                       media_url: str, link_url: str, x: int,
+                       y: int) -> None:
         self.messageContextRequested.emit(
             str(ref or ""), str(sender or ""), str(time or ""),
-            str(body or ""), str(media_url or ""), int(x), int(y))
+            str(body or ""), str(media_url or ""), str(link_url or ""),
+            int(x), int(y))
 
     @QtCore.pyqtSlot()
     def nearTopReached(self) -> None:

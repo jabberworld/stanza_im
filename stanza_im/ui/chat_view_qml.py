@@ -498,16 +498,52 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             return
         self._visible_refs = [str(value) for value in values if value]
 
+    @staticmethod
+    def _xmpp_menu_target(link_url: str):
+        from stanza_im.include.xmpp_uri import parse_xmpp_uri
+        if not str(link_url or "").lower().startswith("xmpp:"):
+            return None
+        parsed = parse_xmpp_uri(link_url)
+        if not parsed:
+            return None
+        jid = str(parsed.get("jid") or "")
+        if "@" not in jid:
+            return None
+        return jid, str(parsed.get("action") or "").lower()
+
     def _show_message_context(self, ref: str, sender: str, time: str,
-                              body: str, media_url: str, x: int,
-                              y: int) -> None:
+                              body: str, media_url: str, link_url: str,
+                              x: int, y: int) -> None:
         """Native context menu for a QML message row."""
         menu = QtWidgets.QMenu(self)
         text = str(body or "")
+        link = str(link_url or "")
         if text:
             menu.addAction(
                 tr("ctx_copy"),
                 lambda: QtWidgets.QApplication.clipboard().setText(text))
+        if link:
+            menu.addAction(
+                tr("media_copy_link"),
+                lambda u=link: QtWidgets.QApplication.clipboard().setText(u))
+            low = link.lower()
+            if low.startswith(("http://", "https://")):
+                menu.addAction(
+                    tr("ctx_open_link"),
+                    lambda u=link: QtGui.QDesktopServices.openUrl(
+                        QtCore.QUrl(u)))
+            else:
+                xmpp = self._xmpp_menu_target(link)
+                if xmpp is not None:
+                    jid, action = xmpp
+                    if action not in ("roster", "subscribe"):
+                        menu.addAction(
+                            tr("ctx_bookmark_add"),
+                            lambda j=jid: self.bookmark_requested.emit(j))
+                    if action != "join":
+                        menu.addAction(
+                            tr("ctx_add_contact_short"),
+                            lambda j=jid: self.add_contact_requested.emit(j))
         action_text = ("[%s] %s: %s" % (time, sender, text)).strip()
         if action_text:
             menu.addAction(tr("ctx_share"),

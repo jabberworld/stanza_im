@@ -148,13 +148,15 @@ Rectangle {
                 acceptedButtons: Qt.RightButton
                 onClicked: {
                     var p = mapToGlobal(mouse.x, mouse.y)
+                    var local = bodyEdit.mapFromItem(row, mouse.x, mouse.y)
+                    var link = bodyEdit.linkAt(local.x, local.y) || ""
                     chatBridge.messageContext(
                         model.replyAbleId || model.ref || "",
                         model.sender || "", model.time || "",
                         bodyEdit.selectedText || model.body || "",
                         model.media && model.media.url
                             ? model.media.url : "",
-                        p.x, p.y)
+                        link, p.x, p.y)
                 }
             }
 
