@@ -21,6 +21,7 @@ Rectangle {
     property int mentionCount: 0
     property int reactionCount: 0
     property string unreadLabel: "Unread messages"
+    property string highlightRef: ""
     property bool scrollSuspended: false
     property bool anchorRestorePending: false
     property bool bottomLocked: false
@@ -28,25 +29,40 @@ Rectangle {
         ? Math.max(0, Math.min(1, list.contentY /
             Math.max(1, list.contentHeight - list.height))) : 1
     property bool atBottom: list.atYEnd
+    property int firstVisibleIndex: list.indexAt(1, list.contentY)
 
     property bool _nearTopHit: false
     property bool _bottomHit: false
     property bool _programmatic: false
+    property int _preserveToken: 0
 
     function scrollToBottom() {
         if (list.count === 0)
             return
+        root._preserveToken += 1
         root._programmatic = true
         list.positionViewAtEnd()
         Qt.callLater(function() { root._programmatic = false })
     }
 
     function scrollToFraction(fraction) {
+        root._preserveToken += 1
         var f = Math.max(0, Math.min(1, Number(fraction) || 0))
         list.contentY = f * Math.max(0, list.contentHeight - list.height)
     }
 
+    function preserveAfterPrepend(count, firstIndex) {
+        var target = Math.max(0, Number(firstIndex) + Number(count))
+        var token = ++root._preserveToken
+        Qt.callLater(function() {
+            if (token !== root._preserveToken)
+                return
+            list.positionViewAtIndex(target, ListView.Beginning)
+        })
+    }
+
     function scrollToIndex(index, center) {
+        root._preserveToken += 1
         var i = Number(index)
         if (isNaN(i) || i < 0 || i >= list.count)
             return
@@ -109,8 +125,11 @@ Rectangle {
 
             Rectangle {
                 anchors.fill: parent
-                color: model.unreadMarker ? root.unreadColor : "transparent"
-                opacity: model.unreadMarker ? 0.55 : 0
+                color: model.unreadMarker ? root.unreadColor
+                    : (root.highlightRef && model.ref === root.highlightRef
+                        ? "#fff3cd" : "transparent")
+                opacity: (model.unreadMarker || (root.highlightRef
+                    && model.ref === root.highlightRef)) ? 0.55 : 0
             }
 
             MouseArea {

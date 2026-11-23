@@ -281,7 +281,17 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def prepend_messages(self, messages: list[dict],
                          keep_position: bool = True) -> None:
         rows = [self._row(entry) for entry in (messages or [])]
+        first = 0
+        if keep_position and self._root is not None:
+            try:
+                first = int(self._root.property("firstVisibleIndex") or 0)
+            except (TypeError, ValueError):
+                first = 0
         self._model.prepend(rows)
+        if keep_position:
+            QtCore.QTimer.singleShot(
+                0, lambda: self._call("preserveAfterPrepend",
+                                      len(rows), max(0, first)))
 
     def add_status(self, text: str, timestamp: str = "") -> None:
         self._model.append(self._row(
@@ -366,6 +376,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         row = self._model.row(index) or {}
         target = str(row.get("ref") or message_id or "")
         self._call("scrollToIndex", int(index), True)
+        if highlight and not anchor_restore:
+            self._flash_message(target)
         if anchor_restore:
             self._pending_anchor_ref = target
             self._anchor_restore_pending = True
@@ -378,6 +390,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         index = self._index_for_time(timestamp)
         if index >= 0:
             self._call("scrollToIndex", int(index), True)
+        if highlight and not anchor_restore:
+            self._flash_message(target)
         if anchor_restore:
             row = self._model.row(index) if index >= 0 else {}
             self._pending_anchor_ref = str((row or {}).get("ref")
@@ -569,7 +583,15 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return
 
     def highlight_message(self, message_id: str) -> None:
-        return
+        ref = str(message_id or "")
+        if not ref or self._root is None:
+            return
+        self._root.setProperty("highlightRef", ref)
+        QtCore.QTimer.singleShot(
+            1600, lambda: self._set_property("highlightRef", ""))
+
+    def _flash_message(self, message_id: str) -> None:
+        self.highlight_message(message_id)
 
     def set_notes_enabled(self, enabled: bool) -> None:
         self._notes_enabled = bool(enabled)
