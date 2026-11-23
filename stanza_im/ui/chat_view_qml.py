@@ -89,6 +89,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self.rootContext().setContextProperty("chatBridge", self._bridge)
         self.setSource(QtCore.QUrl.fromLocalFile(_QML_FILE))
         self._root = self.rootObject()
+        if self._root is None:
+            raise RuntimeError("QML chat view failed to load: %s" % _QML_FILE)
         self._apply_theme()
         self._apply_view_options()
 
@@ -673,6 +675,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             except Exception:
                 pass
         self._apply_theme()
+
+    def refresh_theme(self) -> None:
+        self._apply_theme()
+        self._apply_view_options()
 
 
 __all__ = ["QmlChatView"]

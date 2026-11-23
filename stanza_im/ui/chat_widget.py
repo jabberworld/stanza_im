@@ -5566,6 +5566,9 @@ class ChatWidget(QtWidgets.QWidget):
 
     def rerender_messages(self):
         """Re-render history and messages (e.g. preview settings changed)."""
+        refresh = getattr(self._view, "refresh_theme", None)
+        if callable(refresh):
+            refresh()
         self._render_all()
 
     def focus_input(self):

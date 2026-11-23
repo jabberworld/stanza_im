@@ -179,6 +179,9 @@ Rectangle {
                     font.italic: true
                     wrapMode: Text.Wrap
                     textFormat: Text.RichText
+                    onLinkActivated: function(link) {
+                        chatBridge.openLink(link)
+                    }
                 }
 
                 Row {
@@ -374,6 +377,13 @@ Rectangle {
                                 item.maxHeight = Math.min(root.height - 80, 260)
                             }
                         }
+                        Binding {
+                            target: inlineMedia.item
+                            property: "poster"
+                            value: model.media && model.media.thumbnail
+                                ? model.media.thumbnail : ""
+                            when: inlineMedia.status === Loader.Ready
+                        }
 
                         Image {
                             visible: !!(model.media
@@ -395,9 +405,10 @@ Rectangle {
 
                         Text {
                             visible: !!(model.media && model.media.url
-                                && model.media.kind !== "video"
-                                && model.media.kind !== "audio"
-                                && !model.media.thumbnail)
+                                && (!model.media.thumbnail
+                                    || ((model.media.kind === "video"
+                                         || model.media.kind === "audio")
+                                        && inlineMedia.status !== Loader.Ready)))
                             width: parent.width
                             text: model.media
                                 ? ("📎 " + (model.media.name
