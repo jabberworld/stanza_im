@@ -4,6 +4,7 @@ Run with:
     QT_QUICK_BACKEND=software QSG_RHI_BACKEND=software \
     QT_QPA_PLATFORM=offscreen python3 tests/test_qml_chat_view.py
 """
+import json
 import os
 import sys
 import tempfile
@@ -22,10 +23,12 @@ from PyQt6 import QtWidgets
 
 from stanza_im.core.storage import Config
 from stanza_im.i18n import load as i18n_load
+from stanza_im.include.media import MediaCache
 from stanza_im.ui.chat_themes import ChatThemeFactory
 from stanza_im.ui.chat_view_qml import QmlChatView
 from stanza_im.ui.chat_widget import ChatWidget
 from stanza_im.ui.chat_message_model import MessageListModel
+from stanza_im.ui.media_preview import MediaPreviewService
 
 i18n_load("en")
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
@@ -124,6 +127,88 @@ check("ChatWidget retractions update the QML row",
       and widget._view._model.row(0)["retracted"] is True)
 widget.detach()
 widget.close()
+
+# The QML renderer keeps WebEngine's CSS defaults: 16px body, 11px sender,
+# 9px timestamp.  The old 11px body made every chat look different.
+theme = ChatThemeFactory()
+view2 = QmlChatView(theme)
+view2.resize(520, 360)
+view2.show()
+app.processEvents()
+root2 = view2.rootObject()
+check("QML body default matches WebEngine",
+      root2.property("bodyFontSize") == 16
+      and root2.property("senderFontSize") == 11
+      and root2.property("timeFontSize") == 9)
+
+view2.add_message(
+    sender="Alice", body="/me waves", timestamp="12:00",
+    direction="outgoing", message_id="me1",
+    raw_timestamp="2026-11-22T12:00:00Z", outgoing=True)
+me_row = view2._model.row(0)
+check("/me renders as an action row",
+      me_row["kind"] == "action"
+      and me_row["body"] == "waves"
+      and me_row["displayHtml"].startswith("* Alice "))
+
+
+seen = []
+view2.last_seen_changed.connect(
+    lambda ref, ts, sid: seen.append((ref, ts, sid)))
+view2.add_message(
+    sender="Bob", body="second", timestamp="12:01",
+    direction="incoming", message_id="m2",
+    stanza_id="sid-2", raw_timestamp="2026-11-22T12:01:00Z")
+view2._on_visible_refs(json.dumps(["m2"]))
+check("visible refs report the bottom message as seen",
+      seen and seen[-1] == ("m2", "2026-11-22T12:01:00Z", "sid-2"))
+
+for index in range(20):
+    view2.add_message(
+        sender="Bob", body="filler %d" % index, timestamp="12:03",
+        direction="incoming", message_id="qf-%d" % index,
+        raw_timestamp="2026-11-22T12:03:%02dZ" % index)
+view2.resize(320, 200)
+app.processEvents()
+
+view2.set_unseen_target("me1")
+view2._jump_to_unseen_or_bottom()
+app.processEvents()
+check("the floating jump uses the first unseen target",
+      view2._model.find_index("me1") >= 0
+      and root2.property("atBottom") is False)
+view2.scroll_to_time("2026-11-22T12:03:05Z")
+check("a timestamp scroll does not raise",
+      view2._model.rowCount() == 22)
+view2.scroll_to_message("me1", anchor_restore=True)
+view2._on_visible_refs(json.dumps(["me1"]))
+check("a visible anchor clears the pending restore",
+      not view2.anchor_restore_pending()
+      and view2.is_scrolled_up() is True)
+
+cache = MediaCache(os.path.join(_SCRATCH, "media"))
+cache.store("https://example.com/pic.png",
+            thumb_bytes=b"\x89PNG\r\n\x1a\n",
+            mime="image/png", kind="image")
+media_theme = ChatThemeFactory()
+media_service = MediaPreviewService(cache)
+media_theme.set_media_preview(media_service, "images", 200)
+media_view = QmlChatView(media_theme)
+media_view.resize(320, 240)
+media_view.add_message(
+    sender="Bob", body="https://example.com/pic.png", timestamp="12:02",
+    direction="incoming", message_id="pic1",
+    raw_timestamp="2026-11-22T12:02:00Z")
+pic_media = media_view._model.row(0)["media"]
+check("cached image previews expose a local file for QML",
+      bool(pic_media.get("thumbnailFile"))
+      and str(pic_media["thumbnailFile"]).startswith("file://"))
+media_view.deleteLater()
+app.processEvents()
+
+view2.shutdown()
+view2.deleteLater()
+app.processEvents()
 
 model = MessageListModel()
 model.append({"ref": "a", "message_id": "a", "body": "one"})

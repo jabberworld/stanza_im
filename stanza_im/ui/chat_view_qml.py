@@ -8,6 +8,7 @@ Qt Widgets.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 
@@ -19,9 +20,12 @@ from stanza_im.ui.chat_message_model import MessageListModel
 from stanza_im.ui.chat_qml_bridge import ChatQmlBridge
 from stanza_im.ui.chat_themes import ChatThemeFactory
 
+logger = logging.getLogger(__name__)
+
 _QML_FILE = os.path.join(RESOURCES_DIR, "qml", "chat", "ChatView.qml")
 _ROLE_NAMES = (
-    "kind", "sender", "senderColor", "body", "bodyHtml", "time", "rawTime",
+    "kind", "sender", "senderColor", "body", "bodyHtml", "displayHtml",
+    "time", "rawTime", "stanzaId",
     "avatar", "direction", "isNext", "messageId", "replyAbleId",
     "replyAuthor", "replyQuote", "reactions", "edited", "retracted",
     "retractMarker", "retractReason", "retractBy", "encrypted", "media",
@@ -67,12 +71,15 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._notes_enabled = False
         self._visible_refs: list[str] = []
         self._pending_anchor_ref = ""
-        self._last_seen_sig: tuple[str, str] = ("", "")
+        self._pending_anchor_ts = ""
+        self._anchor_watchdog_token = 0
+        self._last_seen_sig: tuple[str, str, str] = ("", "", "")
         self._last_scroll_fraction = 1.0
         self._scroll_suspended = False
         self._anchor_restore_pending = False
         self._bottom_locked = False
         self._unread_count = 0
+        self._unseen_target = ""
         self._mention_count = 0
         self._reaction_count = 0
         self.highlight_nick = ""
@@ -109,7 +116,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.noteRequested.connect(self.note_requested)
         b.mentionClicked.connect(self.mention_jump_requested)
         b.reactionClicked.connect(self.reaction_jump_requested)
-        b.jumpClicked.connect(self.scroll_to_bottom)
+        b.jumpClicked.connect(self._jump_to_unseen_or_bottom)
         b.reactionAnchor.connect(self.reaction_anchor)
         b.messageContextRequested.connect(self._show_message_context)
         b.nearTop.connect(self.near_top)
@@ -132,9 +139,25 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         css = getattr(self._theme, "_current_variant_css", "") or ""
         for key, value in _VARIANT_COLOR_RE.findall(css):
             colors[key] = value
-        family = (getattr(self._theme, "_font_family", "") or "")
-        point = int(getattr(self._theme, "_font_size_pt", 0) or 0)
-        size = max(8, int(round((point or 11) * 1.34 * self._zoom)))
+        chat_family = (getattr(self._theme, "_font_family", "") or "")
+        chat_point = int(getattr(self._theme, "_font_size_pt", 0) or 0)
+        nick_family = (getattr(self._theme, "_nick_font_family", "") or "")
+        nick_point = int(getattr(self._theme, "_nick_font_size_pt", 0) or 0)
+        custom_body = bool(chat_family or chat_point)
+        body_family = ((chat_family or "sans-serif") if custom_body else "")
+        body_size = (self._px(chat_point or 13) if custom_body
+                     else self._px_default(16))
+        sender_family = nick_family or (body_family if custom_body
+                                        else "Helvetica")
+        sender_size = (self._px(nick_point) if nick_point
+                       else self._px_default(11))
+        time_family = body_family if custom_body else "Helvetica"
+        time_size = self._px_default(9)
+        try:
+            from stanza_im.ui.emoji_picker_dialog import emoji_font_family
+            emoji_family = emoji_font_family()
+        except Exception:
+            emoji_family = ""
         self._root.setProperty("backgroundColor", bg)
         self._root.setProperty("textColor", text)
         self._root.setProperty("mutedColor", muted)
@@ -145,8 +168,23 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                                getattr(self._theme, "_highlight_color",
                                        "#e53935"))
         self._root.setProperty("unreadLabel", tr("chat_unread_marker"))
-        self._root.setProperty("fontFamily", family)
-        self._root.setProperty("fontSize", size)
+        self._root.setProperty("bodyFontFamily", body_family)
+        self._root.setProperty("bodyFontSize", body_size)
+        self._root.setProperty("senderFontFamily", sender_family)
+        self._root.setProperty("senderFontSize", sender_size)
+        self._root.setProperty("timeFontFamily", time_family)
+        self._root.setProperty("timeFontSize", time_size)
+        self._root.setProperty("emojiFontFamily", emoji_family)
+        self._root.setProperty("fontFamily", body_family)
+        self._root.setProperty("fontSize", body_size)
+
+    def _px(self, points: float) -> int:
+        """Convert a CSS ``pt`` value to QML pixels, honouring chat zoom."""
+        return max(8, int(round(float(points) * (4.0 / 3.0) * self._zoom)))
+
+    def _px_default(self, pixels: float) -> int:
+        """Scale a WebEngine CSS pixel size by the chat zoom."""
+        return max(8, int(round(float(pixels) * self._zoom)))
 
     def _apply_view_options(self) -> None:
         if self._root is None:
@@ -182,14 +220,30 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def _row(self, values: dict, *, kind: str = "message") -> dict:
         row = {name: values.get(name) for name in _ROLE_NAMES}
         row["kind"] = values.get("kind") or kind
-        row["body"] = str(values.get("body") or "")
+        body = str(values.get("body") or "")
+        action = bool(body.startswith("/me ") and row["kind"] != "status")
+        if action:
+            row["kind"] = "action"
+            body = body[4:]
+            values = dict(values)
+            values["body"] = body
+        row["body"] = body
         body_html = values.get("bodyHtml") or values.get("body_html")
         if body_html is None:
             body_html = self._body_html(values)
         row["bodyHtml"] = str(body_html or "")
+        if action:
+            from stanza_im.include.utils import escape_html
+            row["displayHtml"] = (
+                "* %s %s" % (escape_html(str(row.get("sender") or "")),
+                             row["bodyHtml"]))
+        else:
+            row["displayHtml"] = row["bodyHtml"]
         row["time"] = str(values.get("time") or values.get("timestamp") or "")
         row["rawTime"] = str(values.get("rawTime")
                             or values.get("raw_timestamp") or "")
+        row["stanzaId"] = str(values.get("stanzaId")
+                             or values.get("stanza_id") or "")
         row["avatar"] = str(values.get("avatar")
                            or values.get("user_icon_path") or "")
         row["senderColor"] = str(values.get("senderColor")
@@ -231,16 +285,30 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             media["kind"] = media_mod.media_kind(
                 str(media.get("url") or ""),
                 str(media.get("media_type") or "") or None) or "file"
-        row["media"] = media
         service = getattr(self._theme, "_media", None)
         if service is not None and media.get("url"):
+            url = str(media.get("url") or "")
+            if media.get("kind") == "image":
+                try:
+                    uri = service.cached_thumb_uri(url)
+                    path = service.cache.thumb_path(url)
+                    if uri:
+                        media["thumbnail"] = uri
+                    if path:
+                        media["thumbnailFile"] = (
+                            QtCore.QUrl.fromLocalFile(path).toString())
+                    if not uri:
+                        service.request(url)
+                except Exception:
+                    pass
             try:
                 service.markup(
-                    str(media.get("url") or ""), media,
+                    url, media,
                     limit_mb=int(getattr(self._theme, "_media_limit_mb", 0)
                                  or 0))
             except Exception:
                 pass
+        row["media"] = media
         row["unreadMarker"] = bool(values.get("unreadMarker",
                                              values.get("unread_marker")))
         row["outgoing"] = bool(values.get("outgoing"))
@@ -316,7 +384,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def clear(self) -> None:
         self._model.clear()
         self._visible_refs = []
-        self._last_seen_sig = ("", "")
+        self._last_seen_sig = ("", "", "")
         self._last_scroll_fraction = 0.0
 
     def update_reactions(self, ref_id: str, reactions_html: str) -> None:
@@ -351,7 +419,17 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return
 
     def set_media_thumbnail(self, url: str, data_uri: str) -> None:
-        self._model.update_media(url, {"thumbnail": data_uri})
+        values = {"thumbnail": data_uri}
+        service = getattr(self._theme, "_media", None)
+        if service is not None:
+            try:
+                path = service.cache.thumb_path(url)
+                if path:
+                    values["thumbnailFile"] = (
+                        QtCore.QUrl.fromLocalFile(path).toString())
+            except Exception:
+                pass
+        self._model.update_media(url, values)
 
     def mark_message_delivered(self, message_id: str) -> None:
         self._model.update_ref(str(message_id or ""), {"delivered": True})
@@ -381,7 +459,9 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     # ── ChatView API: scroll / viewport ──────────────────────────
 
     def scroll_to_bottom(self) -> None:
+        self._cancel_anchor_state()
         self._call("scrollToBottom")
+        QtCore.QTimer.singleShot(0, lambda: self._call("sendVisibleRefsNow"))
 
     def scroll_to_message(self, message_id: str, highlight: bool = True,
                           timestamp: str = "", anchor_restore: bool = False,
@@ -398,25 +478,71 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             self._flash_message(target)
         if anchor_restore:
             self._pending_anchor_ref = target
+            self._pending_anchor_ts = str(timestamp
+                                          or row.get("rawTime") or "")
             self._anchor_restore_pending = True
             self._scroll_suspended = True
+            self._bottom_locked = True
             self._apply_view_options()
-            return
+            self._arm_anchor_watchdog()
+            QtCore.QTimer.singleShot(0, lambda: self._call("sendVisibleRefsNow"))
 
     def scroll_to_time(self, timestamp: str,
                        anchor_restore: bool = False) -> None:
-        index = self._index_for_time(timestamp)
+        stamp = str(timestamp or "")
+        index = self._index_for_time(stamp)
+        row = self._model.row(index) if index >= 0 else {}
+        target = str((row or {}).get("ref") or "")
         if index >= 0:
             self._call("scrollToIndex", int(index), True)
-        if highlight and not anchor_restore:
-            self._flash_message(target)
+            if not anchor_restore:
+                self._flash_message(target)
         if anchor_restore:
-            row = self._model.row(index) if index >= 0 else {}
-            self._pending_anchor_ref = str((row or {}).get("ref")
-                                           or timestamp)
+            self._pending_anchor_ref = target
+            self._pending_anchor_ts = stamp
             self._anchor_restore_pending = True
             self._scroll_suspended = True
+            self._bottom_locked = True
             self._apply_view_options()
+            self._arm_anchor_watchdog()
+            QtCore.QTimer.singleShot(0, lambda: self._call("sendVisibleRefsNow"))
+
+    def _cancel_anchor_state(self) -> None:
+        self._pending_anchor_ref = ""
+        self._pending_anchor_ts = ""
+        self._anchor_watchdog_token += 1
+        self._scroll_suspended = False
+        self._anchor_restore_pending = False
+        self._bottom_locked = False
+        self._apply_view_options()
+
+    def _arm_anchor_watchdog(self) -> None:
+        self._anchor_watchdog_token += 1
+        token = self._anchor_watchdog_token
+        QtCore.QTimer.singleShot(2500, lambda: self._anchor_timeout(token))
+
+    def _anchor_timeout(self, token: int) -> None:
+        if token != self._anchor_watchdog_token:
+            return
+        if not self._anchor_restore_pending:
+            return
+        logger.debug("QMLANCHOR[timeout] ref=%r ts=%r",
+                     self._pending_anchor_ref, self._pending_anchor_ts)
+        self._cancel_anchor_state()
+        self.anchor_scroll_failed.emit()
+        self.viewport_settled.emit()
+
+    def _finish_anchor_visible(self, ref: str = "") -> None:
+        target = str(ref or self._pending_anchor_ref or "")
+        self._pending_anchor_ref = ""
+        self._pending_anchor_ts = ""
+        self._anchor_watchdog_token += 1
+        self._scroll_suspended = False
+        self._anchor_restore_pending = False
+        self._bottom_locked = False
+        self._apply_view_options()
+        self.anchor_visible.emit(target)
+        self.viewport_settled.emit()
 
     def _index_for_time(self, timestamp: str) -> int:
         stamp = str(timestamp or "")
@@ -456,9 +582,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._apply_view_options()
 
     def cancel_anchor_restore(self) -> None:
-        self._scroll_suspended = False
-        self._anchor_restore_pending = False
-        self._apply_view_options()
+        self._cancel_anchor_state()
 
     def anchor_restore_pending(self) -> bool:
         return bool(self._anchor_restore_pending)
@@ -479,7 +603,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return list(self._visible_refs)
 
     def refresh_visible_refs(self) -> None:
-        self._call("sendVisibleRefs")
+        self._call("sendVisibleRefsNow")
         self._bridge.viewportSettled.emit()
 
     def request_anchor_update(self) -> None:
@@ -508,6 +632,49 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if not isinstance(values, list):
             return
         self._visible_refs = [str(value) for value in values if value]
+        if self._anchor_restore_pending and self._anchor_matches(values):
+            self._finish_anchor_visible()
+            return
+        if self._scroll_suspended or self._anchor_restore_pending:
+            return
+        row = self._last_visible_row(values)
+        if not row:
+            return
+        ref = str(row.get("ref") or "")
+        ts = str(row.get("rawTime") or "")
+        sid = str(row.get("stanzaId") or "")
+        signature = (ref, ts, sid)
+        if not (ref or ts or sid) or signature == self._last_seen_sig:
+            return
+        self._last_seen_sig = signature
+        logger.debug("QMLSEEN[emit] ref=%r ts=%r sid=%r", ref, ts, sid)
+        self.last_seen_changed.emit(ref, ts, sid)
+
+    def _anchor_matches(self, values: list) -> bool:
+        ref = str(self._pending_anchor_ref or "")
+        if ref and any(str(value) == ref for value in values):
+            return True
+        stamp = str(self._pending_anchor_ts or "")
+        if not stamp:
+            return False
+        for value in values:
+            index = self._model.find_index(str(value))
+            row = self._model.row(index) if index >= 0 else None
+            if row and str(row.get("rawTime") or "") == stamp:
+                return True
+        return False
+
+    def _last_visible_row(self, values: list) -> dict | None:
+        for value in reversed(values):
+            index = self._model.find_index(str(value))
+            if index < 0:
+                continue
+            row = self._model.row(index) or {}
+            if row.get("kind") == "status":
+                continue
+            if row:
+                return row
+        return None
 
     @staticmethod
     def _xmpp_menu_target(link_url: str):
@@ -597,10 +764,26 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._set_property("unseenCount", self._unread_count)
 
     def set_unseen_target(self, target_id: str) -> None:
-        return
+        self._unseen_target = str(target_id or "")
 
     def seed_unseen(self, count: int, target_id: str = "") -> None:
         self._unread_count = max(0, int(count or 0))
+        self.set_unseen_target(target_id)
+        self._set_property("unseenCount", self._unread_count)
+
+    def _jump_to_unseen_or_bottom(self) -> None:
+        self._cancel_anchor_state()
+        target = str(self._unseen_target or "")
+        self._unseen_target = ""
+        index = self._model.find_index(target) if target else -1
+        if index >= 0:
+            self._call("scrollToIndex", int(index), True)
+            row = self._model.row(index) or {}
+            self._flash_message(str(row.get("ref") or target))
+            QtCore.QTimer.singleShot(
+                0, lambda: self._call("sendVisibleRefsNow"))
+            return
+        self.scroll_to_bottom()
 
     def note_new_message(self, message_id: str = "") -> None:
         self._unread_count += 1

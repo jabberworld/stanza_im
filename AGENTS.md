@@ -1388,8 +1388,13 @@ Messages are rendered as HTML/CSS using Adium-compatible chat skins from
 is complete and keeps WebEngine as a fallback. Test it with
 `QT_QUICK_BACKEND=software QSG_RHI_BACKEND=software python3 tests/test_qml_chat_view.py`;
 switch the selector and reopen a tab (the setting is applied at tab creation).
-Known gaps before making it default: full OMEMO/`aesgcm` media gating, complete
-MUC context/moderation UX, prepared-cache parity and real memory/CPU benchmarks. A `QWebChannel` bridge (`_ChatBridge`) exposes Python
+It mirrors the WebEngine typography (16 px body, 11 px sender, 9 px time), keeps
+the selectable `TextEdit` body for «В заметки», renders `/me` as an action row,
+uses local thumbnail files for cached images, exposes a vertical `ScrollBar`,
+and reports `visibleRefs`/`last_seen` so the jump button, partial-read state and
+anchor restore work. Known gaps before making it default: full OMEMO/`aesgcm`
+media gating, complete MUC context/moderation UX, prepared-cache parity and
+real memory/CPU benchmarks. A `QWebChannel` bridge (`_ChatBridge`) exposes Python
 methods to JavaScript for link clicks, file transfer buttons, etc.
 `ChatWidget._display_sender` renders an old 1:1 MAM row (whose stored `sender`
 is the bare JID) with the current roster name; MUC nicks are never rewritten.

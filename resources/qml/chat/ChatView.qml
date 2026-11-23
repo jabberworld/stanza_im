@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 
 Rectangle {
     id: root
@@ -13,7 +14,14 @@ Rectangle {
     property color highlightColor: "#e53935"
     property color unreadColor: "#dbeafe"
     property string fontFamily: ""
-    property int fontSize: 11
+    property int fontSize: 16
+    property string bodyFontFamily: fontFamily
+    property int bodyFontSize: fontSize
+    property string senderFontFamily: "Helvetica"
+    property int senderFontSize: 11
+    property string timeFontFamily: "Helvetica"
+    property int timeFontSize: 9
+    property string emojiFontFamily: ""
     property int avatarRadius: 20
     property bool notesEnabled: false
     property bool mentionSenders: false
@@ -30,12 +38,14 @@ Rectangle {
         ? Math.max(0, Math.min(1, list.contentY /
             Math.max(1, list.contentHeight - list.height))) : 1
     property bool atBottom: list.atYEnd
+    property bool scrolledUp: !list.atYEnd
     property int firstVisibleIndex: list.indexAt(1, list.contentY)
 
     property bool _nearTopHit: false
     property bool _bottomHit: false
     property bool _programmatic: false
     property int _preserveToken: 0
+    property string _lastVisibleJson: ""
 
     function scrollToBottom() {
         if (list.count === 0)
@@ -43,7 +53,12 @@ Rectangle {
         root._preserveToken += 1
         root._programmatic = true
         list.positionViewAtEnd()
-        Qt.callLater(function() { root._programmatic = false })
+        Qt.callLater(function() {
+            root._programmatic = false
+            if (list.contentHeight > list.height)
+                list.contentY = list.contentHeight - list.height
+            root.sendVisibleRefsNow()
+        })
     }
 
     function scrollToFraction(fraction) {
@@ -68,9 +83,10 @@ Rectangle {
         if (isNaN(i) || i < 0 || i >= list.count)
             return
         list.positionViewAtIndex(i, center ? ListView.Center : ListView.Beginning)
+        Qt.callLater(root.sendVisibleRefsNow)
     }
 
-    function sendVisibleRefs() {
+    function _collectVisibleRefs() {
         var refs = []
         var first = list.indexAt(1, list.contentY)
         if (first < 0)
@@ -85,7 +101,27 @@ Rectangle {
             if (top + item.height > list.contentY)
                 refs.push(chatModel.refAt(i))
         }
-        chatBridge.visibleRefs(JSON.stringify(refs))
+        return refs
+    }
+
+    function sendVisibleRefs() {
+        visibleTimer.restart()
+    }
+
+    function sendVisibleRefsNow() {
+        visibleTimer.stop()
+        var refs = _collectVisibleRefs()
+        var encoded = JSON.stringify(refs)
+        if (encoded !== root._lastVisibleJson || root.anchorRestorePending) {
+            root._lastVisibleJson = encoded
+            chatBridge.visibleRefs(encoded)
+        }
+    }
+
+    function _mediaThumb(media) {
+        if (!media)
+            return ""
+        return media.thumbnailFile || media.thumbnail || ""
     }
 
     function setScrollSuspended(value) {
@@ -106,15 +142,29 @@ Rectangle {
         root.bottomLocked = false
     }
 
+    Timer {
+        id: visibleTimer
+        interval: 80
+        repeat: false
+        onTriggered: root.sendVisibleRefsNow()
+    }
+
     ListView {
         id: list
         anchors.fill: parent
         anchors.margins: 2
+        anchors.rightMargin: 14
         clip: true
-        cacheBuffer: 600
+        cacheBuffer: 180
         model: chatModel
         spacing: 1
         boundsBehavior: Flickable.StopAtBounds
+
+        ScrollBar.vertical: ScrollBar {
+            id: verticalScrollBar
+            policy: ScrollBar.AsNeeded
+            width: 10
+        }
 
         delegate: Item {
             id: row
@@ -174,8 +224,8 @@ Rectangle {
                         ? root.unreadLabel
                         : (model.kind === "status" ? model.bodyHtml : "")
                     color: root.mutedColor
-                    font.family: root.fontFamily
-                    font.pixelSize: Math.max(9, root.fontSize - 1)
+                    font.family: root.bodyFontFamily
+                    font.pixelSize: Math.max(9, root.senderFontSize)
                     font.italic: true
                     wrapMode: Text.Wrap
                     textFormat: Text.RichText
@@ -204,18 +254,23 @@ Rectangle {
                         spacing: 1
 
                         Row {
-                            width: parent.width
+                            id: headerRow
+                            width: Math.max(20, parent.width
+                                - (messageActions.visible
+                                    ? messageActions.width + 12 : 0))
                             spacing: 5
                             Text {
+                                id: senderText
                                 text: model.sender || ""
                                 color: model.outgoing
                                     ? root.outgoingColor
                                     : (model.senderColor || root.incomingColor)
-                                font.family: root.fontFamily
-                                font.pixelSize: Math.max(9, root.fontSize - 1)
+                                font.family: root.senderFontFamily
+                                font.pixelSize: Math.max(9, root.senderFontSize)
                                 font.bold: true
                                 elide: Text.ElideRight
-                                width: Math.max(20, parent.width - timeText.width - 6)
+                                width: Math.max(20, headerRow.width
+                                    - timeText.width - 6)
                                 MouseArea {
                                     anchors.fill: parent
                                     enabled: root.mentionSenders && !model.outgoing
@@ -228,8 +283,8 @@ Rectangle {
                                 id: timeText
                                 text: model.time || ""
                                 color: root.mutedColor
-                                font.family: root.fontFamily
-                                font.pixelSize: Math.max(8, root.fontSize - 2)
+                                font.family: root.timeFontFamily
+                                font.pixelSize: Math.max(8, root.timeFontSize)
                             }
                         }
 
@@ -243,8 +298,8 @@ Rectangle {
                                     ? ": " + model.replyQuote.snippet : ""))
                                 : ""
                             color: root.mutedColor
-                            font.family: root.fontFamily
-                            font.pixelSize: Math.max(8, root.fontSize - 2)
+                            font.family: root.timeFontFamily
+                            font.pixelSize: Math.max(8, root.timeFontSize)
                             wrapMode: Text.Wrap
                             elide: Text.ElideRight
                             maximumLineCount: 2
@@ -252,20 +307,33 @@ Rectangle {
 
                         TextEdit {
                             id: bodyEdit
+                            objectName: "bodyEdit"
                             width: parent.width
                             height: contentHeight
-                            text: model.bodyHtml || ""
-                            color: model.outgoing
-                                ? root.outgoingColor : root.textColor
-                            font.family: root.fontFamily
-                            font.pixelSize: root.fontSize
+                            text: model.displayHtml || model.bodyHtml || ""
+                            color: root.textColor
+                            font.family: root.bodyFontFamily
+                            font.pixelSize: root.bodyFontSize
+                            font.italic: model.kind === "action"
                             wrapMode: TextEdit.Wrap
                             textFormat: TextEdit.RichText
                             readOnly: true
                             selectByMouse: true
                             activeFocusOnPress: false
+                            cursorVisible: false
                             onLinkActivated: function(link) {
                                 chatBridge.openLink(link)
+                            }
+                            WheelHandler {
+                                onWheel: function(event) {
+                                    if (!event.angleDelta.y)
+                                        return
+                                    var maxY = Math.max(0, list.contentHeight
+                                        - list.height)
+                                    list.contentY = Math.max(0, Math.min(maxY,
+                                        list.contentY - event.angleDelta.y))
+                                    event.accepted = true
+                                }
                             }
                         }
 
@@ -287,8 +355,9 @@ Rectangle {
                                         text: modelData.emoji +
                                             (modelData.count > 1
                                                 ? " " + modelData.count : "")
-                                        font.pixelSize: Math.max(8,
-                                            root.fontSize - 1)
+                                        font.family: root.emojiFontFamily
+                                        font.pixelSize: Math.max(9,
+                                            root.senderFontSize)
                                     }
                                     MouseArea {
                                         anchors.fill: parent
@@ -372,7 +441,7 @@ Rectangle {
                             onLoaded: {
                                 item.mediaUrl = model.media.url
                                 item.mediaKind = model.media.kind
-                                item.poster = model.media.thumbnail || ""
+                                item.poster = root._mediaThumb(model.media)
                                 item.maxWidth = Math.min(root.width - 50, 260)
                                 item.maxHeight = Math.min(root.height - 80, 260)
                             }
@@ -380,20 +449,18 @@ Rectangle {
                         Binding {
                             target: inlineMedia.item
                             property: "poster"
-                            value: model.media && model.media.thumbnail
-                                ? model.media.thumbnail : ""
+                            value: root._mediaThumb(model.media)
                             when: inlineMedia.status === Loader.Ready
                         }
 
                         Image {
                             visible: !!(model.media
-                                && model.media.thumbnail !== undefined
+                                && root._mediaThumb(model.media)
                                 && model.media.kind !== "video"
                                 && model.media.kind !== "audio")
                             width: Math.min(root.width - 50, 260)
                             height: Math.min(root.height - 80, 260)
-                            source: model.media && model.media.thumbnail
-                                ? model.media.thumbnail : ""
+                            source: root._mediaThumb(model.media)
                             fillMode: Image.PreserveAspectFit
                             asynchronous: true
                             MouseArea {
@@ -405,7 +472,7 @@ Rectangle {
 
                         Text {
                             visible: !!(model.media && model.media.url
-                                && (!model.media.thumbnail
+                                && (!root._mediaThumb(model.media)
                                     || ((model.media.kind === "video"
                                          || model.media.kind === "audio")
                                         && inlineMedia.status !== Loader.Ready)))
@@ -414,8 +481,8 @@ Rectangle {
                                 ? ("📎 " + (model.media.name
                                     || model.media.url || "")) : ""
                             color: root.mutedColor
-                            font.family: root.fontFamily
-                            font.pixelSize: Math.max(8, root.fontSize - 1)
+                            font.family: root.timeFontFamily
+                            font.pixelSize: Math.max(8, root.timeFontSize)
                             elide: Text.ElideRight
                             MouseArea {
                                 anchors.fill: parent
@@ -436,10 +503,12 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.topMargin: 2
                 anchors.rightMargin: 4
+                width: implicitWidth
                 spacing: 5
                 z: 2
 
-                Text { text: "🙂"; font.pixelSize: 13; color: "#555"
+                Text { text: "🙂"; font.family: root.emojiFontFamily
+                    font.pixelSize: 13; color: "#555"
                     MouseArea { anchors.fill: parent
                         onClicked: chatBridge.openLink(
                             "stanza:react:" + encodeURIComponent(
@@ -496,7 +565,7 @@ Rectangle {
         }
 
         Component.onCompleted: {
-            root.sendVisibleRefs()
+            root.sendVisibleRefsNow()
             chatBridge.settled()
         }
     }
@@ -509,8 +578,8 @@ Rectangle {
         text: root.typingText
         visible: !!root.typingText
         color: root.mutedColor
-        font.family: root.fontFamily
-        font.pixelSize: Math.max(9, root.fontSize - 1)
+        font.family: root.bodyFontFamily
+        font.pixelSize: Math.max(9, root.senderFontSize)
         z: 9
     }
 
@@ -534,14 +603,19 @@ Rectangle {
         }
 
         Rectangle {
-            visible: root.unseenCount > 0
+            visible: root.unseenCount > 0 || root.scrolledUp
             width: Math.max(34, jumpText.implicitWidth + 12)
             height: 34
             radius: 17
             color: "#ececec"
             Text { id: jumpText; anchors.centerIn: parent
-                text: "▼" + (root.unseenCount > 99 ? " 99+" : " " + root.unseenCount)
-                color: "#555"; font.pixelSize: 16 }
+                text: root.unseenCount > 0
+                    ? ("▼" + (root.unseenCount > 99
+                        ? " 99+" : " " + root.unseenCount))
+                    : "▼"
+                color: "#555"
+                font.family: root.emojiFontFamily
+                font.pixelSize: 16 }
             MouseArea { anchors.fill: parent; onClicked: chatBridge.jumpClickedRequest() }
         }
 
@@ -553,7 +627,9 @@ Rectangle {
             color: "#ececec"
             Text { id: reactionText; anchors.centerIn: parent
                 text: "♥" + (root.reactionCount > 99 ? " 99+" : " " + root.reactionCount)
-                color: "#c0392b"; font.pixelSize: 16 }
+                color: "#c0392b"
+                font.family: root.emojiFontFamily
+                font.pixelSize: 16 }
             MouseArea { anchors.fill: parent; onClicked: chatBridge.reaction() }
         }
     }
