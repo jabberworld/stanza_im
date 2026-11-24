@@ -215,6 +215,11 @@ check("QML rich text does not inline the media thumbnail a second time",
 check("the QML media card still carries the thumbnail file",
       "example.com" in pic_row["bodyHtml"]
       and bool(pic_media.get("thumbnailFile")))
+chat_qml = open(os.path.join(_ROOT, "resources/qml/chat/ChatView.qml"),
+                encoding="utf-8").read()
+check("selection auto-scroll compares the viewport, not content coordinates",
+      "var viewPoint = mapToItem(" in chat_qml
+      and "list, mouse.x, mouse.y" in chat_qml)
 media_view.add_message(
     sender="Bob", body="https://example.com/video.mp4", timestamp="12:03",
     direction="incoming", message_id="vid1",

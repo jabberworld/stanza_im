@@ -355,8 +355,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if logger.isEnabledFor(logging.DEBUG):
             media = row.get("media") or {}
             logger.debug(
-                "QMLROW ref=%s sender=%s avatar=%s thumb=%s thumbfile=%s",
-                row["ref"], row["sender"],
+                "QMLROW ref=%s sender=%s raw=%s avatar=%s thumb=%s thumbfile=%s",
+                row["ref"], row["sender"], row.get("rawTime") or "",
                 _image_source_debug(row.get("avatar")),
                 _image_source_debug(media.get("thumbnail")),
                 _image_source_debug(media.get("thumbnailFile")))

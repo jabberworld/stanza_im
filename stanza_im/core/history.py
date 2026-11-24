@@ -403,6 +403,18 @@ def _entry_key(entry: dict) -> tuple:
             entry.get("body", ""), entry.get("timestamp", ""))
 
 
+def _log_page(label: str, jid: str, raw: list[dict],
+              entries: list[dict]) -> None:
+    """Log page boundaries and dropped identities for the -l diagnostic run."""
+    if not logger.isEnabledFor(logging.DEBUG):
+        return
+    first = str(entries[0].get("timestamp", "")) if entries else ""
+    last = str(entries[-1].get("timestamp", "")) if entries else ""
+    logger.debug("HIST[%s] jid=%s raw=%d rows=%d first=%s last=%s dropped=%d",
+                 label, jid, len(raw), len(entries), first, last,
+                 max(0, len(raw) - len(entries)))
+
+
 def _dedup(entries: list[dict]) -> list[dict]:
     """Drop entries that share the same identity (defensive read-side guard)."""
     seen: set = set()
@@ -928,7 +940,10 @@ def load_history(jid: str, limit: int = 200, since: str | None = None,
                 f"ORDER BY timestamp ASC, id ASC",
                 params)
             rows = cur.fetchall()
-        return _dedup([_row_to_entry(r) for r in rows])
+        raw = [_row_to_entry(r) for r in rows]
+        entries = _dedup(raw)
+        _log_page("load", jid, raw, entries)
+        return entries
     except sqlite3.Error as exc:
         logger.warning("Could not read history for %s: %s", jid, exc)
         return []
@@ -972,7 +987,10 @@ def load_older_timestamp(jid: str, before: str, limit: int = 200) -> list[dict]:
                 "ORDER BY timestamp DESC, id DESC LIMIT ?) "
                 "ORDER BY timestamp ASC, id ASC", (before, int(limit)))
             rows = cur.fetchall()
-        return _dedup([_row_to_entry(r) for r in rows])
+        raw = [_row_to_entry(r) for r in rows]
+        entries = _dedup(raw)
+        _log_page("older", jid, raw, entries)
+        return entries
     except sqlite3.Error as exc:
         logger.warning("Could not load older timestamp history for %s: %s",
                        jid, exc)

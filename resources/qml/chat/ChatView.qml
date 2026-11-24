@@ -643,20 +643,22 @@ Rectangle {
                                     if (!pressed || !(mouse.buttons
                                             & Qt.LeftButton))
                                         return
-                                    var point = mapToItem(
+                                    var contentPoint = mapToItem(
                                         list.contentItem,
                                         mouse.x, mouse.y)
-                                    if (point.y < 0) {
+                                    var viewPoint = mapToItem(
+                                        list, mouse.x, mouse.y)
+                                    if (viewPoint.y < 0) {
                                         list.contentY = Math.max(
                                             0, list.contentY - 18)
-                                    } else if (point.y > list.height) {
+                                    } else if (viewPoint.y > list.height) {
                                         list.contentY = Math.min(
                                             Math.max(0, list.contentHeight
                                                 - list.height),
                                             list.contentY + 18)
                                     }
                                     root.updateSelectionAt(
-                                        point.x, point.y)
+                                        contentPoint.x, contentPoint.y)
                                 }
                                 onReleased: function(mouse) {
                                     if (mouse.button === Qt.LeftButton)

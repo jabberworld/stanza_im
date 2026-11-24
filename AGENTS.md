@@ -1410,7 +1410,12 @@ prefetch buffer, so scrolling does not rewrite `contentHeight` under the
 viewport. The bottom is pinned with a tolerant `atBottom` (2 px) plus repeated
 `positionViewAtEnd` after delegate-height changes; user movement clears the
 bottom-follow flag before a height change can pull the view back. Hover actions
-sit before the timestamp in the header. Known gaps before making it default: full
+sit before the timestamp in the header. A late live/MAM row whose timestamp is
+older than the rendered tail triggers a sorted re-render instead of an append;
+the ordered-window cache is invalidated by a mutation revision. Selection
+auto-scroll compares the pointer against the `list` viewport (not
+`list.contentItem` coordinates), so dragging a selection across rows does not
+scroll the chat by itself. Known gaps before making it default: full
 OMEMO/`aesgcm` media gating, complete MUC context/moderation UX,
 prepared-cache parity and real memory/CPU benchmarks. A `QWebChannel` bridge (`_ChatBridge`) exposes Python
 methods to JavaScript for link clicks, file transfer buttons, etc.

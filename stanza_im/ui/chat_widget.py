@@ -559,6 +559,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._history: list[dict] = []
         self._ordered_cache: list[dict] | None = None
         self._ordered_cache_sig = None
+        self._order_revision = 0
         self._prepared_html: list[str] = []
         self._prepared_settings = ""
         self._render_cache_fragments: list[str] = []
@@ -2330,9 +2331,22 @@ class ChatWidget(QtWidgets.QWidget):
         self._messages.append(entry)
         if len(self._messages) > _MESSAGES_MAX:
             del self._messages[:len(self._messages) - _MESSAGES_MAX]
+        self._bump_order()
         self._quick_response_refs = self._compute_quick_response_refs()
-        self._render_entry(entry)
-        self._mark_rendered([entry])
+        ordered = self._ordered_entries()
+        key = self._entry_key(entry)
+        position = next((i for i, item in enumerate(ordered)
+                         if self._entry_key(item) == key), None)
+        if position is not None and position < len(ordered) - 1:
+            # A late MAM/replay/live row is older than the rendered tail.
+            # Re-render the sorted window instead of appending it at the end.
+            logger.debug("ORDER[late] jid=%s ref=%s position=%d/%d",
+                         self.jid, self._reply_target_id(entry), position,
+                         len(ordered))
+            self._render_all()
+        else:
+            self._render_entry(entry)
+            self._mark_rendered([entry])
         self._sync_quick_response_buttons()
         mine = self._is_mine(entry)
         if direction == "incoming" and not mine and self._view.is_scrolled_up():
@@ -2690,6 +2704,12 @@ class ChatWidget(QtWidgets.QWidget):
         for text, timestamp in self._status_lines:
             self._view.add_status(text, timestamp)
         entries = self._ordered_entries()
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "ORDER[window] jid=%s rows=%d first=%s last=%s",
+                self.jid, len(entries),
+                entries[0].get("timestamp", "") if entries else "",
+                entries[-1].get("timestamp", "") if entries else "")
         # The separator is placed by _render_entry, so let the pass above emit
         # it again from scratch (theme change, font change, restore).
         self._unread_marker_shown = False
@@ -2841,6 +2861,10 @@ class ChatWidget(QtWidgets.QWidget):
         except Exception:  # noqa: BLE001
             logger.debug("PREP[write] failed for %s", jid, exc_info=True)
 
+    def _bump_order(self) -> None:
+        """Invalidate the chronological cache after a list mutation."""
+        self._order_revision = int(self.__dict__.get("_order_revision", 0)) + 1
+
     def _ordered_entries(self) -> list[dict]:
         """The whole window (history + live rows) de-duplicated, oldest first.
 
@@ -2856,8 +2880,9 @@ class ChatWidget(QtWidgets.QWidget):
         last_h = self._entry_key(history[-1]) if history else None
         first_m = self._entry_key(messages[0]) if messages else None
         last_m = self._entry_key(messages[-1]) if messages else None
-        signature = (len(history), len(messages), first_h, last_h,
-                     first_m, last_m)
+        revision = int(self.__dict__.get("_order_revision", 0))
+        signature = (revision, len(history), len(messages),
+                     first_h, last_h, first_m, last_m)
         cached = self.__dict__.get("_ordered_cache")
         if (cached is not None
                 and self.__dict__.get("_ordered_cache_sig") == signature):
@@ -3127,6 +3152,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._history = list(entries or [])
         self._ordered_cache = None
         self._ordered_cache_sig = None
+        self._bump_order()
         self._prepared_html = list(prepared or [])
         self._prepared_settings = (self._render_settings_hash()
                                    if self._prepared_html else "")
@@ -3201,6 +3227,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._history = []
         self._messages = []
         self._status_lines = []
+        self._bump_order()
         self._pending_jump = {}
         self._pending_bottom = False
         self._unread_boundary = {}
@@ -3929,6 +3956,7 @@ class ChatWidget(QtWidgets.QWidget):
             return
         self._preserve_fraction = self._view.scroll_fraction()
         self._history = unique + self._history
+        self._bump_order()
         self._trim_history()
         self._db_exhausted = bool(exhausted)
         self._hist_loading = False
@@ -3941,6 +3969,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._history = []
         self._messages = []
         self._status_lines = []
+        self._bump_order()
         self._cleared = True
         self._db_exhausted = True
         self._server_exhausted = False
@@ -3983,6 +4012,7 @@ class ChatWidget(QtWidgets.QWidget):
                 self.jid, limit=min(self._window_size, _HISTORY_PAGE))
             if self._released:
                 return
+            self._bump_order()
             self._merge_live_history()
             self._db_exhausted = True
             self._anchor_bottom = True
@@ -4001,6 +4031,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._history.sort(key=lambda entry: (
             entry.get("timestamp", "") or "", entry.get("id", 0) or 0))
         self._messages.clear()
+        self._bump_order()
         self._trim_history()
 
     def _trim_history(self):
@@ -4040,6 +4071,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._cleared = False
         self._server_fetching = False
         self._history = entries
+        self._bump_order()
         # A full re-read of the tail is never trimmed at a read anchor.
         self._unread_boundary = {}
         self._unread_marker_shown = False
