@@ -6,6 +6,7 @@ import os
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from stanza_im.i18n import tr
+from stanza_im.include.avatars import usable_avatar
 from stanza_im.include.constants import find_icon
 from stanza_im.include.utils import format_local_datetime
 from stanza_im.ui.resource_tree import resource_tree_html
@@ -33,7 +34,7 @@ def _photo_pixmap(card: dict, size: int = 96) -> QtGui.QIcon:
                 size, size,
                 QtCore.Qt.AspectRatioMode.KeepAspectRatio,
                 QtCore.Qt.TransformationMode.SmoothTransformation))
-    path = card.get("avatar_path") or ""
+    path = usable_avatar(card.get("avatar_path") or "")
     if path:
         pix = QtGui.QPixmap(path)
         if not pix.isNull():

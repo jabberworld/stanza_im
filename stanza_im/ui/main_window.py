@@ -20,7 +20,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from stanza_im.i18n import tr, load as load_i18n
 from stanza_im.include.avatars import (save_avatar, avatar_path, has_avatar,
                                         default_avatar, avatar_data_uri,
-                                        avatar_file_data_uri)
+                                        avatar_file_data_uri, usable_avatar)
 from stanza_im.include.enumerators import (populate_translations,
                                            show_to_icon_key, MOODS,
                                            ACTIVITY_GROUPS, ACTIVITY_ORDER)
@@ -2431,7 +2431,8 @@ class MainWindow(QtWidgets.QMainWindow):
         from stanza_im.include import avatars
         path = str(self._muc_avatar_paths.get(room) or "")
         contact = self._client.get_contact(room) if self._client else None
-        path = path or str(getattr(contact, "avatar_path", "") or "")
+        path = avatars.usable_avatar(
+            path or str(getattr(contact, "avatar_path", "") or ""))
         if not path and avatars.has_avatar(room):
             path = avatars.avatar_path(room)
         if path:
@@ -6865,7 +6866,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _muji_avatar(self, room: str, nick: str, conf) -> str:
         """Resolve (and lazily request) a participant's avatar cache path."""
         info = self._muc_users.get(room, {}).get(nick, {})
-        path = info.get("avatar_path") or ""
+        path = usable_avatar(info.get("avatar_path"))
         participant = conf.participants.get(nick)
         real_jid = getattr(participant, "real_jid", "") if participant else ""
         bare = real_jid.split("/", 1)[0] if real_jid else ""
@@ -11518,14 +11519,15 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._client is None or not self._client.jid_str:
             return default_avatar()
         bare = self._client.jid_str.split("/", 1)[0]
-        path = getattr(self._client.get_contact(bare), "avatar_path", "") or ""
+        path = usable_avatar(
+            getattr(self._client.get_contact(bare), "avatar_path", ""))
         if not path and has_avatar(bare):
             path = avatar_path(bare)
         return path or default_avatar()
 
     def _muc_participant_avatar(self, info: dict) -> str:
         """A room occupant's cached avatar (the placeholder when none)."""
-        path = str(info.get("avatar_path") or "")
+        path = usable_avatar(info.get("avatar_path"))
         real = str(info.get("real_jid") or "").split("/", 1)[0]
         if not path and real and has_avatar(real):
             path = avatar_path(real)

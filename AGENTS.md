@@ -3400,7 +3400,11 @@ Every avatar byte stream is decoded once before it is stored or turned into a
 data URI; a corrupt cached PNG/JPEG is removed, logged once as
 `AVATAR[invalid]`, and replaced by the placeholder instead of being decoded
 again for every message (which used to flood `libpng` errors and wedge the QML
-image reader).
+image reader). The placeholder itself is self-healing: a corrupt
+`_default.png` is regenerated (`AVATAR[default-invalid]`), and direct
+`QPixmap` consumers (MUC sidebar, tooltip, vCard, call and whiteboard avatars)
+go through `include.avatars.load_avatar_pixmap`/`usable_avatar` instead of
+loading an unvalidated path.
 `VCardCache` metadata has a **3-day TTL**; its JSON write is deferred/coalesced
 (`put(..., defer=True)` + background `flush`) and PHOTO base64 is removed from
 the card/contact/event after the avatar file is saved. `xep_0153` advertises our vCard avatar hash in presence

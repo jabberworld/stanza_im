@@ -14,7 +14,7 @@ import time
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from stanza_im.i18n import tr
-from stanza_im.include.avatars import default_avatar, rounded_avatar
+from stanza_im.include.avatars import load_avatar_pixmap, rounded_avatar
 from stanza_im.include.constants import find_icon
 from stanza_im.ui.whiteboard_canvas import (IMAGE_MAX_BYTES, WhiteboardCanvas,
                                             image_data_uri)
@@ -388,7 +388,7 @@ class WhiteboardDialog(QtWidgets.QDialog):
             line.setSpacing(6)
             picture = QtWidgets.QLabel()
             picture.setFixedSize(24, 24)
-            pixmap = QtGui.QPixmap(avatar or default_avatar())
+            pixmap = load_avatar_pixmap(avatar)
             if not pixmap.isNull():
                 picture.setPixmap(rounded_avatar(pixmap, 24, radius))
             line.addWidget(picture)

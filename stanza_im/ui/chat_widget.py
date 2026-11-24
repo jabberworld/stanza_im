@@ -27,7 +27,8 @@ from stanza_im.include.constants import (
 )
 from stanza_im.include import clients as clients_mod
 from stanza_im.include.avatars import (
-    avatar_data_uri, avatar_file_data_uri, default_avatar, default_avatar_uri,
+    avatar_data_uri, avatar_file_data_uri, default_avatar_uri,
+    load_avatar_pixmap,
 )
 from stanza_im.ui.chat_themes import ChatThemeFactory, mentions_nick
 from stanza_im.ui import theme as theme_mod
@@ -4763,7 +4764,7 @@ class ChatWidget(QtWidgets.QWidget):
             path = str(user.get("avatar_path") or "")
             if refresh_avatars or path != state["avatar_path"]:
                 state["avatar_path"] = path
-                pix = QtGui.QPixmap(path or default_avatar())
+                pix = load_avatar_pixmap(path)
                 if not pix.isNull():
                     from stanza_im.include.avatars import rounded_avatar
                     state["avatar"].setPixmap(

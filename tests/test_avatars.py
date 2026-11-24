@@ -282,5 +282,28 @@ check("a missing path falls back to the cached file",
 check("an unknown JID without a file yields an empty path",
       avatars_mod.ensure_avatar("unknown@example.com", "") == "")
 
+# The default placeholder is an avatar too: a corrupt _default.png used to be
+# handed to every participant without a vCard photo, flooding libpng and
+# wedging QML.  It must self-heal instead.
+default_path = avatars_mod.default_avatar()
+check("the default avatar is a valid image",
+      os.path.isfile(default_path)
+      and not QtGui.QImage(default_path).isNull())
+with open(default_path, "wb") as fh:
+    fh.write(b"not-a-png")
+avatars_mod._DEFAULT_AVATAR_OK = False
+avatars_mod._URI_CACHE.pop("__default__", None)
+regenerated = avatars_mod.default_avatar()
+check("a corrupt default avatar is regenerated",
+      regenerated == default_path
+      and not QtGui.QImage(regenerated).isNull())
+default_uri = avatars_mod.default_avatar_uri()
+check("the default avatar data URI is valid",
+      default_uri.startswith("data:image/png;base64,")
+      and bool(QtGui.QImage().loadFromData(
+          base64.b64decode(default_uri.split(",", 1)[1]))))
+check("the safe avatar loader returns a placeholder for a bad path",
+      not avatars_mod.load_avatar_pixmap("/no/such/avatar.png").isNull())
+
 print("FAILURES:", FAILURES if FAILURES else "none")
 sys.exit(1 if FAILURES else 0)

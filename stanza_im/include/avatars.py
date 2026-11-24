@@ -32,6 +32,12 @@ _MISSING = object()
 # underscores; the digest keeps two such keys from sharing one file.
 _DIGEST_LEN = 10
 _PREFIX_MAX = 180
+_DEFAULT_AVATAR_OK = False
+# Last-resort valid PNG if QPixmap.save() itself fails.
+_FALLBACK_AVATAR_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAA7E"
+    "AAAOxAGVKw4bAAAAFklEQVQImWP8z8DAwMDAxMDAwMDAAAANHQEDDMfniQ"
+    "AAAABJRU5ErkJggg==")
 
 
 def _read_valid_image(path: str) -> bytes | None:
@@ -119,6 +125,7 @@ def save_avatar(jid: str, raw: bytes) -> str:
                 if fh.read() == raw:
                     forget_invalid(path)
                     _URI_CACHE.pop(_key(jid), None)
+                    _URI_CACHE.pop("file:" + path, None)
                     return path
     except OSError:
         pass
@@ -126,6 +133,7 @@ def save_avatar(jid: str, raw: bytes) -> str:
         fh.write(raw)
     forget_invalid(path)
     _URI_CACHE.pop(_key(jid), None)
+    _URI_CACHE.pop("file:" + path, None)
     return path
 
 
@@ -192,34 +200,72 @@ def rounded_avatar(pix: QtGui.QPixmap, size: int,
 
 
 def default_avatar() -> str:
-    """Return the neutral placeholder avatar, generating it on first use."""
+    """Return the neutral placeholder avatar, regenerating a corrupt file."""
+    global _DEFAULT_AVATAR_OK
     path = os.path.join(AVATARS_DIR, PLACEHOLDER_FILENAME)
-    if not os.path.exists(path):
-        ensure_dirs()
-        pix = QtGui.QPixmap(64, 64)
-        pix.fill(QtGui.QColor(178, 178, 178))
-        painter = QtGui.QPainter(pix)
-        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.setPen(QtGui.QColor(255, 255, 255))
-        font = painter.font()
-        font.setPixelSize(30)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.drawText(pix.rect(), QtCore.Qt.AlignmentFlag.AlignCenter, "?")
-        painter.end()
-        pix.save(path)
+    if _DEFAULT_AVATAR_OK and os.path.isfile(path):
+        return path
+    if os.path.isfile(path):
+        if valid_image_file(path):
+            _DEFAULT_AVATAR_OK = True
+            return path
+        logger.warning("AVATAR[default-invalid] regenerating %s", path)
+    _DEFAULT_AVATAR_OK = False
+    _URI_CACHE.pop("__default__", None)
+    ensure_dirs()
+    pix = QtGui.QPixmap(64, 64)
+    pix.fill(QtGui.QColor(178, 178, 178))
+    painter = QtGui.QPainter(pix)
+    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    painter.setPen(QtGui.QColor(255, 255, 255))
+    font = painter.font()
+    font.setPixelSize(30)
+    font.setBold(True)
+    painter.setFont(font)
+    painter.drawText(pix.rect(), QtCore.Qt.AlignmentFlag.AlignCenter, "?")
+    painter.end()
+    if not pix.save(path):
+        try:
+            with open(path, "wb") as fh:
+                fh.write(_FALLBACK_AVATAR_PNG)
+        except OSError:
+            logger.warning("AVATAR[default-invalid] could not write %s", path)
+            return path
+    forget_invalid(path)
+    if valid_image_file(path):
+        _DEFAULT_AVATAR_OK = True
     return path
 
 
 def default_avatar_uri() -> str:
     """Return a PNG data-URI for the neutral placeholder avatar."""
     uri = _URI_CACHE.get("__default__")
-    if uri is None:
-        path = default_avatar()
-        with open(path, "rb") as fh:
-            uri = png_data_uri(fh.read())
+    if uri:
+        return uri
+    path = default_avatar()
+    raw = _read_valid_image(path)
+    if not raw:
+        return ""
+    uri = png_data_uri(raw)
+    if uri:
         _URI_CACHE["__default__"] = uri
     return uri or ""
+
+
+def usable_avatar(path: str) -> str:
+    """Return *path* only when it still decodes as a cached avatar."""
+    path = str(path or "")
+    return path if path and valid_image_file(path) else ""
+
+
+def load_avatar_pixmap(path: str) -> QtGui.QPixmap:
+    """Load a validated avatar path, falling back to the placeholder."""
+    path = usable_avatar(path)
+    if path:
+        pix = QtGui.QPixmap(path)
+        if not pix.isNull():
+            return pix
+    return QtGui.QPixmap(default_avatar())
 
 
 def _remember_uri(key: str, uri: str | None) -> None:
@@ -246,14 +292,17 @@ def avatar_data_uri(jid: str) -> str | None:
 def avatar_file_data_uri(path: str) -> str | None:
     """Return a data URI for an already resolved avatar cache path."""
     path = str(path or "")
+    if not path:
+        return None
     key = "file:" + path
     uri = _URI_CACHE.get(key, _MISSING)
-    if uri is not _MISSING:
+    if uri is not _MISSING and uri is not None:
         _URI_CACHE.move_to_end(key)
         return uri
     raw = _read_valid_image(path)
     uri = png_data_uri(raw) if raw else None
-    _remember_uri(key, uri)
+    if uri:
+        _remember_uri(key, uri)
     return uri
 
 

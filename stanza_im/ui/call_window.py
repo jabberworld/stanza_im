@@ -15,7 +15,7 @@ import time
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from stanza_im.i18n import tr
-from stanza_im.include.avatars import default_avatar
+from stanza_im.include.avatars import default_avatar, load_avatar_pixmap
 from stanza_im.include.constants import find_icon
 from stanza_im.include.utils import format_duration
 from stanza_im.include.network_quality import network_quality
@@ -243,7 +243,7 @@ def _rounded_avatar(path: str, size: int = 24,
     *radius_pct* mirrors ``appearance.avatar_radius`` (100 = full circle).
     """
     from stanza_im.include.avatars import rounded_avatar
-    return rounded_avatar(QtGui.QPixmap(path), size, radius_pct)
+    return rounded_avatar(load_avatar_pixmap(path), size, radius_pct)
 
 
 class VideoView(QtWidgets.QLabel):

@@ -8,6 +8,7 @@ from __future__ import annotations
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from stanza_im.ui import theme
+from stanza_im.include.avatars import usable_avatar
 
 _SHOW_DELAY_MS = 350
 _OFFSET = QtCore.QPoint(16, 14)
@@ -93,6 +94,7 @@ class _ToolTipWindow(QtWidgets.QWidget):
         else:
             self._label.setMaximumWidth(16777215)  # QWIDGETSIZE_MAX
         self._label.setText(html)
+        avatar_path = usable_avatar(avatar_path)
         if avatar_path:
             pix = QtGui.QPixmap(avatar_path)
             size = _AVATAR_SIZE[0]
