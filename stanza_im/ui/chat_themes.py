@@ -558,7 +558,8 @@ class ChatThemeFactory:
 
     def _transform_body(self, body: str, styled: bool = True,
                         highlight_nick: str = "", geo_ref: str = "",
-                        markup: dict | None = None) -> str:
+                        markup: dict | None = None,
+                        allow_media: bool = True) -> str:
         """Turn a plain-text body into message HTML.
 
         With a XEP-0394 *markup* the structured parser runs first (it is the
@@ -567,7 +568,10 @@ class ChatThemeFactory:
         :meth:`_body_fragment`, so URLs/emoticons still apply inside styled
         spans but never inside ``<code>``/``<pre>``.  *geo_ref* is the message
         id used by XEP-0308 corrections, embedded in the ``stanza:geo:`` link
-        so an open map window can follow the fixes.
+        so an open map window can follow the fixes.  *allow_media* is False for
+        the QML renderer, which draws the media card itself: a rich-text
+        ``<img>`` data URI would make ``TextEdit`` decode the same thumbnail a
+        second time.
         """
         if self._message_styling and styled:
             if markup:
@@ -575,8 +579,9 @@ class ChatThemeFactory:
                 try:
                     return message_markup.render(
                         body, markup,
-                        lambda raw: self._body_fragment(raw, highlight_nick,
-                                                        geo_ref))
+                        lambda raw: self._body_fragment(
+                            raw, highlight_nick, geo_ref,
+                            allow_media=allow_media))
                 except Exception:
                     pass
             else:
@@ -584,14 +589,17 @@ class ChatThemeFactory:
                 try:
                     return message_styling.render(
                         body,
-                        lambda raw: self._body_fragment(raw, highlight_nick,
-                                                        geo_ref))
+                        lambda raw: self._body_fragment(
+                            raw, highlight_nick, geo_ref,
+                            allow_media=allow_media))
                 except Exception:
                     pass
-        return self._body_fragment(body, highlight_nick, geo_ref)
+        return self._body_fragment(body, highlight_nick, geo_ref,
+                                   allow_media=allow_media)
 
     def _body_fragment(self, raw: str, highlight_nick: str = "",
-                       geo_ref: str = "") -> str:
+                       geo_ref: str = "",
+                       allow_media: bool = True) -> str:
         """Escape plain text, then add clickable links and emoticons.
 
         Order matters: URLs are replaced with tokens first so emoticon codes
@@ -601,7 +609,8 @@ class ChatThemeFactory:
         escaped = escape_html(raw)
         escaped = escaped.replace("\r\n", "\n").replace("\r", "\n")
         escaped = escaped.replace("\n", "<br>")
-        tokenised, anchors = self._tokenize_urls(escaped, geo_ref)
+        tokenised, anchors = self._tokenize_urls(
+            escaped, geo_ref, allow_media=allow_media)
         emotified = smile_to_html(
             tokenised, self._emoticon_skin,
             unicode_replace=self._unicode_smiley_replace)
@@ -624,11 +633,12 @@ class ChatThemeFactory:
         return mention_pattern(nick).sub(
             '<span style="%s">\\1</span>' % style.rstrip(";"), text)
 
-    def _tokenize_urls(self, text: str, geo_ref: str = ""
-                       ) -> tuple[str, list[str]]:
+    def _tokenize_urls(self, text: str, geo_ref: str = "",
+                       allow_media: bool = True) -> tuple[str, list[str]]:
         from stanza_im.include.utils import tokenize_urls
         render = None
-        if self._media is not None and self._media_mode != "none":
+        if (allow_media and self._media is not None
+                and self._media_mode != "none"):
             render = lambda url: self._media.markup(
                 url, limit_mb=self._media_limit_mb)
 

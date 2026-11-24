@@ -1393,7 +1393,10 @@ It mirrors the WebEngine typography (16 px body, 11 px sender, 9 px time), keeps
 the selectable `TextEdit` body for «В заметки», renders `/me` as an action row,
 uses local thumbnail files for cached images, exposes a vertical `ScrollBar`,
 and reports `visibleRefs`/`last_seen` so the jump button, partial-read state and
-anchor restore work. A shared QML selection controller tracks an anchor/focus
+anchor restore work. Media URLs stay plain links in the rich-text body: the QML
+renderer draws the media card itself, so `_transform_body(..., allow_media=False)`
+avoids a second huge data-URI `<img>` decode by `TextEdit`. A shared QML
+selection controller tracks an anchor/focus
 `(row, character)` pair: visible rows are selected through `TextEdit.select()`,
 offscreen rows through `displayTextAt()`, so text can be selected across several
 messages and still reaches the context menu, Forward and «В заметки». Delegate

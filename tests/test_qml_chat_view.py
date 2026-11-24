@@ -203,10 +203,17 @@ media_view.add_message(
     sender="Bob", body="https://example.com/pic.png", timestamp="12:02",
     direction="incoming", message_id="pic1",
     raw_timestamp="2026-11-22T12:02:00Z")
-pic_media = media_view._model.row(0)["media"]
+pic_row = media_view._model.row(0)
+pic_media = pic_row["media"]
 check("cached image previews expose a local file for QML",
       bool(pic_media.get("thumbnailFile"))
       and str(pic_media["thumbnailFile"]).startswith("file://"))
+check("QML rich text does not inline the media thumbnail a second time",
+      "stanza-media" not in pic_row["bodyHtml"]
+      and "data:image" not in pic_row["bodyHtml"])
+check("the QML media card still carries the thumbnail file",
+      "example.com" in pic_row["bodyHtml"]
+      and bool(pic_media.get("thumbnailFile")))
 media_view.deleteLater()
 app.processEvents()
 

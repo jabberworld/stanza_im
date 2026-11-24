@@ -373,7 +373,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 highlight_nick=self.highlight_nick,
                 geo_ref=str(values.get("replyAbleId")
                             or values.get("message_id") or ""),
-                markup=values.get("markup"))
+                markup=values.get("markup"),
+                allow_media=False)
         except Exception:
             html = body
         if logger.isEnabledFor(logging.DEBUG):
