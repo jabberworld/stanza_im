@@ -6,8 +6,10 @@ Run with:
 import asyncio
 import base64
 import os
+import struct
 import sys
 import tempfile
+import zlib
 from xml.etree import ElementTree as ET
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,6 +28,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from stanza_im.i18n import load as i18n_load
 from stanza_im.core.client import JabberClient, _avatar_data_from_iq
 from stanza_im.include.avatars import image_mime, image_size
+from stanza_im.include.images import valid_image_bytes
 
 i18n_load("en")
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
@@ -51,6 +54,41 @@ check("JPEG mime sniffed", image_mime(b"\xff\xd8\xff\xe0rest") == "image/jpeg")
 check("unknown mime", image_mime(b"nonsense") == "application/octet-stream")
 check("image size read", image_size(_PNG) == (2, 2))
 check("broken image size is zero", image_size(b"nonsense") == (0, 0))
+
+# Qt can accept a PNG while libpng only logs a warning (a bad iCCP profile, or
+# a partially damaged IDAT stream).  Feeding such a file to QML repeats those
+# warnings and can wedge it, so the shared validator must inspect PNG chunks.
+def _png_chunk(kind, data):
+    return (struct.pack(">I", len(data)) + kind + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+
+def _png_bytes(extra=b"", idat=None):
+    width = height = 8
+    pixels = b"".join(b"\x00" + bytes([255, 0, 0, 255]) * width
+                      for _ in range(height))
+    compressed = zlib.compress(pixels) if idat is None else idat
+    return (b"\x89PNG\r\n\x1a\n"
+            + _png_chunk(b"IHDR", struct.pack(
+                ">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + extra
+            + _png_chunk(b"IDAT", compressed)
+            + _png_chunk(b"IEND", b""))
+
+
+valid_png = _png_bytes()
+check("the strict PNG validator accepts a valid PNG",
+      valid_image_bytes(valid_png))
+bad_iccp = _png_bytes(extra=_png_chunk(b"iCCP", b"p\x00\x00not-zlib"))
+check("Qt alone accepts a PNG with a broken iCCP profile",
+      bool(QtGui.QImage().loadFromData(bad_iccp)))
+check("the strict PNG validator rejects a broken iCCP profile",
+      not valid_image_bytes(bad_iccp))
+compressed = bytearray(zlib.compress(
+    b"".join(b"\x00" + bytes([255, 0, 0, 255]) * 8 for _ in range(8))))
+compressed[0] ^= 0x55
+check("the strict PNG validator rejects a corrupt IDAT stream",
+      not valid_image_bytes(_png_bytes(idat=bytes(compressed))))
 
 
 # ── avatar data payload parsing ──────────────────────────────────

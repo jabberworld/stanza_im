@@ -3405,7 +3405,10 @@ image reader). The placeholder itself is self-healing: a corrupt
 `QPixmap` consumers (MUC sidebar, tooltip, vCard, call and whiteboard avatars)
 go through `include.avatars.load_avatar_pixmap`/`usable_avatar` instead of
 loading an unvalidated path.
-`VCardCache` metadata has a **3-day TTL**; its JSON write is deferred/coalesced
+`include/images.py` also parses PNG chunks and decompresses the IDAT/iCCP
+payload, because Qt can return a non-null `QImage` after libpng has reported a
+corrupt stream. That prevents a partially damaged avatar/thumbnail from
+reaching QML. `VCardCache` metadata has a **3-day TTL**; its JSON write is deferred/coalesced
 (`put(..., defer=True)` + background `flush`) and PHOTO base64 is removed from
 the card/contact/event after the avatar file is saved. `xep_0153` advertises our vCard avatar hash in presence
 (`<x xmlns='vcard-temp:x:update'><photo>sha1</photo></x>`); its
