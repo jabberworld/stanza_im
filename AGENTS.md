@@ -167,6 +167,7 @@ stanza_im/                      # Python package
 │   ├── xmpp_uri.py              # XEP-0147 xmpp: URI parse/build (RFC 5122)
 │   ├── hats.py                  # XEP-0317 Hats + XEP-0392 HSLuv colour generation
 │   ├── clients.py               # XEP-0115 caps node → client name/icon mapping
+│   ├── images.py                # Shared image-byte/file validation (avatars, media)
 │   ├── sounds.py                # Sound-theme discovery/parsing (resources/sounds)
 │   ├── svg_path.py              # SVG path-data parser/builder (QPainterPath)
 │   ├── svg_transform.py         # SVG transform (matrix) parse/compose (no Qt)
@@ -2079,7 +2080,9 @@ poster card, while decodable codecs keep inline playback. Image originals
 are downloaded in a worker (`asyncio.to_thread`/thread) and resized to
 `appearance.media_preview_size`; thumbnails and originals live in
 `MediaCache` (`$XDG_CACHE_HOME/stanza-im/media/`, `index.json`, last-access
-tracking) and are evicted by `appearance.media_cache_days` (TTL) and
+tracking). A cached thumbnail is validated with `include/images.py` before it
+is handed to a view, and a corrupt PNG is removed instead of being decoded
+again. Thumbnails are evicted by `appearance.media_cache_days` (TTL) and
 `appearance.media_cache_mb` (LRU) on a 30-min timer plus one deferred pass
 after startup (never blocking startup). The ready PNG data-URIs are held in a bounded
 in-memory LRU (`MediaPreviewService._thumb_uris`, 16 MB budget), so a long

@@ -15,6 +15,8 @@ import time
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from stanza_im.include.constants import CACHE_DIR
+from stanza_im.include.images import (forget_invalid, valid_image_bytes,
+                                      valid_image_file)
 
 logger = logging.getLogger(__name__)
 
@@ -291,6 +293,10 @@ class MediaCache:
         path = self._thumb_path(key)
         if not os.path.isfile(path):
             return None
+        if not valid_image_file(path):
+            entry.pop("thumb", None)
+            self._dirty = True
+            return None
         self._touch(key)
         return path
 
@@ -359,9 +365,17 @@ class MediaCache:
             entry["size"] = len(original_bytes)
             written = path
         if thumb_bytes is not None:
+            if not valid_image_bytes(thumb_bytes):
+                logger.warning("MEDIA[invalid] ignored corrupt thumbnail for %s",
+                               url)
+                thumb_bytes = None
+                entry.pop("thumb", None)
+                self._dirty = True
+        if thumb_bytes is not None:
             path = self._thumb_path(key)
             with open(path, "wb") as fh:
                 fh.write(thumb_bytes)
+            forget_invalid(path)
             entry["thumb"] = True
             written = path
         entry["last_access"] = time.time()

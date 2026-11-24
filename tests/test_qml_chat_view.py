@@ -4,6 +4,7 @@ Run with:
     QT_QUICK_BACKEND=software QSG_RHI_BACKEND=software \
     QT_QPA_PLATFORM=offscreen python3 tests/test_qml_chat_view.py
 """
+import base64
 import json
 import os
 import sys
@@ -188,7 +189,10 @@ check("a visible anchor clears the pending restore",
 
 cache = MediaCache(os.path.join(_SCRATCH, "media"))
 cache.store("https://example.com/pic.png",
-            thumb_bytes=b"\x89PNG\r\n\x1a\n",
+            thumb_bytes=base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAA7E"
+                "AAAOxAGVKw4bAAAAFklEQVQImWP8z8DAwMDAxMDAwMDAAAANHQEDDMfniQ"
+                "AAAABJRU5ErkJggg=="),
             mime="image/png", kind="image")
 media_theme = ChatThemeFactory()
 media_service = MediaPreviewService(cache)

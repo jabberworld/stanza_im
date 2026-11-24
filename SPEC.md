@@ -145,7 +145,7 @@ stanza_im/
 │                          socks5.py = dependency-free SOCKS5 CONNECT,
 │                          omemo/ = XEP-0384 (availability/storage/plugin/manager/SCE/QR))
 ├── i18n/               — Translation dicts (en.py, ru.py, uk.py)
-├── include/            — Constants (XDG paths), enumerators, pep payloads, utilities, geo (RFC 5870), hats (XEP-0317/0392), clients (XEP-0115 caps→icon), sounds (theme parsing), emoji (XEP-0444 catalogue), routing (default-route ICE source selection)
+├── include/            — Constants (XDG paths), enumerators, pep payloads, utilities, geo (RFC 5870), hats (XEP-0317/0392), clients (XEP-0115 caps→icon), images (shared byte/file validation), sounds (theme parsing), emoji (XEP-0444 catalogue), routing (default-route ICE source selection)
 └── plugins/            — Plugin registry (__init__.py) + bundled plugins
                           (notes/ = XEP-0049 tagged notes;
                            attention/ = XEP-0224 attention requests; each with

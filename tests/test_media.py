@@ -94,6 +94,14 @@ cache.store(url, original_bytes=b"ORIGINAL", thumb_bytes=_png_bytes(),
 check("thumb cached", cache.has_thumb(url))
 check("thumb path exists", os.path.isfile(cache.thumb_path(url) or ""))
 check("original path exists", os.path.isfile(cache.original_path(url) or ""))
+corrupt_url = "https://h/p/corrupt-thumb.png"
+cache.store(corrupt_url, thumb_bytes=_png_bytes(), kind="image")
+corrupt_path = cache.thumb_path(corrupt_url)
+with open(corrupt_path, "wb") as _fh:
+    _fh.write(b"not-a-png")
+check("a corrupt cached thumbnail is rejected and removed",
+      cache.thumb_path(corrupt_url) is None
+      and not os.path.isfile(corrupt_path))
 cache.store("https://h/v/clip.mp4", thumb_bytes=_png_bytes(),
             kind="video", duration=12.5)
 check("media duration is cached",

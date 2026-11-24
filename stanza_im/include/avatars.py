@@ -16,6 +16,8 @@ from collections import OrderedDict
 from PyQt6 import QtCore, QtGui
 
 from stanza_im.include.constants import AVATARS_DIR
+from stanza_im.include.images import (clear_invalid, forget_invalid,
+                                      valid_image_bytes, valid_image_file)
 
 logger = logging.getLogger(__name__)
 
@@ -30,55 +32,18 @@ _MISSING = object()
 # underscores; the digest keeps two such keys from sharing one file.
 _DIGEST_LEN = 10
 _PREFIX_MAX = 180
-_MAX_AVATAR_BYTES = 8 * 1024 * 1024
-_INVALID_PATHS: set[str] = set()
-_INVALID_LOGGED: set[str] = set()
-
-
-def _valid_image_bytes(raw: bytes) -> bool:
-    """Return True when *raw* is a complete, decodable image."""
-    raw = bytes(raw or b"")
-    if not raw or len(raw) > _MAX_AVATAR_BYTES:
-        return False
-    if image_mime(raw) == "application/octet-stream":
-        return False
-    try:
-        image = QtGui.QImage()
-        return bool(image.loadFromData(raw)) and not image.isNull()
-    except Exception:
-        return False
-
-
-def _mark_invalid(path: str) -> None:
-    path = str(path or "")
-    if not path:
-        return
-    _INVALID_PATHS.add(path)
-    try:
-        os.remove(path)
-    except OSError:
-        pass
-    if path not in _INVALID_LOGGED:
-        _INVALID_LOGGED.add(path)
-        logger.warning("AVATAR[invalid] removed corrupt image %s", path)
 
 
 def _read_valid_image(path: str) -> bytes | None:
     """Read *path* only when it still decodes as an image."""
     path = str(path or "")
-    if not path:
-        return None
-    if path in _INVALID_PATHS:
+    if not path or not valid_image_file(path):
         return None
     try:
         with open(path, "rb") as fh:
-            raw = fh.read()
+            return fh.read()
     except OSError:
         return None
-    if _valid_image_bytes(raw):
-        return raw
-    _mark_invalid(path)
-    return None
 
 
 def _key(jid: str) -> str:
@@ -114,8 +79,7 @@ def has_avatar(jid: str) -> bool:
 def clear_cache() -> int:
     """Delete every cached avatar (keeps the generated placeholder)."""
     _URI_CACHE.clear()
-    _INVALID_PATHS.clear()
-    _INVALID_LOGGED.clear()
+    clear_invalid()
     removed = 0
     try:
         names = os.listdir(AVATARS_DIR)
@@ -145,7 +109,7 @@ def save_avatar(jid: str, raw: bytes) -> str:
     ensure_dirs()
     path = avatar_path(jid)
     raw = bytes(raw or b"")
-    if not _valid_image_bytes(raw):
+    if not valid_image_bytes(raw):
         logger.warning("AVATAR[invalid] ignored corrupt image for %s", jid)
         return ""
     try:
@@ -153,14 +117,14 @@ def save_avatar(jid: str, raw: bytes) -> str:
                 and os.path.getsize(path) == len(raw)):
             with open(path, "rb") as fh:
                 if fh.read() == raw:
-                    _INVALID_PATHS.discard(path)
+                    forget_invalid(path)
                     _URI_CACHE.pop(_key(jid), None)
                     return path
     except OSError:
         pass
     with open(path, "wb") as fh:
         fh.write(raw)
-    _INVALID_PATHS.discard(path)
+    forget_invalid(path)
     _URI_CACHE.pop(_key(jid), None)
     return path
 

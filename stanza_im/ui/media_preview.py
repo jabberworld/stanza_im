@@ -19,6 +19,7 @@ from PyQt6 import QtCore, QtGui
 
 from stanza_im.i18n import tr
 from stanza_im.include import media as media_mod
+from stanza_im.include.images import valid_image_bytes, valid_image_file
 
 logger = logging.getLogger(__name__)
 
@@ -298,6 +299,8 @@ class MediaPreviewService(QtCore.QObject):
         try:
             raw = await asyncio.to_thread(self._download, url)
             thumb = await asyncio.to_thread(self._make_thumb, raw)
+            if not valid_image_bytes(thumb):
+                raise RuntimeError("invalid generated thumbnail")
             self._cache.store(url, original_bytes=raw, thumb_bytes=thumb,
                               kind="image")
             uri = self._data_uri(thumb)
@@ -314,6 +317,8 @@ class MediaPreviewService(QtCore.QObject):
         try:
             raw = self._download(url)
             thumb = self._make_thumb(raw)
+            if not valid_image_bytes(thumb):
+                raise RuntimeError("invalid generated thumbnail")
             self._cache.store(url, original_bytes=raw, thumb_bytes=thumb,
                               kind="image")
             uri = self._data_uri(thumb)
@@ -447,9 +452,13 @@ class MediaPreviewService(QtCore.QObject):
 
     @staticmethod
     def _file_data_uri(path: str) -> str | None:
+        if not valid_image_file(path):
+            return None
         try:
             with open(path, "rb") as fh:
                 raw = fh.read()
         except OSError:
+            return None
+        if not valid_image_bytes(raw):
             return None
         return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
