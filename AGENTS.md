@@ -1395,7 +1395,11 @@ uses local thumbnail files for cached images, exposes a vertical `ScrollBar`,
 and reports `visibleRefs`/`last_seen` so the jump button, partial-read state and
 anchor restore work. Media URLs stay plain links in the rich-text body: the QML
 renderer draws the media card itself, so `_transform_body(..., allow_media=False)`
-avoids a second huge data-URI `<img>` decode by `TextEdit`. A shared QML
+avoids a second huge data-URI `<img>` decode by `TextEdit`. Video/audio cards are
+lazy: `InlineMedia.qml` is a static poster/play card without Qt Multimedia, and
+`InlineMediaPlayer.qml` (the only QML file importing QtMultimedia) is loaded
+only after the user presses Play, so opening a room cannot initialize the
+Qt Multimedia backend. A shared QML
 selection controller tracks an anchor/focus
 `(row, character)` pair: visible rows are selected through `TextEdit.select()`,
 offscreen rows through `displayTextAt()`, so text can be selected across several

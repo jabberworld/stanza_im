@@ -19,6 +19,7 @@ os.environ.setdefault("QT_QUICK_BACKEND", "software")
 os.environ.setdefault("QSG_RHI_BACKEND", "software")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
@@ -214,6 +215,23 @@ check("QML rich text does not inline the media thumbnail a second time",
 check("the QML media card still carries the thumbnail file",
       "example.com" in pic_row["bodyHtml"]
       and bool(pic_media.get("thumbnailFile")))
+media_view.add_message(
+    sender="Bob", body="https://example.com/video.mp4", timestamp="12:03",
+    direction="incoming", message_id="vid1",
+    raw_timestamp="2026-11-22T12:03:00Z")
+video_row = media_view._model.row(1)
+check("a video row is rendered as a lazy card",
+      video_row["media"].get("kind") == "video")
+inline_src = open(os.path.join(_ROOT, "resources/qml/chat/InlineMedia.qml"),
+                  encoding="utf-8").read()
+player_src = open(os.path.join(
+    _ROOT, "resources/qml/chat/InlineMediaPlayer.qml"), encoding="utf-8").read()
+check("the lazy QML card does not import Qt Multimedia",
+      "import QtMultimedia" not in inline_src
+      and "MediaPlayer {" not in inline_src
+      and "InlineMediaPlayer.qml" in inline_src)
+check("Qt Multimedia is isolated in the on-demand player",
+      "QtMultimedia" in player_src and "MediaPlayer" in player_src)
 media_view.deleteLater()
 app.processEvents()
 
