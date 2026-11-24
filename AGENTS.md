@@ -1405,9 +1405,10 @@ selection controller tracks an anchor/focus
 offscreen rows through `displayTextAt()`, so text can be selected across several
 messages and still reaches the context menu, Forward and «В заметки». Delegate
 height is measured by a hidden `Text` mirror instead of `TextEdit.contentHeight`
-(which changes while delegates are virtualized) and the list keeps a large
-prefetch buffer, so scrolling does not rewrite `contentHeight` under the
-viewport. The bottom is pinned with a tolerant `atBottom` (2 px) plus repeated
+(which changes while delegates are virtualized) and the list keeps a bounded
+`cacheBuffer` (10 000 px), so scrolling does not rewrite `contentHeight`
+under the viewport while the offscreen delegate cache stays bounded.
+The bottom is pinned with a tolerant `atBottom` (2 px) plus repeated
 `positionViewAtEnd` after delegate-height changes; user movement clears the
 bottom-follow flag before a height change can pull the view back. Hover actions
 sit before the timestamp in the header. A late live/MAM row whose timestamp is
@@ -4397,9 +4398,11 @@ text is kept. Returning activity (`eventFilter`) resumes
    rewritten. vCard PHOTO bytes are dropped after the avatar file is saved
 3. **ChatView**: shared `QWebEngineProfile` (not per-tab)
 4. **Idle tab suspension**: `chat.idle_unload_minutes` (default `10`, `0` = off,
-   Preferences → Chat → «General»). `MainWindow._maybe_suspend_tabs` (per-minute
-   timer) asks `ChatWindow.suspend_tab` for tabs that are not current, have no
-   unread message and saw no activity within the window; `ChatWidget.suspend`
+   Preferences → Chat → «General»). `MainWindow._suspend_hidden_tabs` suspends
+   every non-current tab immediately when another tab becomes current; the per-minute
+   `_maybe_suspend_tabs` timer still catches any remaining cold tabs. It asks
+   `ChatWindow.suspend_tab` for tabs that are not current, have no unread
+   message and saw no activity within the window; `ChatWidget.suspend`
    frees the `ChatView`/WebEngine page and swaps in a `_NullView` stub (messages
    keep accumulating in Python), while `resume` (lazy, on tab activation)
    rebuilds the view and re-renders `_history`/`_messages` **once**, deferred by

@@ -353,7 +353,7 @@ Rectangle {
         anchors.margins: 2
         anchors.rightMargin: 14
         clip: true
-        cacheBuffer: 20000
+        cacheBuffer: 10000
         reuseItems: false
         model: chatModel
         spacing: 1

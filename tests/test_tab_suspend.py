@@ -101,6 +101,15 @@ win._chat_window._tab_widget.setCurrentIndex(
 check("switching to a tab resumes it",
       not win._chat_window.is_suspended("d@example.com"))
 
+# A tab switch suspends the now-hidden read tab immediately.
+win._unread_jids.clear()
+idx = win._chat_window._tab_widget.indexOf(
+    win._chat_window.get_chat("c@example.com"))
+win._chat_window._tab_widget.setCurrentIndex(idx)
+win._suspend_hidden_tabs()
+check("switching suspends a hidden read tab immediately",
+      win._chat_window.is_suspended("d@example.com"))
+
 # 3. threshold 0 disables suspension -----------------------------------------
 win._config.chat.idle_unload_minutes = 0
 win._tab_activity.clear()

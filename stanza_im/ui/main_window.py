@@ -9098,6 +9098,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_tab_focused(self, jid: str):
         self._touch_tab_activity(jid)
+        QtCore.QTimer.singleShot(0, self._suspend_hidden_tabs)
         if self._opening_chat:
             # ``_on_contact_open`` (or a MUC/PM path) applies the anchor itself
             # for the tab it is opening.
@@ -9416,6 +9417,31 @@ class MainWindow(QtWidgets.QMainWindow):
         """Remember when a conversation last had real activity."""
         if jid:
             self._tab_activity[jid.split("/")[0]] = time.monotonic()
+
+    def _suspend_hidden_tabs(self) -> None:
+        """Suspend non-current QML tabs immediately after a switch."""
+        if self._client is None or self._shutting_down:
+            return
+        chat_window = getattr(self, "_chat_window", None)
+        if chat_window is None:
+            return
+        try:
+            minutes = int(getattr(self._config.chat,
+                                  "idle_unload_minutes", 10) or 0)
+        except (TypeError, ValueError):
+            minutes = 10
+        if minutes <= 0:
+            return
+        current = chat_window.current_jid()
+        suspended = False
+        for jid in chat_window.tabs():
+            if jid == current:
+                continue
+            if chat_window.suspend_tab(jid):
+                logger.debug("Suspended hidden tab %s", jid)
+                suspended = True
+        if suspended:
+            self._trim_main_process_memory()
 
     def _maybe_suspend_tabs(self) -> None:
         """Unload the view of tabs that went cold (no unread, idle)."""
