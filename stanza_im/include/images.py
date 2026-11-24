@@ -15,7 +15,6 @@ _INVALID_PATHS: set[str] = set()
 _INVALID_LOGGED: set[str] = set()
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
-_PNG_CRITICAL = {b"IHDR", b"PLTE", b"IDAT", b"IEND"}
 
 
 def _png_iccp_valid(data: bytes) -> bool:
@@ -52,8 +51,6 @@ def _png_valid(raw: bytes) -> bool:
         data = raw[pos + 8:pos + 8 + length]
         crc = int.from_bytes(raw[pos + 8 + length:end], "big")
         if (zlib.crc32(kind + data) & 0xFFFFFFFF) != crc:
-            return False
-        if kind[0:1].isupper() and kind not in _PNG_CRITICAL:
             return False
         if kind == b"IHDR":
             if saw_ihdr or length != 13:
