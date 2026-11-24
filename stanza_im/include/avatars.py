@@ -59,6 +59,23 @@ def _key(jid: str) -> str:
     return value if separator and "@" in bare else bare
 
 
+def _uri_fingerprint(uri: str | None) -> str:
+    """Compact source description for debug logs (never the full base64)."""
+    uri = str(uri or "")
+    if not uri:
+        return "empty"
+    if uri.startswith("data:"):
+        header, _sep, payload = uri.partition(",")
+        try:
+            raw = base64.b64decode(payload)
+        except Exception:
+            raw = b""
+        mime = header[5:].split(";", 1)[0]
+        return (f"data:{mime} bytes={len(raw)} "
+                f"sha1={hashlib.sha1(raw).hexdigest()[:12]}")
+    return f"src:{uri[:120]} len={len(uri)}"
+
+
 def _safe_name(jid: str) -> str:
     key = _key(jid)
     safe = _SAFE_RE.sub("_", key)
@@ -249,6 +266,9 @@ def default_avatar_uri() -> str:
     uri = png_data_uri(raw)
     if uri:
         _URI_CACHE["__default__"] = uri
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug("AVATAR[src] default path=%s uri=%s", path,
+                     _uri_fingerprint(uri))
     return uri or ""
 
 
@@ -260,11 +280,16 @@ def usable_avatar(path: str) -> str:
 
 def load_avatar_pixmap(path: str) -> QtGui.QPixmap:
     """Load a validated avatar path, falling back to the placeholder."""
+    original = str(path or "")
     path = usable_avatar(path)
     if path:
         pix = QtGui.QPixmap(path)
         if not pix.isNull():
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug("AVATAR[src] pixmap=%s", path)
             return pix
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug("AVATAR[src] pixmap fallback requested=%s", original)
     return QtGui.QPixmap(default_avatar())
 
 
@@ -286,6 +311,9 @@ def avatar_data_uri(jid: str) -> str | None:
     raw = _read_valid_image(path)
     uri = png_data_uri(raw) if raw else None
     _remember_uri(jid, uri)
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug("AVATAR[src] jid=%s path=%s uri=%s", jid, path,
+                     _uri_fingerprint(uri))
     return uri
 
 
@@ -303,6 +331,9 @@ def avatar_file_data_uri(path: str) -> str | None:
     uri = png_data_uri(raw) if raw else None
     if uri:
         _remember_uri(key, uri)
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug("AVATAR[src] file=%s uri=%s", path,
+                     _uri_fingerprint(uri))
     return uri
 
 

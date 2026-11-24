@@ -6,6 +6,7 @@ Item {
     property string mediaUrl: ""
     property string mediaKind: "video"
     property string poster: ""
+    property bool debugImages: false
     property int maxWidth: 260
     property int maxHeight: 260
     implicitWidth: Math.min(maxWidth, content.implicitWidth)
@@ -30,6 +31,12 @@ Item {
                 visible: !player.hasVideo && !!root.poster
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
+                onStatusChanged: if (status === Image.Error) {
+                    var value = String(source || "")
+                    if (root.debugImages)
+                        console.log("QMLIMG[poster] error len=" + value.length
+                                    + " src=" + value.slice(0, 120))
+                }
             }
 
             VideoOutput {

@@ -24,6 +24,7 @@ Rectangle {
     property string emojiFontFamily: ""
     property int avatarRadius: 20
     property bool notesEnabled: false
+    property bool debugImages: false
     property bool mentionSenders: false
     property int unseenCount: 0
     property int mentionCount: 0
@@ -145,6 +146,14 @@ Rectangle {
         if (!media)
             return ""
         return media.thumbnailFile || media.thumbnail || ""
+    }
+
+    function _logImageError(tag, src) {
+        if (!root.debugImages)
+            return
+        var value = String(src || "")
+        console.log("QMLIMG[" + tag + "] error len=" + value.length
+                    + " src=" + value.slice(0, 120))
     }
 
     function _textLength(index) {
@@ -442,6 +451,8 @@ Rectangle {
                         source: model.avatar || ""
                         asynchronous: true
                         fillMode: Image.PreserveAspectFit
+                        onStatusChanged: if (status === Image.Error)
+                            root._logImageError("avatar", source)
                     }
 
                     Column {
@@ -774,6 +785,7 @@ Rectangle {
                                 item.mediaUrl = model.media.url
                                 item.mediaKind = model.media.kind
                                 item.poster = root._mediaThumb(model.media)
+                                item.debugImages = root.debugImages
                                 item.maxWidth = Math.min(root.width - 50, 260)
                                 item.maxHeight = Math.min(root.height - 80, 260)
                             }
@@ -795,6 +807,8 @@ Rectangle {
                             source: root._mediaThumb(model.media)
                             fillMode: Image.PreserveAspectFit
                             asynchronous: true
+                            onStatusChanged: if (status === Image.Error)
+                                root._logImageError("media", source)
                             MouseArea {
                                 anchors.fill: parent
                                 onClicked: chatBridge.openMedia(

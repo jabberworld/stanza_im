@@ -7,6 +7,8 @@ Qt Widgets.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import logging
 import os
@@ -34,6 +36,26 @@ _ROLE_NAMES = (
 )
 _VARIANT_COLOR_RE = re.compile(
     r"\.(incoming|outgoing|status|greyed)\s*\{\s*color:\s*(#[0-9a-fA-F]{3,8})")
+_IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc\s*=\s*["\']([^"\']+)', re.I)
+
+
+def _image_source_debug(src) -> str:
+    """A compact, non-secret fingerprint of an image source for -l logs."""
+    src = str(src or "")
+    if not src:
+        return "empty"
+    if src.startswith("data:"):
+        header, _sep, payload = src.partition(",")
+        try:
+            raw = base64.b64decode(payload)
+        except Exception:
+            raw = b""
+        mime = header[5:].split(";", 1)[0]
+        return (f"data:{mime} bytes={len(raw)} "
+                f"sha1={hashlib.sha1(raw).hexdigest()[:12]}")
+    if src.startswith("file:"):
+        return "file:" + QtCore.QUrl(src).toLocalFile()
+    return f"src:{src[:120]} len={len(src)}"
 
 
 class QmlChatView(QtQuickWidgets.QQuickWidget):
@@ -196,6 +218,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._root.setProperty("anchorRestorePending",
                                bool(self._anchor_restore_pending))
         self._root.setProperty("bottomLocked", bool(self._bottom_locked))
+        self._root.setProperty(
+            "debugImages", logger.isEnabledFor(logging.DEBUG))
 
     def _call(self, name: str, *args) -> None:
         root = self._root
@@ -328,6 +352,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                        values.get("quick_response_active")))
         row["ref"] = (str(values.get("ref") or row["replyAbleId"]
                          or row["messageId"] or ""))
+        if logger.isEnabledFor(logging.DEBUG):
+            media = row.get("media") or {}
+            logger.debug(
+                "QMLROW ref=%s sender=%s avatar=%s thumb=%s thumbfile=%s",
+                row["ref"], row["sender"],
+                _image_source_debug(row.get("avatar")),
+                _image_source_debug(media.get("thumbnail")),
+                _image_source_debug(media.get("thumbnailFile")))
         return row
 
     def _body_html(self, values: dict) -> str:
@@ -335,7 +367,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if not body:
             return ""
         try:
-            return self._theme._transform_body(
+            html = self._theme._transform_body(
                 body,
                 styled=not bool(values.get("unstyled")),
                 highlight_nick=self.highlight_nick,
@@ -343,7 +375,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                             or values.get("message_id") or ""),
                 markup=values.get("markup"))
         except Exception:
-            return body
+            html = body
+        if logger.isEnabledFor(logging.DEBUG):
+            ref = str(values.get("ref") or values.get("messageId")
+                      or values.get("message_id") or "")
+            for src in _IMG_SRC_RE.findall(html):
+                logger.debug("QMLBODY[img] ref=%s src=%s", ref,
+                             _image_source_debug(src))
+        return html
 
     @staticmethod
     def _quote_dict(value) -> dict:
@@ -432,6 +471,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                         QtCore.QUrl.fromLocalFile(path).toString())
             except Exception:
                 pass
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug("QMLTHUMB url=%s uri=%s file=%s", url,
+                         _image_source_debug(data_uri),
+                         _image_source_debug(values.get("thumbnailFile")))
         self._model.update_media(url, values)
 
     def mark_message_delivered(self, message_id: str) -> None:
