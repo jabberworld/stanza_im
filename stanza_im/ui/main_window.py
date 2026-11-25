@@ -7527,9 +7527,22 @@ class MainWindow(QtWidgets.QMainWindow):
         """True while a MAM sync or a forced post-sync reload owns *jid*."""
         return _history_sync_state(self, jid)
 
+    def _qml_renderer_active(self) -> bool:
+        """Whether chat tabs use the QML renderer (no prepared WebEngine HTML)."""
+        chat_window = getattr(self, "_chat_window", None)
+        options = getattr(chat_window, "_chat_options", {}) if chat_window else {}
+        renderer = ((options or {}).get("renderer")
+                    or getattr(getattr(self, "_config", None), "chat", None)
+                    and getattr(self._config.chat, "renderer", "")
+                    or "webengine")
+        return str(renderer).lower() == "qml"
+
     def _schedule_render_warmup(self) -> None:
         """Queue a small set of prepared chats after unread work settles."""
-        if self._render_warmup_scheduled or self._client is None:
+        if (self._render_warmup_scheduled or self._client is None
+                or self._qml_renderer_active()):
+            # QML has no prepared HTML cache; warming would only import the
+            # WebEngine stack into a QML-only process.
             return
         self._render_warmup_scheduled = True
         keys: list[str] = []
@@ -7587,6 +7600,9 @@ class MainWindow(QtWidgets.QMainWindow):
             if not entries or self._client is not client:
                 return
             if self._chat_window.get_chat(key) is not None:
+                return
+            if self._qml_renderer_active():
+                self._render_warmup_queue = []
                 return
             ctx = self._render_warmup_context(key)
             if ctx is None:

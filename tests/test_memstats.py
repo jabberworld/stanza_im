@@ -121,7 +121,10 @@ check("no children yields an empty list",
       memstats._descendants_from({1: []}, 1) == [])
 
 # 2e. qt counts never crash and return ints ----------------------------------
+_webengine_before = "PyQt6.QtWebEngineWidgets" in sys.modules
 _widgets, _views = memstats._qt_counts()
+check("Qt counts do not import WebEngine into the main process",
+      ("PyQt6.QtWebEngineWidgets" in sys.modules) == _webengine_before)
 check("qt counts return ints",
       isinstance(_widgets, int) and isinstance(_views, int))
 

@@ -4470,7 +4470,8 @@ has two levels: `-m` is cheap (no tracing — main RSS/PSS/peak plus
 `private_dirty`/`anonymous`/`shared_clean` from `smaps_rollup` (heap vs
 library growth), the Chromium **descendant processes** grouped by type *and*
 listed one per line (`pid`, type, `comm`, rss, pss), the Qt
-widget/WebEngine-view counts and `QPixmapCache` limit, the loaded heavy stacks);
+widget/WebEngine-view counts (class-name based, so `-m` never imports Chromium
+into the main process) and `QPixmapCache` limit, the loaded heavy stacks);
 `-mm` additionally enables `tracemalloc(nframe=1)` and logs the live Python
 heap grouped by package. The **deep snapshot and the gc object-type breakdown
 run on every fifth report only** (the first report is deep too): one
@@ -4545,8 +4546,11 @@ tunable via Preferences → «Stanza IM» → «Производительнос
   backend list), so Qt Multimedia plays HEVC/H.265 with the software FFmpeg
   decoder. This avoids the `AVHWFramesContext` seek segfault; enabling the
   option restores hardware decoding but needs a restart.
-The OMEMO startup probe runs in a background thread started only **after** the
-window is shown (`app.py`, ~200 ms), so it never starves the login window; the
+Prepared-chat warmup is skipped when `chat.renderer=qml`: the prepared cache is
+WebEngine-only and importing `chat_render_prepare`/`chat_view` would pull
+Chromium into a QML-only process. The OMEMO startup probe runs in a background
+thread started only **after** the window is shown (`app.py`, ~200 ms), so it
+never starves the login window; the
 `plugins.attention` manifest does not import `core.client` (so plugin discovery
 never pulls aiortc), and QtWebEngine is imported lazily — `chat_widget` imports
 `chat_view` only when a chat view is built, `main_window` imports `media_viewer`

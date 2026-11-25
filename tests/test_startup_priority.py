@@ -76,6 +76,13 @@ kept = MainWindow._replay_rows_to_store(win, "room@conf.example", rows)
 check("minimized replay drops rows older than the read anchor",
       kept == rows[1:])
 
+# QML has no prepared WebEngine cache: do not start its warmup.
+win._chat_window._chat_options = {"renderer": "qml"}
+win._render_warmup_scheduled = False
+win._client = object()
+MainWindow._schedule_render_warmup(win)
+check("QML renderer skips prepared WebEngine warmup",
+      win._render_warmup_scheduled is False)
 win._read_state = lambda room: {"unread": 0, "read_ts": "",
                                 "seen_ts": ""}
 kept = MainWindow._replay_rows_to_store(

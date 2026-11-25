@@ -275,21 +275,10 @@ def _qt_counts() -> tuple[int, int]:
     except Exception as exc:  # noqa: BLE001
         logger.debug("widget count failed: %s", exc)
         return -1, 0
-    views = 0
-    try:
-        from PyQt6 import QtWebEngineWidgets
-        views = sum(1 for w in widgets
-                    if isinstance(w, QtWebEngineWidgets.QWebEngineView))
-    except Exception as exc:  # noqa: BLE001 - WebEngine not loaded
-        logger.debug("WebEngine view count via isinstance failed: %s", exc)
-        # Fall back to a class-name match so the count never silently reads 0.
-        views = sum(1 for w in widgets
-                    if "WebEngineView" in type(w).__name__)
-    if views == 0:
-        # isinstance can miss a subclass in an odd import layout; a name match
-        # is a safe second opinion.
-        views = sum(1 for w in widgets
-                    if "WebEngineView" in type(w).__name__)
+    # Count by class name only: importing QtWebEngineWidgets here would load
+    # Chromium into the main process and make the memory report inflate itself.
+    views = sum(1 for w in widgets
+                if "WebEngineView" in type(w).__name__)
     if views == 0 and widgets:
         # Diagnostic: no WebEngine view found in allWidgets() although widgets
         # exist — log the classes that could be a chat view once per process
