@@ -1366,6 +1366,13 @@ activation `resume` schedules **one** deferred render (`_resume_render_timer`,
 (passive font/options/hats/colours/radius) are idempotent, so returning to a
 tab no longer rebuilds the chat 3-4 times and the participant list for nothing.
 
+`memstats.ui_snapshot()` also feeds the `-m` QML/chat diagnostics (QML item/
+text/edit/image/loader counts, model rows, ListView cache settings, avatar/
+media data-URI counts and per-chat history/message/user counters); `ChatWidget`
+and `QmlChatView` log their create/suspend/resume/destroy lifecycle with RSS
+and these counters, so a single run separates active QML, suspended widgets
+and Python history.
+
 `MainWindow._maybe_trim_memory` checks the RSS once a minute and calls
 `memstats.should_trim`: the heap is trimmed when the process grew by 200 MiB
 since the previous trim (at most once per 5 minutes) or by 600 MiB at once;
@@ -1926,7 +1933,9 @@ It sends a bodyless `<message>` (**no `type`**) with a `muc#request` data form
 (`JabberClient.request_voice`). Incoming requests are matched by a dedicated
 `MatchXPath` on `message/{jabber:x:data}x` (a legacy `<x muc#user><item
 affiliation='member'/></x>` from an occupant JID, with no `jid` on the item, is
-also accepted; an affiliation-change notification is not). Moderators
+also accepted; an affiliation-change notification is not). A form relayed from
+the bare room is resolved from `muc#jid`/`muc#roomnick`, so the Events row
+names the requester and the grant targets the right occupant. Moderators
 (`_can_moderate_room`)
 see the request as an Events row (`_VoiceRequestRow`: «Пользователь … просит
 право голоса») with «Предоставить» (`client.grant_voice(room, nick, jid)` →

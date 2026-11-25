@@ -18,6 +18,7 @@ import resource
 import sys
 import threading
 import tracemalloc
+from collections import Counter
 
 logger = logging.getLogger("stanza_im.memstats")
 
@@ -31,6 +32,12 @@ _HEAVY_STACKS = (
     ("twomemo", "twomemo"),
     ("slixmpp_omemo", "slixmpp_omemo"),
     ("xmlschema", "xmlschema"),
+    ("QtQuick", "PyQt6.QtQuick"),
+    ("QtQml", "PyQt6.QtQml"),
+    ("QtQuickWidgets", "PyQt6.QtQuickWidgets"),
+    ("QtMultimedia", "PyQt6.QtMultimedia"),
+    ("QtWebEngineCore", "PyQt6.QtWebEngineCore"),
+    ("QtWebEngineWidgets", "PyQt6.QtWebEngineWidgets"),
 )
 
 _deep = False
@@ -313,6 +320,145 @@ def _ui_counts() -> tuple[int, int, int]:
     return qml, len(chats), suspended
 
 
+_QML_TEXT_CLASSES = {"QQuickText"}
+_QML_EDIT_CLASSES = {"QQuickPre64TextEdit", "QQuickTextEdit"}
+_QML_IMAGE_CLASSES = {"QQuickImage"}
+_QML_LOADER_CLASSES = {"QQuickLoader"}
+
+
+def _qml_tree_stats(root) -> dict[str, int]:
+    """Count QML objects in one view without importing QtQuick."""
+    out = {"qml_items": 0, "qml_texts": 0, "qml_text_edits": 0,
+           "qml_images": 0, "qml_loaders": 0}
+    if root is None:
+        return out
+    stack = [root]
+    while stack:
+        item = stack.pop()
+        try:
+            cls = item.metaObject().className()
+            out["qml_items"] += 1
+            if cls in _QML_TEXT_CLASSES:
+                out["qml_texts"] += 1
+            elif cls in _QML_EDIT_CLASSES:
+                out["qml_text_edits"] += 1
+            elif cls in _QML_IMAGE_CLASSES:
+                out["qml_images"] += 1
+            elif cls in _QML_LOADER_CLASSES:
+                out["qml_loaders"] += 1
+            stack.extend(item.childItems())
+        except (AttributeError, RuntimeError):
+            continue
+    return out
+
+
+def ui_snapshot() -> dict:
+    """Cheap Qt/QML/chat counters used by ``-m`` and lifecycle logs.
+
+    QML objects are walked from each view's ``rootObject``; nothing here imports
+    QtQuick/QtWebEngine, so taking a snapshot cannot add a new heavy stack to
+    the process.  A QML view's model is inspected only for aggregate counters.
+    """
+    zeros = {
+        "widgets": 0, "webengine_views": 0, "qml_views": 0,
+        "qml_widgets": 0, "qml_windows": 0, "qml_items": 0, "qml_texts": 0,
+        "qml_text_edits": 0, "qml_images": 0, "qml_loaders": 0,
+        "qml_rows": 0, "qml_avatar_data": 0, "qml_media_data": 0,
+        "qml_data_uri_bytes": 0, "qml_list_count": 0,
+        "qml_content_height": 0, "qml_cache_buffer": 0,
+        "qml_reuse_items": False, "chat_widgets": 0,
+        "suspended_chats": 0, "chat_history": 0, "chat_messages": 0,
+        "chat_status": 0, "chat_users": 0, "chat_muc_rows": 0,
+        "chat_tabs": [], "widget_classes": {},
+    }
+    try:
+        from PyQt6 import QtWidgets
+        app = QtWidgets.QApplication.instance()
+        if app is None:
+            return zeros
+        widgets = app.allWidgets()
+    except Exception:  # noqa: BLE001
+        return zeros
+    out = dict(zeros)
+    out["widgets"] = len(widgets)
+    qml_widgets = [w for w in widgets
+                   if "QQuickWidget" in type(w).__name__
+                   or type(w).__name__ == "QmlChatView"]
+    out["qml_widgets"] = len(qml_widgets)
+    out["qml_views"] = sum(1 for w in qml_widgets
+                           if type(w).__name__ == "QmlChatView")
+    out["webengine_views"] = sum(1 for w in widgets
+                                 if "WebEngineView" in type(w).__name__)
+    out["widget_classes"] = dict(
+        Counter(type(w).__name__ for w in widgets).most_common(12))
+    for view in qml_widgets:
+        try:
+            root = view.rootObject()
+        except (AttributeError, RuntimeError):
+            root = None
+        try:
+            if view.quickWindow() is not None:
+                out["qml_windows"] += 1
+        except (AttributeError, RuntimeError):
+            pass
+        tree = _qml_tree_stats(root)
+        for key, value in tree.items():
+            out[key] += value
+        try:
+            for prop, key in (("listCount", "qml_list_count"),
+                              ("listContentHeight", "qml_content_height"),
+                              ("cacheBufferPx", "qml_cache_buffer"),
+                              ("reuseItemsEnabled", "qml_reuse_items")):
+                value = root.property(prop) if root is not None else None
+                if key == "qml_reuse_items":
+                    out[key] = bool(out[key] or value)
+                elif isinstance(value, (int, float)):
+                    out[key] = max(int(out[key]), int(value))
+        except (AttributeError, RuntimeError, TypeError):
+            pass
+        model = getattr(view, "_model", None)
+        if model is None:
+            continue
+        try:
+            rows = model.rows()
+        except (AttributeError, RuntimeError):
+            continue
+        out["qml_rows"] += len(rows)
+        for row in rows:
+            avatar = str(row.get("avatar") or "")
+            if avatar.startswith("data:"):
+                out["qml_avatar_data"] += 1
+                out["qml_data_uri_bytes"] += len(avatar)
+            media = row.get("media") or {}
+            if str(media.get("thumbnailFile")
+                   or media.get("thumbnail") or "").startswith("data:"):
+                out["qml_media_data"] += 1
+                out["qml_data_uri_bytes"] += len(
+                    str(media.get("thumbnailFile")
+                        or media.get("thumbnail") or ""))
+    chats = [w for w in widgets if type(w).__name__ == "ChatWidget"]
+    out["chat_widgets"] = len(chats)
+    tabs = []
+    for chat in chats:
+        history = len(getattr(chat, "_history", []) or [])
+        messages = len(getattr(chat, "_messages", []) or [])
+        status = len(getattr(chat, "_status_lines", []) or [])
+        users = len(getattr(chat, "_users", []) or [])
+        muc_rows = len(getattr(chat, "_muc_rows", {}) or {})
+        suspended = bool(getattr(chat, "suspended", False))
+        out["suspended_chats"] += int(suspended)
+        out["chat_history"] += history
+        out["chat_messages"] += messages
+        out["chat_status"] += status
+        out["chat_users"] += users
+        out["chat_muc_rows"] += muc_rows
+        tabs.append((str(getattr(chat, "jid", "") or ""), suspended,
+                     history, messages, status, users, muc_rows))
+    tabs.sort(key=lambda item: sum(item[2:]), reverse=True)
+    out["chat_tabs"] = tabs
+    return out
+
+
 def _pixmap_cache_limit() -> int | None:
     """``QPixmapCache`` limit in KiB (None when Qt is unavailable)."""
     try:
@@ -478,7 +624,10 @@ def report(logger, top: int = 12, deep: bool | None = None) -> None:
     main = _proc_mem(os.getpid())
     children = _children()
     widgets, views = _qt_counts()
-    qml_views, chat_widgets, suspended_chats = _ui_counts()
+    ui = ui_snapshot()
+    qml_views = ui["qml_views"]
+    chat_widgets = ui["chat_widgets"]
+    suspended_chats = ui["suspended_chats"]
     pixmap_limit = _pixmap_cache_limit()
     stacks = _loaded_stacks()
     traced, _peak = (tracemalloc.get_traced_memory()
@@ -510,9 +659,35 @@ def report(logger, top: int = 12, deep: bool | None = None) -> None:
         lines.append(f"      child pid={pid} type={ctype}"
                      f" comm={comm or '?'} rss={_fmt(crss)} pss={_fmt(cpss)}")
     lines.append(f"    qt: widgets={widgets} webengine_views={views}"
-                 f" qml_views={qml_views} chat_widgets={chat_widgets}"
+                 f" qml_views={qml_views} qml_widgets={ui['qml_widgets']}"
+                 f" qml_windows={ui['qml_windows']}"
+                 f" qml_items={ui['qml_items']} qml_texts={ui['qml_texts']}"
+                 f" qml_edits={ui['qml_text_edits']}"
+                 f" qml_images={ui['qml_images']}"
+                 f" qml_loaders={ui['qml_loaders']}"
+                 f" chat_widgets={chat_widgets}"
                  f" suspended_chats={suspended_chats}"
                  f" pixmap_cache_limit={pixmap_limit}K")
+    lines.append(f"    qml: rows={ui['qml_rows']} list={ui['qml_list_count']}"
+                 f" content_h={ui['qml_content_height']}"
+                 f" cacheBuffer={ui['qml_cache_buffer']}"
+                 f" reuseItems={ui['qml_reuse_items']}"
+                 f" avatar_data={ui['qml_avatar_data']}"
+                 f" media_data={ui['qml_media_data']}"
+                 f" data_bytes={_fmt_bytes(ui['qml_data_uri_bytes'])}")
+    lines.append(f"    chats: history={ui['chat_history']}"
+                 f" messages={ui['chat_messages']}"
+                 f" status={ui['chat_status']} users={ui['chat_users']}"
+                 f" muc_rows={ui['chat_muc_rows']}")
+    for jid, suspended, history, messages, status, users, muc_rows in \
+            ui["chat_tabs"][:8]:
+        lines.append(f"      chat jid={jid or '?'}"
+                     f" suspended={int(suspended)} history={history}"
+                     f" messages={messages} status={status}"
+                     f" users={users} muc_rows={muc_rows}")
+    classes = " ".join(f"{name}={count}"
+                       for name, count in ui["widget_classes"].items())
+    lines.append(f"    widget_classes: {classes or 'none'}")
     lines.append(f"    python: modules={len(sys.modules)}"
                  f" heavy=[{', '.join(stacks)}]")
     logger.info("\n".join(lines))

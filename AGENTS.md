@@ -415,7 +415,11 @@ affiliation='member'/></x>` from an occupant JID (`room/nick`, with no `jid` on
 the item) is still recognised by `_muc_voice_request`, while an
 affiliation-change notification (from the bare room and/or naming a `jid`) is
 not —
-and emitted as `muc_voice_requested(room, jid, nick)`. A rejected request (the
+and emitted as `muc_voice_requested(room, jid, nick)`. A standard data-form
+request may be relayed from the bare room JID; `_muc_voice_request` then takes
+the requester from `muc#jid`/`muc#roomnick` (falling back to the sender) so the
+Events row and the grant keep the room nickname instead of showing the room
+address twice. A rejected request (the
 server throttles repeats with `<error type='wait'><resource-constraint/>`) is
 matched on the same bodyless path; the sent message's `id` is tracked in
 `JabberClient._voice_requests` and `_voice_request_error` turns the reply into
@@ -4428,9 +4432,15 @@ text is kept. Returning activity (`eventFilter`) resumes
 7. **Per-tab bounds**: an open tab keeps at most `_HISTORY_MAX` (5000) history
    rows, `_MESSAGES_MAX` live rows and `_STATUS_MAX` (300) status lines
    (`chat_widget.py`), while the WebEngine DOM trims to
-   `ChatView._MAX_DOM_MESSAGES` (500) message nodes; the `-m` report also
-   lists `qml_views`, `chat_widgets` and `suspended_chats` so QML/tab memory
-   can be separated from Python heap. Older messages stay in
+   `ChatView._MAX_DOM_MESSAGES` (500) message nodes; the `-m` report uses
+   `memstats.ui_snapshot()` to list `qml_views`/`qml_widgets`, QML item/text/
+   edit/image/loader counts, model rows, ListView count/content height/
+   `cacheBuffer`/`reuseItems`, avatar/media data-URI counts, per-chat history/
+   messages/status/users/MUC rows and the top widget classes, so QML/tab
+   memory can be separated from Python heap. `ChatWidget` logs
+   `CHAT[suspend-before/after/deleted]`, `CHAT[resume]` and
+   `CHAT[detach-*]` samples with RSS and the same counters; `QmlChatView` logs
+   its create/destroy. Older messages stay in
    SQLite/MAM and are re-fetched by the paging menus. `chat.history_limit`
    (default 50, 10–1000, Preferences → Chat → «General») is the on-open window;
    DB/MAM requests page in `_HISTORY_PAGE` (60) steps so a large window never

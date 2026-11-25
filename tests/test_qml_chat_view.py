@@ -328,6 +328,15 @@ check("normal message rows do not create TextEdit bodies",
       not editor_bodies)
 check("visible message bodies have text during scrolling",
       body_texts and all(body_texts))
+check("the QML view exposes its ListView counters",
+      int(scroll_root.property("listCount")) > 0
+      and int(scroll_root.property("cacheBufferPx")) == 10000
+      and scroll_root.property("reuseItemsEnabled") is False)
+from stanza_im.core import memstats  # noqa: E402
+snap = memstats.ui_snapshot()
+check("the UI snapshot sees QML rows and text bodies",
+      snap["qml_views"] >= 1 and snap["qml_rows"] > 0
+      and snap["qml_texts"] > 0 and snap["qml_items"] > 0)
 scroll_view.shutdown()
 scroll_view.deleteLater()
 app.processEvents()

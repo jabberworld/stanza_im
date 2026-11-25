@@ -653,8 +653,29 @@ class ChatWidget(QtWidgets.QWidget):
         # report.  The counter changes on every scroll; the DOM anchor does not.
         self._seen_move_divider = False
         self._build_ui(theme)
+        self._log_memory("built")
 
     # ── UI construction ───────────────────────────────────────────
+
+    def _log_memory(self, tag: str) -> None:
+        """Log one lifecycle memory sample without changing the UI."""
+        try:
+            from stanza_im.core import memstats
+            snap = memstats.ui_snapshot()
+            rss = memstats.rss_kb()
+            logger.debug(
+                "CHAT[%s] jid=%s rss=%s qml_views=%s qml_items=%s"
+                " qml_rows=%s chat_widgets=%s suspended=%s widgets=%s"
+                " history=%s messages=%s users=%s muc_rows=%s",
+                tag, self.jid,
+                "?" if rss is None else f"{rss / 1024:.1f}M",
+                snap["qml_views"], snap["qml_items"], snap["qml_rows"],
+                snap["chat_widgets"], snap["suspended_chats"],
+                snap["widgets"], snap["chat_history"], snap["chat_messages"],
+                snap["chat_users"], snap["chat_muc_rows"])
+        except Exception:  # noqa: BLE001 - diagnostics must never break UI
+            logger.debug("CHAT[%s] jid=%s memory sample failed", tag,
+                         self.jid, exc_info=True)
 
     def _create_view(self, theme: ChatThemeFactory):
         """Build and wire a fresh ``ChatView`` (shared by build/resume)."""
@@ -3028,6 +3049,7 @@ class ChatWidget(QtWidgets.QWidget):
     def detach(self):
         """Mark the widget as torn down: pending async history pages abort."""
         self._released = True
+        self._log_memory("detach-before")
         try:
             self._typing_timer.stop()
         except RuntimeError:
@@ -3073,6 +3095,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._unread_passed = False
         self._unread_resolving = False
         self._divider_dismissed = False
+        self._log_memory("detach-after")
 
     def suspend(self) -> bool:
         """Free the WebEngine page of an inactive tab, keeping its state.
@@ -3082,6 +3105,7 @@ class ChatWidget(QtWidgets.QWidget):
         """
         if self._suspended or self._released:
             return False
+        self._log_memory("suspend-before")
         try:
             self._resume_render_timer.stop()
         except RuntimeError:
@@ -3113,6 +3137,11 @@ class ChatWidget(QtWidgets.QWidget):
             pass
         self._view = _NullView()
         self._suspended = True
+        self._log_memory("suspend-after")
+        # DeferredDelete is processed after this event-loop turn; sample the
+        # real counters once it has run instead of trusting the immediate log.
+        QtCore.QTimer.singleShot(100, lambda: self._log_memory(
+            "suspend-deleted"))
         return True
 
     def resume(self) -> bool:
@@ -3131,6 +3160,7 @@ class ChatWidget(QtWidgets.QWidget):
         # Deferred: an unread tab replaces this window with its history load in
         # the same turn (``set_history`` -> ``_render_all`` cancels the timer).
         self._resume_render_timer.start()
+        self._log_memory("resume")
         return True
 
     @property

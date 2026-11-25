@@ -128,6 +128,13 @@ check("Qt counts do not import WebEngine into the main process",
 check("qt counts return ints",
       isinstance(_widgets, int) and isinstance(_views, int))
 
+_snapshot = memstats.ui_snapshot()
+check("the UI snapshot exposes QML/chat counters",
+      {"qml_views", "qml_items", "qml_rows", "chat_widgets",
+       "suspended_chats", "widget_classes"} <= set(_snapshot))
+check("the UI snapshot does not import WebEngine",
+      ("PyQt6.QtWebEngineWidgets" in sys.modules) == _webengine_before)
+
 # 2f. the deep snapshot / gc scan cadence -----------------------------------
 check("the first report takes the deep snapshot", memstats._deep_due(1))
 check("the deep snapshot runs every fifth report",

@@ -122,6 +122,9 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             raise RuntimeError("QML chat view failed to load: %s" % _QML_FILE)
         self._apply_theme()
         self._apply_view_options()
+        logger.debug("QML[view] created root=%r", self._root)
+        self.destroyed.connect(
+            lambda *_: logger.debug("QML[view] destroyed"))
 
     # ── setup ────────────────────────────────────────────────────
 

@@ -61,6 +61,10 @@ Rectangle {
     property int selectionPendingIndex: -1
     property real selectionPendingX: 0
     property real selectionPendingY: 0
+    property int listCount: list ? list.count : 0
+    property real listContentHeight: list ? list.contentHeight : 0
+    property int cacheBufferPx: list ? list.cacheBuffer : 0
+    property bool reuseItemsEnabled: list ? list.reuseItems : false
 
     function _pinBottom() {
         if (!root._stickBottom || list.count === 0)
