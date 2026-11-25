@@ -788,13 +788,26 @@ def muc_mediated_invite_from_message(msg) -> dict | None:
 NS_MUC_REQUEST = "http://jabber.org/protocol/muc#request"
 
 
+def _muc_form_value(fields: dict, var: str) -> str:
+    """Read the first ``<value/>`` of a data-form field (or ``""``)."""
+    field = fields.get(var)
+    if field is None:
+        return ""
+    for child in field:
+        if str(child.tag) == "{jabber:x:data}value":
+            return str(child.text or "").strip()
+    return ""
+
+
 def _muc_voice_request(msg) -> dict | None:
     """Detect a XEP-0045 §7.13 voice request.
 
     Two shapes are recognised:
 
-    * the standard one — a ``<message>`` (no ``type``) with a
-      ``muc#request`` data form (``FORM_TYPE`` + ``muc#role``);
+    * the standard one — a ``<message>`` with a ``muc#request`` data form
+      (``FORM_TYPE`` + ``muc#role``).  The room may relay it from its bare
+      JID, so the requester is taken from ``muc#jid``/``muc#roomnick`` when
+      those fields are present;
     * a legacy ``<x xmlns='…muc#user'><item affiliation='member'/></x>`` in a
       ``<message>`` without an ``<invite/>``.
 
@@ -814,12 +827,24 @@ def _muc_voice_request(msg) -> dict | None:
                   if str(el.tag) == "{jabber:x:data}field"}
         fmt = fields.get("FORM_TYPE")
         if fmt is not None:
-            value = next((c.text or "" for c in fmt
-                          if str(c.tag) == "{jabber:x:data}value"), "")
-            if value.strip() == NS_MUC_REQUEST:
-                # The room is the sender's bare JID (``from = room/nick``);
-                # ``to`` is our own address, not the room.
-                return {"room": room, "nick": nick, "from": frm}
+            value = _muc_form_value(fields, "FORM_TYPE")
+            if value == NS_MUC_REQUEST:
+                # The room often relays the form from its bare JID.  The
+                # requester's identity lives in the form fields; fall back to
+                # the sender for servers that still use an occupant JID.
+                form_jid = _muc_form_value(fields, "muc#jid")
+                form_nick = _muc_form_value(fields, "muc#roomnick")
+                result = {
+                    "room": room,
+                    "nick": form_nick or nick,
+                    "from": form_jid or frm,
+                }
+                logger.debug(
+                    "VOICE[parse] sender=%s room=%s nick=%s target=%s"
+                    " form_jid=%s form_nick=%s",
+                    frm, room, result["nick"], result["from"],
+                    form_jid, form_nick)
+                return result
 
     # Legacy muc#user shape.  A real request comes from the visitor's occupant
     # JID (``room/nick``) and its ``<item>`` carries only the affiliation; an
@@ -1863,8 +1888,8 @@ class JabberClient:
             return
         voice = _muc_voice_request(msg)
         if voice is not None:
-            logger.info("VOICE request in %s from %s", voice["room"],
-                        voice["from"])
+            logger.info("VOICE request in %s from %s nick=%s", voice["room"],
+                        voice["from"], voice["nick"] or "?")
             self.emit("muc_voice_requested", voice["room"], voice["from"],
                       voice["nick"])
 

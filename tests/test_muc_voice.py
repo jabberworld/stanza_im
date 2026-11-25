@@ -62,6 +62,19 @@ check("a data-form voice request is parsed",
       _muc_voice_request(form) == {
           "room": "room@conf.example", "nick": "guest",
           "from": "room@conf.example/guest"})
+# Some servers relay the form from the bare room; the requester is then only
+# in the form fields (the emu-land request that lost its nickname).
+room_form = _msg("room@conf.example",
+                 "<x xmlns='jabber:x:data' type='form'>"
+                 f"<field var='FORM_TYPE'><value>{MUC_REQUEST}</value></field>"
+                 "<field var='muc#jid'><value>guest@x/phone</value></field>"
+                 "<field var='muc#roomnick'><value>Гость</value></field>"
+                 "<field var='muc#role'><value>participant</value></field>"
+                 "</x>", "normal")
+check("a bare-room data-form request keeps its form identity",
+      _muc_voice_request(room_form) == {
+          "room": "room@conf.example", "nick": "Гость",
+          "from": "guest@x/phone"})
 invite = _msg("room@conf.example",
               f"<x xmlns='{MUC_USER}'><invite from='a@b/c'/></x>", "normal")
 check("a mediated invite is not a voice request",
@@ -282,6 +295,17 @@ row = w._events_list.itemWidget(w._events_list.item(w._events_list.count() - 1))
 check("a moderator gets a voice-request row",
       isinstance(row, _VoiceRequestRow) and row.jid == "guest@x"
       and row.nick == "guest")
+# The Events row must name a bare-room form's nickname, not the room JID.
+w._on_muc_voice_request(room, "formguest@x/phone", "ФормаГость")
+row_form = w._events_list.itemWidget(
+    w._events_list.item(w._events_list.count() - 1))
+labels = [label.text() for label in row_form.findChildren(QtWidgets.QLabel)]
+check("a form voice request row uses the room nickname",
+      isinstance(row_form, _VoiceRequestRow)
+      and row_form.nick == "ФормаГость"
+      and any("ФормаГость" in text for text in labels)
+      and not any(text.startswith("Пользователь room@conf.example")
+                  for text in labels))
 row.granted.emit(room, "guest", "guest@x")
 asyncio.get_event_loop().run_until_complete(asyncio.sleep(0.05))
 check("grant calls client.grant_voice with the nick",
