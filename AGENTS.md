@@ -4403,7 +4403,9 @@ text is kept. Returning activity (`eventFilter`) resumes
    `_maybe_suspend_tabs` timer still catches any remaining cold tabs. It asks
    `ChatWindow.suspend_tab` for tabs that are not current, have no unread
    message and saw no activity within the window; `ChatWidget.suspend`
-   frees the `ChatView`/WebEngine page and swaps in a `_NullView` stub (messages
+   frees the `ChatView`/WebEngine page and the MUC participant row widgets
+   (the participant data stays in `_users` and `resume` rebuilds the rows) and
+   swaps in a `_NullView` stub (messages
    keep accumulating in Python), while `resume` (lazy, on tab activation)
    rebuilds the view and re-renders `_history`/`_messages` **once**, deferred by
    80 ms (`_resume_render_timer`): an unread tab replaces that window with its
@@ -4423,7 +4425,9 @@ text is kept. Returning activity (`eventFilter`) resumes
 7. **Per-tab bounds**: an open tab keeps at most `_HISTORY_MAX` (5000) history
    rows, `_MESSAGES_MAX` live rows and `_STATUS_MAX` (300) status lines
    (`chat_widget.py`), while the WebEngine DOM trims to
-   `ChatView._MAX_DOM_MESSAGES` (500) message nodes; older messages stay in
+   `ChatView._MAX_DOM_MESSAGES` (500) message nodes; the `-m` report also
+   lists `qml_views`, `chat_widgets` and `suspended_chats` so QML/tab memory
+   can be separated from Python heap. Older messages stay in
    SQLite/MAM and are re-fetched by the paging menus. `chat.history_limit`
    (default 50, 10–1000, Preferences → Chat → «General») is the on-open window;
    DB/MAM requests page in `_HISTORY_PAGE` (60) steps so a large window never

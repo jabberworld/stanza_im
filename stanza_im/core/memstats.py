@@ -307,6 +307,23 @@ def _qt_counts() -> tuple[int, int]:
     return len(widgets), views
 
 
+def _ui_counts() -> tuple[int, int, int]:
+    """``(qml_views, chat_widgets, suspended_chat_widgets)`` for diagnostics."""
+    try:
+        from PyQt6 import QtWidgets
+        app = QtWidgets.QApplication.instance()
+        if app is None:
+            return 0, 0, 0
+        widgets = app.allWidgets()
+    except Exception:  # noqa: BLE001
+        return 0, 0, 0
+    qml = sum(1 for w in widgets if type(w).__name__ == "QmlChatView")
+    chats = [w for w in widgets if type(w).__name__ == "ChatWidget"]
+    suspended = sum(1 for w in chats
+                    if bool(getattr(w, "suspended", False)))
+    return qml, len(chats), suspended
+
+
 def _pixmap_cache_limit() -> int | None:
     """``QPixmapCache`` limit in KiB (None when Qt is unavailable)."""
     try:
@@ -472,6 +489,7 @@ def report(logger, top: int = 12, deep: bool | None = None) -> None:
     main = _proc_mem(os.getpid())
     children = _children()
     widgets, views = _qt_counts()
+    qml_views, chat_widgets, suspended_chats = _ui_counts()
     pixmap_limit = _pixmap_cache_limit()
     stacks = _loaded_stacks()
     traced, _peak = (tracemalloc.get_traced_memory()
@@ -503,6 +521,8 @@ def report(logger, top: int = 12, deep: bool | None = None) -> None:
         lines.append(f"      child pid={pid} type={ctype}"
                      f" comm={comm or '?'} rss={_fmt(crss)} pss={_fmt(cpss)}")
     lines.append(f"    qt: widgets={widgets} webengine_views={views}"
+                 f" qml_views={qml_views} chat_widgets={chat_widgets}"
+                 f" suspended_chats={suspended_chats}"
                  f" pixmap_cache_limit={pixmap_limit}K")
     lines.append(f"    python: modules={len(sys.modules)}"
                  f" heavy=[{', '.join(stacks)}]")

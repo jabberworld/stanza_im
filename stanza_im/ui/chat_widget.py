@@ -3100,6 +3100,7 @@ class ChatWidget(QtWidgets.QWidget):
             self._typing_timer.stop()
         except RuntimeError:
             pass
+        self._clear_muc_rows()
         try:
             self._view.shutdown()
         except (AttributeError, RuntimeError):
@@ -3125,6 +3126,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._view.set_notes_enabled(self._notes_enabled)
         self._chat_col.insertWidget(0, view, 1)
         self._view.set_chat_zoom(self._text_scale)
+        self._sync_muc_users()
         self._preserve_fraction = self._suspended_fraction
         # Deferred: an unread tab replaces this window with its history load in
         # the same turn (``set_history`` -> ``_render_all`` cancels the timer).
@@ -4553,6 +4555,20 @@ class ChatWidget(QtWidgets.QWidget):
         except RuntimeError:
             pass
 
+    def _clear_muc_rows(self) -> None:
+        """Drop every participant row widget while keeping the data."""
+        if not self.is_muc or not hasattr(self, "_users_list"):
+            return
+        for state in list(self._muc_rows.values()):
+            self._drop_muc_row(state)
+        try:
+            self._users_list.clear()
+        except RuntimeError:
+            pass
+        self._muc_rows = {}
+        self._muc_headers = {}
+        self._muc_grouped = {}
+
     def _render_muc_users(self):
         """Drop every participant row and build the list from scratch."""
         if not self.is_muc:
@@ -4582,6 +4598,10 @@ class ChatWidget(QtWidgets.QWidget):
 
     def _sync_muc_users(self, refresh_avatars: bool = False) -> None:
         """Add/update/remove only the participant rows that changed."""
+        if self._suspended:
+            # A hidden tab keeps the participant data in ``_users``; its rows
+            # are rebuilt by ``resume`` (they are a large QWidget tree).
+            return
         by_nick: dict[str, dict] = {}
         for user in self._users:
             nick = str(user.get("nick", ""))
