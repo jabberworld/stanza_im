@@ -58,6 +58,9 @@ Rectangle {
     property int selectionFocusIndex: -1
     property int selectionFocusPos: 0
     property bool selectionMoved: false
+    property int selectionPendingIndex: -1
+    property real selectionPendingX: 0
+    property real selectionPendingY: 0
 
     function _pinBottom() {
         if (!root._stickBottom || list.count === 0)
@@ -231,6 +234,15 @@ Rectangle {
         root.selectionFocusIndex = -1
         root.selectionAnchorPos = 0
         root.selectionFocusPos = 0
+        root.selectionPendingIndex = -1
+    }
+
+    function prepareSelection(index, x, y) {
+        root.clearSelection()
+        root.selectionPendingIndex = index
+        root.selectionPendingX = x
+        root.selectionPendingY = y
+        root.selectionActive = true
     }
 
     function beginSelection(index, editor, x, y) {
@@ -242,6 +254,7 @@ Rectangle {
         root.selectionAnchorPos = pos
         root.selectionFocusPos = pos
         root.selectionMoved = false
+        root.selectionPendingIndex = -1
     }
 
     function updateSelectionAt(x, y) {
@@ -374,7 +387,7 @@ Rectangle {
             property string quickRef: model.quickResponseRef || ""
             property string stableRef: model.replyAbleId || model.ref || ""
             property var reactionsData: model.reactions || []
-            property alias bodyEditor: bodyEdit
+            property var bodyEditor: bodyEditLoader.item
             property alias bodyMouse: bodySelect
 
             Component.onCompleted: root.applySelectionToRow(row, index)
@@ -401,13 +414,13 @@ Rectangle {
                 acceptedButtons: Qt.RightButton
                 onClicked: {
                     var p = mapToGlobal(mouse.x, mouse.y)
-                    var local = bodyEdit.mapFromItem(row, mouse.x, mouse.y)
-                    var link = bodyEdit.linkAt(local.x, local.y) || ""
+                    var editor = row.bodyEditor || bodyText
+                    var local = editor.mapFromItem(row, mouse.x, mouse.y)
+                    var link = editor.linkAt(local.x, local.y) || ""
                     chatBridge.messageContext(
                         model.replyAbleId || model.ref || "",
                         model.sender || "", model.time || "",
-                        root.selectionText() || bodyEdit.selectedText
-                            || model.body || "",
+                        root.selectionText() || model.body || "",
                         model.media && model.media.url
                             ? model.media.url : "",
                         link, p.x, p.y)
@@ -576,37 +589,72 @@ Rectangle {
                             maximumLineCount: 2
                         }
 
-                        Text {
-                            id: bodyMeasure
+                        Item {
+                            id: bodyBox
                             width: parent.width
-                            visible: false
-                            text: model.displayHtml || model.bodyHtml || ""
-                            font.family: root.bodyFontFamily
-                            font.pixelSize: root.bodyFontSize
-                            font.italic: model.kind === "action"
-                            wrapMode: Text.Wrap
-                            textFormat: Text.RichText
-                        }
+                            height: Math.max(1, bodyText.implicitHeight)
 
-                        TextEdit {
-                            id: bodyEdit
-                            objectName: "bodyEdit"
-                            width: parent.width
-                            height: Math.max(1, bodyMeasure.implicitHeight)
-                            text: model.displayHtml || model.bodyHtml || ""
-                            color: root.textColor
-                            font.family: root.bodyFontFamily
-                            font.pixelSize: root.bodyFontSize
-                            font.italic: model.kind === "action"
-                            wrapMode: TextEdit.Wrap
-                            textFormat: TextEdit.RichText
-                            readOnly: true
-                            selectByMouse: false
-                            persistentSelection: true
-                            activeFocusOnPress: false
-                            cursorVisible: false
-                            onLinkActivated: function(link) {
-                                chatBridge.openLink(link)
+                            Text {
+                                id: bodyText
+                                objectName: "bodyText"
+                                width: parent.width
+                                visible: !bodyEditLoader.visible
+                                text: model.displayHtml || model.bodyHtml || ""
+                                color: root.textColor
+                                font.family: root.bodyFontFamily
+                                font.pixelSize: root.bodyFontSize
+                                font.italic: model.kind === "action"
+                                wrapMode: Text.Wrap
+                                textFormat: Text.RichText
+                                onLinkActivated: function(link) {
+                                    chatBridge.openLink(link)
+                                }
+                            }
+
+                            Component {
+                                id: bodyEditComponent
+                                TextEdit {
+                                    id: bodyEdit
+                                    objectName: "bodyEdit"
+                                    readOnly: true
+                                    selectByMouse: false
+                                    persistentSelection: true
+                                    activeFocusOnPress: false
+                                    cursorVisible: false
+                                    wrapMode: TextEdit.Wrap
+                                    textFormat: TextEdit.RichText
+                                    onLinkActivated: function(link) {
+                                        chatBridge.openLink(link)
+                                    }
+                                }
+                            }
+
+                            Loader {
+                                id: bodyEditLoader
+                                width: parent.width
+                                height: bodyBox.height
+                                active: root.selectionActive
+                                    && (root._rangeForRow(index) !== null
+                                        || root.selectionPendingIndex === index)
+                                sourceComponent: bodyEditComponent
+                                visible: status === Loader.Ready
+                                onLoaded: {
+                                    item.width = bodyBox.width
+                                    item.height = bodyBox.height
+                                    item.text = model.displayHtml
+                                        || model.bodyHtml || ""
+                                    item.color = root.textColor
+                                    item.font.family = root.bodyFontFamily
+                                    item.font.pixelSize = root.bodyFontSize
+                                    item.font.italic = model.kind === "action"
+                                    if (root.selectionPendingIndex === index) {
+                                        root.beginSelection(index, item,
+                                            root.selectionPendingX,
+                                            root.selectionPendingY)
+                                    } else {
+                                        root.applySelectionToRow(item, index)
+                                    }
+                                }
                             }
 
                             MouseArea {
@@ -619,10 +667,12 @@ Rectangle {
                                 cursorShape: Qt.IBeamCursor
                                 onPressed: function(mouse) {
                                     if (mouse.button === Qt.RightButton) {
-                                        var p = mapToGlobal(
+                                        var p = mapToGlobal(mouse.x, mouse.y)
+                                        var editor = row.bodyEditor || bodyText
+                                        var local = editor.mapFromItem(row,
                                             mouse.x, mouse.y)
-                                        var link = bodyEdit.linkAt(
-                                            mouse.x, mouse.y) || ""
+                                        var link = editor.linkAt(local.x,
+                                            local.y) || ""
                                         chatBridge.messageContext(
                                             model.replyAbleId
                                                 || model.ref || "",
@@ -636,7 +686,7 @@ Rectangle {
                                             link, p.x, p.y)
                                         return
                                     }
-                                    root.beginSelection(index, bodyEdit,
+                                    root.prepareSelection(index,
                                         mouse.x, mouse.y)
                                 }
                                 onPositionChanged: function(mouse) {
@@ -662,16 +712,15 @@ Rectangle {
                                 }
                                 onReleased: function(mouse) {
                                     if (mouse.button === Qt.LeftButton)
-                                        root.endSelection(bodyEdit,
-                                            mouse.x, mouse.y)
+                                        root.endSelection(row.bodyEditor
+                                            || bodyText, mouse.x, mouse.y)
                                 }
                                 WheelHandler {
                                     onWheel: function(event) {
                                         if (!event.angleDelta.y)
                                             return
                                         var maxY = Math.max(0,
-                                            list.contentHeight
-                                            - list.height)
+                                            list.contentHeight - list.height)
                                         list.contentY = Math.max(0,
                                             Math.min(maxY,
                                                 list.contentY
@@ -680,7 +729,7 @@ Rectangle {
                                     }
                                 }
                             }
-                        }
+                            }
 
                         Flow {
                             width: parent.width

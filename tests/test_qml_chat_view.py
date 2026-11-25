@@ -311,7 +311,9 @@ body_texts = []
 
 
 def _collect_body_text(item):
-    if item.metaObject().className() == "QQuickPre64TextEdit":
+    if (item.metaObject().className() == "QQuickPre64TextEdit"
+            or (item.metaObject().className() == "QQuickText"
+                and item.objectName() == "bodyText")):
         body_texts.append(str(item.property("text") or ""))
     for child in item.childItems():
         _collect_body_text(child)

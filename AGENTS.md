@@ -1389,25 +1389,28 @@ Messages are rendered as HTML/CSS using Adium-compatible chat skins from
 is complete and keeps WebEngine as a fallback. Test it with
 `QT_QUICK_BACKEND=software QSG_RHI_BACKEND=software python3 tests/test_qml_chat_view.py`;
 switch the selector and reopen a tab (the setting is applied at tab creation).
-It mirrors the WebEngine typography (16 px body, 11 px sender, 9 px time), keeps
-the selectable `TextEdit` body for «В заметки», renders `/me` as an action row,
-uses local thumbnail files for cached images, exposes a vertical `ScrollBar`,
-and reports `visibleRefs`/`last_seen` so the jump button, partial-read state and
-anchor restore work. Media URLs stay plain links in the rich-text body: the QML
-renderer draws the media card itself, so `_transform_body(..., allow_media=False)`
-avoids a second huge data-URI `<img>` decode by `TextEdit`. Video/audio cards are
-lazy: `InlineMedia.qml` is a static poster/play card without Qt Multimedia, and
-`InlineMediaPlayer.qml` (the only QML file importing QtMultimedia) is loaded
-only after the user presses Play, so opening a room cannot initialize the
-Qt Multimedia backend. A shared QML
-selection controller tracks an anchor/focus
-`(row, character)` pair: visible rows are selected through `TextEdit.select()`,
-offscreen rows through `displayTextAt()`, so text can be selected across several
-messages and still reaches the context menu, Forward and «В заметки». Delegate
-height is measured by a hidden `Text` mirror instead of `TextEdit.contentHeight`
-(which changes while delegates are virtualized) and the list keeps a bounded
-`cacheBuffer` (10 000 px), so scrolling does not rewrite `contentHeight`
-under the viewport while the offscreen delegate cache stays bounded.
+It mirrors the WebEngine typography (16 px body, 11 px sender, 9 px time),
+renders normal rows with a lightweight `Text` body and only swaps in a
+`TextEdit` overlay while a selection is active, so selection, Forward and
+«В заметки» keep the rich text without one editor per message. It renders `/me`
+as an action row, uses local thumbnail files for cached images, exposes a
+vertical `ScrollBar`, and reports `visibleRefs`/`last_seen` so the jump button,
+partial-read state and anchor restore work. Media URLs stay plain links in the
+rich-text body: the QML renderer draws the media card itself, so
+`_transform_body(..., allow_media=False)` avoids a second huge data-URI `<img>`
+decode by the rich-text widget. Video/audio cards are lazy: `InlineMedia.qml`
+is a static poster/play card without Qt Multimedia, and `InlineMediaPlayer.qml`
+(the only QML file importing QtMultimedia) is loaded only after the user
+presses Play, so opening a room cannot initialize the Qt Multimedia backend. A
+shared QML selection controller tracks an anchor/focus `(row, character)` pair:
+the selected rows' `TextEdit` instances are selected through `TextEdit.select()`
+and offscreen rows through `displayTextAt()`, so text can be selected across
+several messages and still reaches the context menu, Forward and «В заметки».
+Delegate height comes from the body `Text.implicitHeight` (never volatile
+`TextEdit.contentHeight`), so no hidden measurement copy is needed, and the list
+keeps a bounded `cacheBuffer` (10 000 px), so scrolling does not rewrite
+`contentHeight` under the viewport while the offscreen delegate cache stays
+bounded.
 The bottom is pinned with a tolerant `atBottom` (2 px) plus repeated
 `positionViewAtEnd` after delegate-height changes; user movement clears the
 bottom-follow flag before a height change can pull the view back. Hover actions
