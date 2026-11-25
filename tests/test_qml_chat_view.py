@@ -308,11 +308,15 @@ check("upward wheel scrolling does not jump back",
       all(a <= b for a, b in zip(positions, positions[1:])))
 
 body_texts = []
+editor_bodies = []
 
 
 def _collect_body_text(item):
-    if (item.metaObject().className() == "QQuickPre64TextEdit"
-            or (item.metaObject().className() == "QQuickText"
+    class_name = item.metaObject().className()
+    if class_name == "QQuickPre64TextEdit":
+        editor_bodies.append(item.objectName())
+    if (class_name == "QQuickPre64TextEdit"
+            or (class_name == "QQuickText"
                 and item.objectName() == "bodyText")):
         body_texts.append(str(item.property("text") or ""))
     for child in item.childItems():
@@ -320,6 +324,8 @@ def _collect_body_text(item):
 
 
 _collect_body_text(scroll_root)
+check("normal message rows do not create TextEdit bodies",
+      not editor_bodies)
 check("visible message bodies have text during scrolling",
       body_texts and all(body_texts))
 scroll_view.shutdown()

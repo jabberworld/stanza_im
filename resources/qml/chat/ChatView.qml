@@ -729,7 +729,7 @@ Rectangle {
                                     }
                                 }
                             }
-                            }
+                        }
 
                         Flow {
                             width: parent.width
