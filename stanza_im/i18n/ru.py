@@ -772,6 +772,13 @@ STRINGS = {
     "muc_invite_received_unknown": "Кто-то приглашает вас в {room}",
     "muc_invite_join": "Присоединиться",
     "muc_invite_decline": "Отклонить",
+    "prefs_transport_invite_display": "Приглашения от транспортов",
+    "prefs_transport_invite_ignore": "Игнорировать",
+    "prefs_transport_invite_events": "В событиях",
+    "prefs_transport_invite_full": "Полное отображение",
+    "event_transport_invite_title": "Транспорт {who} приглашает вас в {room}",
+    "event_transport_invite_ignore": "Игнорировать",
+    "event_transport_invite_ignored": "Игнорировано",
     # vCard
     "vcard_info_title": "Информация о контакте",
     "vcard_copy_jid": "Скопировать XMPP-адрес",

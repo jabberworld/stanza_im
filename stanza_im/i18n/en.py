@@ -772,6 +772,13 @@ STRINGS = {
     "muc_invite_received_unknown": "Somebody invites you to {room}",
     "muc_invite_join": "Join",
     "muc_invite_decline": "Decline",
+    "prefs_transport_invite_display": "Transport invitations",
+    "prefs_transport_invite_ignore": "Ignore",
+    "prefs_transport_invite_events": "In Events",
+    "prefs_transport_invite_full": "Show fully",
+    "event_transport_invite_title": "Transport {who} invites you to {room}",
+    "event_transport_invite_ignore": "Ignore",
+    "event_transport_invite_ignored": "Ignored",
     # vCard
     "vcard_info_title": "Contact info",
     "vcard_copy_jid": "Copy XMPP address",

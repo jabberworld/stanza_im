@@ -6498,6 +6498,7 @@ class JabberClient:
         cursor = sync_state.load_cursor(self.jid_str)
         last_id = str(cursor.get("archive_id") or "")
         last_ts = str(cursor.get("ts") or "")
+        logger.info("MAM[global] cursor id=%s ts=%s", last_id, last_ts)
         self._global_sync_start_ts = last_ts
         if not last_ts and not last_id:
             logger.debug("MAM[global] no cursor; skipping")

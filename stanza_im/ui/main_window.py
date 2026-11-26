@@ -204,6 +204,65 @@ class _SubscriptionRequestRow(QtWidgets.QWidget):
                              else tr("event_rejected"))
 
 
+class _TransportInviteRow(QtWidgets.QWidget):
+    """Events tab row for a MUC invitation relayed by a gateway."""
+
+    join_requested = QtCore.pyqtSignal(str, str, str)  # room, password, nick
+
+    def __init__(self, room: str, inviter: str, reason: str = "",
+                 password: str = "", nick: str = "", parent=None):
+        super().__init__(parent)
+        self.room = room
+        self.inviter = inviter
+        self.password = password
+        self.nick = nick
+        self._resolved = False
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(3)
+
+        self._title = QtWidgets.QLabel(
+            tr("event_transport_invite_title", who=inviter or room,
+               room=room))
+        self._title.setWordWrap(True)
+        layout.addWidget(self._title)
+        stamp = QtWidgets.QLabel(time.strftime("%H:%M"))
+        stamp.setStyleSheet("color: palette(mid); font-size: 90%;")
+        layout.addWidget(stamp)
+        if reason:
+            note = QtWidgets.QLabel(reason)
+            note.setWordWrap(True)
+            note.setStyleSheet("color: palette(mid); font-size: 90%;")
+            layout.addWidget(note)
+
+        buttons = QtWidgets.QHBoxLayout()
+        self._join = QtWidgets.QPushButton(tr("muc_invite_join"), self)
+        self._join.setIcon(QtGui.QIcon(find_icon("ok.png")))
+        self._join.clicked.connect(
+            lambda: self.join_requested.emit(
+                self.room, self.password, self.nick))
+        self._ignore = QtWidgets.QPushButton(
+            tr("event_transport_invite_ignore"), self)
+        self._ignore.setIcon(QtGui.QIcon(find_icon("process-stop.png")))
+        self._ignore.clicked.connect(self._mark_ignored)
+        buttons.addWidget(self._join)
+        buttons.addWidget(self._ignore)
+        layout.addLayout(buttons)
+        self._result = QtWidgets.QLabel("", self)
+        layout.addWidget(self._result)
+
+    def _mark_ignored(self) -> None:
+        if self._resolved:
+            return
+        self._resolved = True
+        self._join.setVisible(False)
+        self._ignore.setVisible(False)
+        self._result.setText(tr("event_transport_invite_ignored"))
+
+    def resolved(self) -> bool:
+        return self._resolved
+
+
 class _VoiceRequestRow(QtWidgets.QWidget):
     """Events tab row: a MUC visitor asking for voice (XEP-0045 §7.13)."""
 
@@ -636,6 +695,10 @@ class MainWindow(QtWidgets.QMainWindow):
         #: MDS+MAM unread reconstruction: in-flight and already-resolved points.
         self._mds_reconciling: set[str] = set()
         self._mds_reconciled: set[tuple[str, str]] = set()
+        # One forced rebuild per (conversation, displayed id) per session.
+        # Without this a login MDS burst repeatedly fetches the same archive
+        # block (support: the same 75 messages five times).
+        self._mds_force_done: set[tuple[str, str]] = set()
 
         # Shared by the XEP-0490 clamp and the ordinary MDS/MAM reconcile.
         # Keeping both paths behind the same small pool prevents a startup
@@ -9664,44 +9727,130 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._startup_sync_task = self._start_task(self._run_startup_sync())
 
+    def _log_startup_memory(self, tag: str, **fields) -> None:
+        """One compact startup-phase memory sample for -m/-l diagnostics."""
+        try:
+            from stanza_im.core import memstats
+            snap = memstats.ui_snapshot()
+            rss = memstats.rss_kb()
+            extra = " ".join(f"{key}={value}"
+                             for key, value in fields.items() if value)
+            logger.info(
+                "MEM[%s] rss=%s sqlite_open=%s qml_views=%s"
+                " chat_widgets=%s widgets=%s%s",
+                tag, "?" if rss is None else f"{rss / 1024:.1f}M",
+                snap["sqlite_open"], snap["qml_views"], snap["chat_widgets"],
+                snap["widgets"], (" " + extra) if extra else "")
+        except Exception:  # noqa: BLE001 - diagnostics must never break login
+            logger.debug("MEM[%s] sample failed", tag, exc_info=True)
+
+    async def _local_newest_timestamp(self) -> str:
+        """Newest timestamp across local histories (no server request)."""
+        from stanza_im.core import history
+        try:
+            jids = history.list_history_jids()
+        except Exception:  # noqa: BLE001
+            return ""
+        newest = ""
+        for jid in jids:
+            try:
+                stamp = await history.newest_timestamp_async(jid)
+            except Exception:  # noqa: BLE001
+                continue
+            if stamp and stamp > newest:
+                newest = stamp
+        return newest
+
+    async def _finish_startup_sync(self, client) -> None:
+        """Close the bulk SQLite pool and release its native pages."""
+        if self._client is not client:
+            return
+        from stanza_im.core import history
+        self._log_startup_memory("startup-sync-done")
+        try:
+            await asyncio.to_thread(history.close_all)
+            await asyncio.to_thread(self._trim_main_process_memory)
+        except Exception:  # noqa: BLE001 - housekeeping only
+            logger.debug("Startup history cleanup failed", exc_info=True)
+        self._log_startup_memory("startup-after-trim")
+
     async def _run_startup_sync(self) -> None:
-        """Migrate once, then fetch every offline message through one MAM pass."""
+        """One automatic offline catch-up; never a full history download.
+
+        Startup is an event, not a user-selectable sync mode.  The account
+        cursor determines the first message to fetch.  A fresh profile with
+        server history seeds the cursor at the newest server point, so the old
+        archive is treated as already read and is loaded lazily when a chat is
+        opened.  A profile with local history but no cursor starts after its
+        newest local row instead of walking every chat's old read anchor.
+        """
         client = self._client
         if client is None:
             return
         from stanza_im.core import sync_state
         account = client.jid_str
         cursor = sync_state.load_cursor(account)
-        if not cursor.get("migrated"):
-            newest = await client.newest_global_mam_cursor()
-            if self._client is not client:
-                return
-            if newest is None:
-                # MAM is unavailable: keep the old per-chat behaviour rather
-                # than silently losing offline messages.
-                await self._legacy_startup_reconcile()
-                return
-            if self._has_local_state():
-                await self._legacy_startup_reconcile()
+        archive_id = str(cursor.get("archive_id") or "")
+        cursor_ts = str(cursor.get("ts") or "")
+        logger.info("MAM[global] state path=%s migrated=%s id=%s ts=%s",
+                    sync_state.path(), bool(cursor.get("migrated")),
+                    archive_id, cursor_ts)
+        self._log_startup_memory(
+            "startup-sync-before",
+            cursor_id=archive_id[:32],
+            cursor_ts=cursor_ts)
+        try:
+            if not (archive_id or cursor_ts):
+                local_ts = await self._local_newest_timestamp()
                 if self._client is not client:
                     return
-            # Seed the cursor with the pre-migration point; anything arriving
-            # during the legacy pass is fetched by the global pass below.
-            sync_state.save_cursor(
-                archive_id=newest[0], ts=newest[1], migrated=True,
-                account=account)
-        if client._global_mam_unsupported:
-            await self._legacy_startup_reconcile()
-            return
-        affected = await client.sync_global_mam()
-        if self._client is not client:
-            return
-        if affected:
-            await self._recompute_global_unread(
-                affected, client._global_sync_start_ts)
-        if client._global_mam_unsupported:
-            await self._legacy_startup_reconcile()
-        QtCore.QTimer.singleShot(2000, self._schedule_render_warmup)
+                if local_ts:
+                    sync_state.save_cursor(
+                        archive_id="", ts=local_ts, migrated=True,
+                        account=account)
+                    logger.info("MAM[global] seeded from local newest %s",
+                                local_ts)
+                else:
+                    newest = await client.newest_global_mam_cursor()
+                    if self._client is not client:
+                        return
+                    if newest is None:
+                        # The server has no account-wide archive.  Keep the
+                        # per-chat fallback only for a profile that already
+                        # has local unread/read state.
+                        if self._has_local_state():
+                            await self._legacy_startup_reconcile()
+                        return
+                    sync_state.save_cursor(
+                        archive_id=newest[0], ts=newest[1], migrated=True,
+                        account=account)
+                    logger.info(
+                        "MAM[global] seeded from server newest id=%s ts=%s",
+                        newest[0], newest[1])
+                cursor = sync_state.load_cursor(account)
+                if not cursor.get("migrated"):
+                    sync_state.save_cursor(
+                        archive_id=archive_id, ts=cursor_ts, migrated=True,
+                        account=account)
+            elif not cursor.get("migrated"):
+                sync_state.save_cursor(
+                    archive_id=archive_id, ts=cursor_ts, migrated=True,
+                    account=account)
+            if client._global_mam_unsupported:
+                if self._has_local_state():
+                    await self._legacy_startup_reconcile()
+                return
+            affected = await client.sync_global_mam()
+            if self._client is not client:
+                return
+            if affected:
+                await self._recompute_global_unread(
+                    affected, client._global_sync_start_ts)
+            if client._global_mam_unsupported and self._has_local_state():
+                await self._legacy_startup_reconcile()
+            QtCore.QTimer.singleShot(2000, self._schedule_render_warmup)
+        finally:
+            await self._finish_startup_sync(client)
 
     def _has_local_state(self) -> bool:
         """Whether this profile already has local history/read state."""
@@ -9822,8 +9971,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._unread_chats.pop(key, None)
             self._refresh_unread_badge(key)
             self._push_unread_to_chat(key)
-            if self._chat_window is not None:
-                chat = self._chat_window.get_chat(key)
+            chat_window = getattr(self, "_chat_window", None)
+            if chat_window is not None:
+                chat = chat_window.get_chat(key)
                 schedule = getattr(chat, "schedule_tail_refresh", None)
                 if callable(schedule):
                     # Merge the newly stored offline tail; a hidden tab keeps
@@ -10000,6 +10150,13 @@ class MainWindow(QtWidgets.QMainWindow):
             sid = str(entry.get("read_sid") or "")
         if key in self._mds_reconciling:
             return
+        force_key = (key, sid or "")
+        if force:
+            if force_key in self._mds_force_done:
+                logger.debug("MDS[skip] jid=%s sid=%s reason=already-forced",
+                             key, sid)
+                return
+            logger.debug("MDS[force] jid=%s sid=%s", key, sid)
         if sid and (key, sid) in self._mds_reconciled:
             if not force:
                 logger.debug("MDS[skip] jid=%s sid=%s reason=reconciled",
@@ -10239,6 +10396,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._mds_reconciling.discard(key)
             if done and sid:
                 self._mds_reconciled.add((key, sid))
+            if force and done:
+                self._mds_force_done.add(force_key)
             if history_changed:
                 self._reload_chat_after_sync(key)
 
@@ -13115,9 +13274,61 @@ class MainWindow(QtWidgets.QMainWindow):
             APP_NAME,
             tr("muc_invite_sent", room=self._muc_display_name(room)))
 
+    def _transport_invite_bare(self, value: str) -> str:
+        return str(value or "").split("/", 1)[0].strip().lower()
+
+    def _is_transport_invite(self, inviter: str, room: str) -> bool:
+        """Whether an invitation came from an added transport/gateway."""
+        bare = self._transport_invite_bare(inviter)
+        transports = {
+            self._transport_invite_bare(jid)
+            for jid in (set(getattr(self, "_transport_jids", set()))
+                        | set(getattr(self, "_session_transports", set())))
+        }
+        if bare and bare in transports:
+            return True
+        domain = room.split("@", 1)[1].lower() if "@" in room else ""
+        if domain:
+            for jid in transports:
+                if jid and (jid == domain or jid.endswith("." + domain)):
+                    return True
+            # A service/transport JID has no local part; a room on that
+            # domain is also a transport room (e.g. group-…@tg…).
+            if domain in transports:
+                return True
+        return bool(bare and "@" not in bare)
+
+    def _push_transport_invite(self, inviter: str, room: str,
+                               password: str, reason: str) -> None:
+        self._clear_events_placeholder()
+        item = QtWidgets.QListWidgetItem(self._events_list)
+        nick = self._client.jid_str.split("@", 1)[0] if self._client else ""
+        widget = _TransportInviteRow(
+            room, inviter, reason, password, nick, self._events_list)
+        widget.join_requested.connect(self._on_transport_invite_join)
+        item.setSizeHint(widget.sizeHint())
+        self._events_list.setItemWidget(item, widget)
+        self._bump_event_unread()
+
+    def _on_transport_invite_join(self, room: str, password: str,
+                                  nick: str) -> None:
+        if room:
+            self._join_muc(room, nick or "", password=password or "")
+
     def _on_muc_invite_received(self, inviter: str, room: str, password: str,
                                 reason: str) -> None:
-        """A MUC invitation arrived — notify (OSD + prompt), never a chat."""
+        """A MUC invitation arrived — events, OSD+prompt, or hidden."""
+        chat_cfg = getattr(getattr(self, "_config", None), "chat", None)
+        mode = str(getattr(chat_cfg, "transport_invite_display", "events")
+                   or "events")
+        if self._is_transport_invite(inviter, room):
+            if mode == "ignore":
+                logger.debug("Transport invitation ignored: %s -> %s",
+                             inviter, room)
+                return
+            if mode == "events":
+                self._push_transport_invite(inviter, room, password, reason)
+                return
         from stanza_im.ui.conference_dialog import IncomingInviteDialog
         label = self._muc_invite_inviter_label(room, inviter)
         self._notify_osd_invite(label, room)
@@ -14128,6 +14339,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._mam_unsupported.clear()
         self._mds_reconciling.clear()
         self._mds_reconciled.clear()
+        self._mds_force_done.clear()
         self._mds_remote.clear()
         task = self._startup_sync_task
         if task is not None and not task.done():

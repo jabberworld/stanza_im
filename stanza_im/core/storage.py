@@ -80,6 +80,7 @@ class Config:
                  "whiteboard_image_upload": "auto",
                  "muc_auto_nick": True, "muc_confirm_leave": True,
                  "muc_minimize_startup": True, "message_styling": True,
+                 "transport_invite_display": "events",
                  "message_displayed_sync": True,
                  "mds_displayed_throttle": 3,
                  "allow_incoming_edits": True,

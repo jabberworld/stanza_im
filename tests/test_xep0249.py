@@ -23,7 +23,7 @@ import slixmpp
 
 from stanza_im.core import client as client_mod
 from stanza_im.i18n import load as i18n_load
-from stanza_im.ui.main_window import MainWindow
+from stanza_im.ui.main_window import MainWindow, _TransportInviteRow
 
 i18n_load("en")
 
@@ -214,7 +214,7 @@ check("inviter without a known nick falls back to the jid",
 
 # 5. an invitation never becomes a 1:1 chat message -------------------------
 received = []
-c.on("message_received", lambda *a: received.append(a))
+c.on("message_received", lambda *a, **k: received.append(a))
 
 inv = slixmpp.Message()
 inv["from"] = "bimroom@conference.jabberworld.info"
@@ -273,6 +273,55 @@ win._notify_osd_invite("", "room@conf.example")
 check("invite OSD falls back to the neutral text",
       win._osd.calls[-1] == ("Conference invitation",
                              "Somebody invites you to room@conf.example"))
+
+# 7. transport invitations: events / ignore / full -------------------------
+win._transport_jids = {"tg.jabberworld.info"}
+win._session_transports = set()
+check("a gateway invite is classified as transport",
+      win._is_transport_invite("tg.jabberworld.info",
+                               "group-1@tg.jabberworld.info"))
+check("an ordinary contact invite is not a transport invite",
+      not win._is_transport_invite("anna@example.com", "room@conf.example"))
+
+win._config.chat.transport_invite_display = "events"
+win._events_list.clear()
+win._osd.calls.clear()
+win._on_muc_invite_received(
+    "tg.jabberworld.info", "group-1@tg.jabberworld.info", "",
+    "This group could not be added automatically")
+app.processEvents()
+check("a transport invite is added to Events",
+      win._events_list.count() == 1)
+invite_row = win._events_list.itemWidget(win._events_list.item(0))
+check("the transport invite row has Join and Ignore",
+      isinstance(invite_row, _TransportInviteRow)
+      and invite_row.findChildren(QtWidgets.QPushButton))
+joined = []
+win._join_muc = lambda room, nick, password="": joined.append(
+    (room, nick, password))
+next(b for b in invite_row.findChildren(QtWidgets.QPushButton)
+     if b.text() == "Join").click()
+app.processEvents()
+check("Join uses the local nickname and room password",
+      joined == [("group-1@tg.jabberworld.info", "me", "")])
+check("no OSD is shown for an Events transport invite",
+      win._osd.calls == [])
+
+invite_row._ignore.click()
+app.processEvents()
+check("Ignore keeps the row and marks it resolved",
+      win._events_list.count() == 1 and invite_row.resolved()
+      and invite_row._result.text() == "Ignored"
+      and not invite_row._join.isVisible()
+      and not invite_row._ignore.isVisible())
+
+win._events_list.clear()
+win._config.chat.transport_invite_display = "ignore"
+win._on_muc_invite_received(
+    "tg.jabberworld.info", "group-2@tg.jabberworld.info", "", "")
+app.processEvents()
+check("the ignore mode creates no event and no OSD",
+      win._events_list.count() == 0 and win._osd.calls == [])
 
 print("FAILURES:", FAILURES if FAILURES else "none")
 sys.exit(1 if FAILURES else 0)

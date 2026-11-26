@@ -2593,9 +2593,13 @@ A remote point in the middle of a block clears the read prefix and leaves the
 tail unread. Thus offline messages from many contacts are found by one archive
 stream, not by 200 per-chat queries; the sub-query path remains for
 open/joined/bookmarked/unread chats, ambiguous shared ids and servers without
-global MAM. The first run without a cursor executes the old per-chat reconcile
-once and seeds the cursor at the pre-migration point; a fresh profile only
-seeds it. [`tests/test_global_mam_sync.py`]
+global MAM. A first run without a cursor starts from the newest local row when
+local history exists, otherwise seeds the cursor at the newest server point and
+treats the old server archive as read (loaded lazily when a chat is opened). It
+never walks every chat's old read anchor; a legacy per-chat pass is only the
+fallback for servers without account-wide MAM. Startup closes the SQLite pool
+after the pass (`history._MAX_CONNECTIONS = 4`, 512 KiB page cache) and trims
+the native heap. [`tests/test_global_mam_sync.py`]
 
 **Partial read progress (`seen`)**: the WebEngine scroll poll returns every
 visible `#chat .stanza-message` ref (not only the bottom-most one), but the
@@ -3037,7 +3041,12 @@ XEP-0249 shape and the XEP-0045 mediated shape
 handled by its own `MatchXPath` when the `jabber:x:conference` element is
 absent) — is never rendered as a 1:1 chat message
 (`JabberClient._on_message` skips it, including carbon copies) and is surfaced
-only as the prompt plus an OSD notification. Failed vCard fetches emit `vcard_error` on the event
+only as the prompt plus an OSD notification. `chat.transport_invite_display`
+(`events` by default) filters invitations whose inviter/room domain is a known
+transport/gateway: `ignore` drops them, `events` adds a `_TransportInviteRow`
+with «Присоединиться»/«Игнорировать» (Ignore keeps the row marked ignored and
+disables both buttons), while `full` keeps the OSD + `IncomingInviteDialog`.
+Contact invitations always use `full`. Failed vCard fetches emit `vcard_error` on the event
 bus; `MainWindow._on_vcard_error` shows the user a notice only when the request
 was user-initiated (`_pending_profile` set), silently dropping background probes.
 The notice is a **non-blocking** tray balloon (never a modal `QMessageBox`, which

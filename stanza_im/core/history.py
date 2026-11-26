@@ -44,7 +44,7 @@ def set_profile(jid: str) -> None:
     HISTORY_DIR = constants.history_dir()
 
 
-_MAX_CONNECTIONS = 32
+_MAX_CONNECTIONS = 4
 _CONN_TTL = 300.0
 
 # Serialises all access to the connection pool and every pooled connection.
@@ -260,6 +260,14 @@ def _connection(jid: str) -> sqlite3.Connection:
         os.makedirs(HISTORY_DIR, exist_ok=True)
         conn = sqlite3.connect(_path(jid), timeout=5,
                                check_same_thread=False)
+        # Keep each contact database's page cache small: the pool is an LRU
+        # for the few chats the UI is using, not a bulk-import cache.  A MAM
+        # catch-up can touch dozens of stores in one pass and the default
+        # 2 MiB per connection adds up quickly across separate contact DBs.
+        try:
+            conn.execute("PRAGMA cache_size=-512")
+        except sqlite3.Error:
+            pass
         # ``localtime`` would treat legacy naive timestamps (stored as local
         # wall-clock strings) as UTC.  Use the same Python conversion as the
         # UI instead, so aware and legacy rows agree on their local day.
@@ -1462,6 +1470,12 @@ def clear_all() -> int:
         except OSError as exc:
             logger.warning("Could not remove history file %s: %s", name, exc)
     return removed
+
+
+def open_connections() -> int:
+    """Number of SQLite connections currently held by the pool."""
+    with _lock:
+        return len(_pool)
 
 
 def close(jid: str) -> None:

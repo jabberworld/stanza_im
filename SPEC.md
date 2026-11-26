@@ -426,6 +426,7 @@ human-readable display name is set separately with `setApplicationDisplayName`.
 | `chat.whiteboard_image_upload` | `auto` | How a whiteboard image is embedded (Preferences → Chat → «Конференции»): `auto` = upload via HTTP File Upload (XEP-0363) when the peer advertises `urn:xmpp:http:upload:0` (falling back to an inline `data:` URI); `embed` = always inline `data:`, compatible with the minimal profile. `WhiteboardDialog._image_upload_mode`. |
 | `emoji.recent` | `[]` | Most recently used XEP-0444 reaction emoji (up to 24, most recent first), shown in the picker's «Недавние» area above the category tabs. Updated by `MainWindow._remember_emoji`. Stored as literal UTF-8 emoji (the TOML writer uses `ensure_ascii=False`). |
 | `chat.muc_name_source` | `from_name` | Conference display-name source (Preferences → Chat → «Конференции» + info label tooltip): `from_name` = bookmark name → room/disco name → JID localpart; `from_vcard` = bookmark name → vCard `fn` → vCard `nickname` → room/disco name → JID localpart. A bookmark name equal to the room JID is ignored. Applied live by `MainWindow._refresh_muc_names` (tab title + roster). |
+| `chat.transport_invite_display` | `events` | Transport/gateway MUC invitations: `events` (Events row with Join/Ignore), `ignore`, or `full` (OSD + `IncomingInviteDialog`). Contact invitations are never filtered. |
 | `appearance.roster_font` / `roster_font_size` | `""` / `0` | Roster typeface (QSS); `""`/`0` = Qt default. Rendered by `MainWindow._apply_roster_font`. |
 | `appearance.chat_font` / `chat_font_size` | `""` / `0` | Chat font (pt) injected as a `body { font-family; font-size; } !important` override by `ChatThemeFactory.set_chat_font`; avatars/images are unaffected. |
 | `appearance.nick_font` / `nick_font_size` | `""` / `0` | Message-nickname font (pt) via `ChatThemeFactory.set_nick_font`: a `.sender { … } !important` rule, plus a `<span class="sender">` wrapper around `%sender%` when the skin has no sender class (candy); `""`/`0` = inherit the chat font. |
@@ -1233,7 +1234,10 @@ room relays the invitation), and a relay that names no inviter falls back to
 XEP-0045 mediated shape, `<x xmlns='http://jabber.org/protocol/muc#user'><invite
 from='…'/></x>`) is never rendered as a chat message — `JabberClient._on_message`
 drops it from `message_received` — and is surfaced only as the prompt plus an OSD
-notification.
+notification. Transport invitations are controlled by
+`chat.transport_invite_display`: `events` (default) adds a row with Join/Ignore
+to the Events tab, `ignore` drops them, and `full` keeps the OSD + dialog.
+Ignore keeps the row marked ignored; contact invitations are never filtered.
 
 ### 7.4 Strategy Pattern
 
@@ -2597,9 +2601,13 @@ Registers XEP plugins (conditionally where noted):
   and an unresolved remote id never clears a block. A quiet contact therefore
   costs no SQLite open or MAM query; the per-chat path remains for open/
   joined/bookmarked/unread chats, ambiguous displayed ids and servers without
-  global MAM. The first run without a cursor runs the old per-chat reconcile
-  once and seeds the cursor at the pre-migration point; a fresh profile only
-  seeds it. [`tests/test_global_mam_sync.py`]
+  global MAM. A first run without a cursor starts from the newest local row
+  when local history exists; otherwise it seeds the cursor at the newest server
+  point and treats old server history as read (loaded on demand). It never
+  walks every old read anchor; the legacy per-chat pass is only a fallback for
+  servers without account-wide MAM. The SQLite pool keeps four connections with
+  a 512 KiB page cache and is closed/trimmed after the startup pass.
+  [`tests/test_global_mam_sync.py`]
   Partial progress made by
   `_apply_visible_unread` is published through the same throttled timer, so
   opening a chat can advance the shared displayed point without a scroll poll.

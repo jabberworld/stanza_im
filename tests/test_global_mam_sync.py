@@ -241,9 +241,23 @@ class _StartupProbe:
         self._client = client
         self.legacy_calls = 0
         self.recomputed = []
+        self.local_newest_calls = 0
 
     def _has_local_state(self):
         return True
+
+    async def _local_newest_timestamp(self):
+        self.local_newest_calls += 1
+        return "2026-11-01T09:00:00Z"
+
+    def _log_startup_memory(self, *_args, **_kwargs):
+        pass
+
+    def _schedule_render_warmup(self):
+        pass
+
+    async def _finish_startup_sync(self, _client):
+        pass
 
     async def _legacy_startup_reconcile(self):
         self.legacy_calls += 1
@@ -256,15 +270,44 @@ sync_state.clear()
 fake_client = _FakeSyncClient()
 startup = _StartupProbe(fake_client)
 asyncio.run(MainWindow._run_startup_sync(startup))
-check("migration runs the legacy pass once", startup.legacy_calls == 1)
+check("migration starts from the local newest row",
+      startup.local_newest_calls == 1 and startup.legacy_calls == 0)
 check("migration then runs the global pass", fake_client.sync_calls == 1)
+check("the local newest row becomes the global cursor",
+      sync_state.load_cursor("me@x")["ts"] == "2026-11-01T09:00:00Z")
 check("migration saves a migrated cursor",
       sync_state.load_cursor("me@x")["migrated"] is True)
 check("the affected chats reach the unread recompute",
       startup.recomputed == [({"alice@x"}, "2026-11-01T10:00:00Z")])
 asyncio.run(MainWindow._run_startup_sync(startup))
-check("a migrated profile does not repeat the legacy pass",
-      startup.legacy_calls == 1 and fake_client.sync_calls == 2)
+check("a migrated profile never runs the legacy per-chat pass",
+      startup.legacy_calls == 0 and fake_client.sync_calls == 2)
+
+
+class _FreshStartupProbe(_StartupProbe):
+    def _has_local_state(self):
+        return False
+
+    async def _local_newest_timestamp(self):
+        self.local_newest_calls += 1
+        return ""
+
+
+class _FreshSyncClient(_FakeSyncClient):
+    async def sync_global_mam(self):
+        self.sync_calls += 1
+        return set()
+
+
+sync_state.clear()
+fresh_client = _FreshSyncClient()
+fresh = _FreshStartupProbe(fresh_client)
+asyncio.run(MainWindow._run_startup_sync(fresh))
+check("a fresh profile seeds from the server newest point",
+      fresh.legacy_calls == 0 and fresh_client.sync_calls == 1
+      and sync_state.load_cursor("me@x")["archive_id"] == "arc-new")
+check("a fresh profile does not import old server history",
+      fresh.recomputed == [])
 
 
 # 7. A quiet background MDS state does not start a per-chat clamp -----------

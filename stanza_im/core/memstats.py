@@ -369,7 +369,7 @@ def ui_snapshot() -> dict:
         "qml_reuse_items": False, "chat_widgets": 0,
         "suspended_chats": 0, "chat_history": 0, "chat_messages": 0,
         "chat_status": 0, "chat_users": 0, "chat_muc_rows": 0,
-        "chat_tabs": [], "widget_classes": {},
+        "chat_tabs": [], "widget_classes": {}, "sqlite_open": 0,
     }
     try:
         from PyQt6 import QtWidgets
@@ -436,6 +436,11 @@ def ui_snapshot() -> dict:
                 out["qml_data_uri_bytes"] += len(
                     str(media.get("thumbnailFile")
                         or media.get("thumbnail") or ""))
+    try:
+        from stanza_im.core import history
+        out["sqlite_open"] = int(history.open_connections())
+    except Exception:  # noqa: BLE001 - diagnostics only
+        pass
     chats = [w for w in widgets if type(w).__name__ == "ChatWidget"]
     out["chat_widgets"] = len(chats)
     tabs = []
@@ -678,7 +683,8 @@ def report(logger, top: int = 12, deep: bool | None = None) -> None:
     lines.append(f"    chats: history={ui['chat_history']}"
                  f" messages={ui['chat_messages']}"
                  f" status={ui['chat_status']} users={ui['chat_users']}"
-                 f" muc_rows={ui['chat_muc_rows']}")
+                 f" muc_rows={ui['chat_muc_rows']}"
+                 f" sqlite_open={ui['sqlite_open']}")
     for jid, suspended, history, messages, status, users, muc_rows in \
             ui["chat_tabs"][:8]:
         lines.append(f"      chat jid={jid or '?'}"

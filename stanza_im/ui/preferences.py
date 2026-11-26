@@ -1735,6 +1735,13 @@ class PreferencesDialog(QtWidgets.QDialog):
                                     tr("prefs_muc_minimize_startup")))
         muc_form.addRow(self._check("allow_moderation",
                                     tr("prefs_allow_moderation")))
+        muc_form.addRow(
+            tr("prefs_transport_invite_display"),
+            self._combo("transport_invite_display", [
+                ("prefs_transport_invite_events", "events"),
+                ("prefs_transport_invite_ignore", "ignore"),
+                ("prefs_transport_invite_full", "full"),
+            ], fixed_width=False))
         return self._tabs([(tr("prefs_general"), general),
                            (tr("prefs_chat_tab"), chat),
                            (tr("prefs_conferences"), muc)])
@@ -2333,6 +2340,8 @@ class PreferencesDialog(QtWidgets.QDialog):
             "muc_show_status_text": chat.muc_show_status_text,
             "muc_auto_nick": chat.muc_auto_nick,
             "muc_confirm_leave": chat.muc_confirm_leave,
+            "transport_invite_display": getattr(
+                chat, "transport_invite_display", "events"),
             "allow_moderation": bool(getattr(chat, "allow_moderation", True)),
             "muc_minimize_startup": chat.muc_minimize_startup,
             "send_software": privacy.send_software,
@@ -2572,6 +2581,8 @@ class PreferencesDialog(QtWidgets.QDialog):
                     "confirm_retraction", "idle_unload_minutes",
                     "muc_name_source", "open_incoming_tab"):
             cfg.chat[key] = self._value(key)
+        cfg.chat.transport_invite_display = str(
+            self._value("transport_invite_display") or "events")
         cfg.chat.spellcheck_enabled = bool(
             self._value("spellcheck_enabled"))
         cfg.chat.spellcheck_languages = list(
