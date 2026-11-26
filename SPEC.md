@@ -2605,8 +2605,10 @@ Registers XEP plugins (conditionally where noted):
   when local history exists; otherwise it seeds the cursor at the newest server
   point and treats old server history as read (loaded on demand). It never
   walks every old read anchor; the legacy per-chat pass is only a fallback for
-  servers without account-wide MAM. The SQLite pool keeps four connections with
-  a 512 KiB page cache and is closed/trimmed after the startup pass.
+  servers without account-wide MAM. MDS displayed points are collected during
+  the pass and applied afterwards from local history without per-chat MAM.
+  The SQLite pool keeps four connections with a 512 KiB page cache and is
+  closed/trimmed after the startup pass.
   [`tests/test_global_mam_sync.py`]
   Partial progress made by
   `_apply_visible_unread` is published through the same throttled timer, so

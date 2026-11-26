@@ -2597,9 +2597,11 @@ global MAM. A first run without a cursor starts from the newest local row when
 local history exists, otherwise seeds the cursor at the newest server point and
 treats the old server archive as read (loaded lazily when a chat is opened). It
 never walks every chat's old read anchor; a legacy per-chat pass is only the
-fallback for servers without account-wide MAM. Startup closes the SQLite pool
-after the pass (`history._MAX_CONNECTIONS = 4`, 512 KiB page cache) and trims
-the native heap. [`tests/test_global_mam_sync.py`]
+fallback for servers without account-wide MAM. Startup MDS displayed points
+are only collected while this pass runs; they are applied afterwards from local
+history without per-chat MAM requests. Startup closes the SQLite pool after the
+pass (`history._MAX_CONNECTIONS = 4`, 512 KiB page cache) and trims the native
+heap. [`tests/test_global_mam_sync.py`]
 
 **Partial read progress (`seen`)**: the WebEngine scroll poll returns every
 visible `#chat .stanza-message` ref (not only the bottom-most one), but the

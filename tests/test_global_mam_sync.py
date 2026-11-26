@@ -345,6 +345,13 @@ MainWindow._on_mds_displayed(fg, "active@x", "sid-2")
 check("a foreground MDS state still starts a clamp",
       fg.anchors == [] and len(fg.started) == 1)
 
+deferred = _MdsProbe(True)
+deferred._startup_sync_active = True
+MainWindow._on_mds_displayed(deferred, "startup@x", "sid-3", force=True)
+check("startup MDS points are deferred until the global pass",
+      deferred.started == []
+      and deferred._mds_remote == {"startup@x": "sid-3"})
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")

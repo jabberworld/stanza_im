@@ -433,6 +433,10 @@ class MainWindow(QtWidgets.QMainWindow):
         # Another device's XEP-0490 displayed point, kept apart from our own
         # read_sid so the global MAM pass can compare both.
         self._mds_remote: dict[str, str] = {}
+        # MDS catch-up runs before the account-wide MAM pass.  Its displayed
+        # points are only collected until that pass finishes; opening a MAM
+        # query per historical chat here caused a multi-minute startup storm.
+        self._startup_sync_active = False
         self._startup_sync_task = None
         # Restored counters must not blink the tray on the login screen.
         self._tray_blink_allowed = False
@@ -4694,6 +4698,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_conn_hint()
 
     def _on_login(self, jid: str, password: str, show: str):
+        self._startup_sync_active = True
         """Handle login form submission."""
         # Select the account's data directory and reload its counters before
         # the client (and any history) is created.
@@ -5046,6 +5051,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_session_started(self):
         logger.info("Session started, roster arriving...")
+        self._startup_sync_active = True
         # Let the initial roster/presence burst pass before reporting an
         # inactive desktop.  A server buffers CSIs and can otherwise hold
         # transport presences for many seconds.
@@ -9711,6 +9717,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if not key or not sid:
             return
         self._mds_remote[key] = sid
+        if force and getattr(self, "_startup_sync_active", False):
+            # The MDS catch-up is only collecting displayed points; the
+            # account-wide MAM pass will decide which conversations changed.
+            logger.debug("MDS[startup] jid=%s sid=%s deferred", key, sid)
+            return
         if not self._mds_foreground(key):
             # Keep the point in memory only.  The account-wide MAM pass will
             # tell us whether anything newer exists; persisting a remote sid
@@ -9722,6 +9733,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """Start the account-wide history catch-up after MDS is collected."""
         if self._client is None:
             return
+        self._startup_sync_active = True
         task = self._startup_sync_task
         if task is not None and not task.done():
             return
@@ -9761,10 +9773,50 @@ class MainWindow(QtWidgets.QMainWindow):
                 newest = stamp
         return newest
 
+    async def _apply_startup_mds_points(self) -> None:
+        """Apply collected displayed points without per-chat MAM requests.
+
+        The points are resolved against local history only.  A displayed point
+        newer than the local read/seen point moves the anchor and recounts the
+        local tail; an unresolved point is left for the chat-open path.
+        """
+        from stanza_im.core import history
+        for key, sid in list(getattr(self, "_mds_remote", {}).items()):
+            if not key or not sid:
+                continue
+            is_conf = getattr(self, "_is_conference_jid", None)
+            if (callable(is_conf) and is_conf(key)
+                    and key not in getattr(self, "_muc_joined", ())):
+                continue
+            try:
+                remote_ts = await history.timestamp_for_server_ref_async(
+                    key, sid)
+            except Exception:  # noqa: BLE001 - local lookup only
+                continue
+            if not remote_ts:
+                continue
+            entry = self._unread_chats.get(key)
+            local_ts = max(str((entry or {}).get("read_ts") or ""),
+                           str((entry or {}).get("seen_ts") or ""))
+            try:
+                if remote_ts > local_ts:
+                    await self._apply_mds_partial(key, sid, remote_ts)
+                else:
+                    self._set_mds_anchor(key, sid, remote_ts)
+            except Exception:  # noqa: BLE001 - one chat must not stop startup
+                logger.debug("MDS startup point failed for %s", key,
+                             exc_info=True)
+
     async def _finish_startup_sync(self, client) -> None:
-        """Close the bulk SQLite pool and release its native pages."""
+        """Apply pending MDS points, close the SQLite pool and trim."""
         if self._client is not client:
             return
+        try:
+            await self._apply_startup_mds_points()
+        except Exception:  # noqa: BLE001 - startup must never fail
+            logger.debug("Startup MDS point application failed", exc_info=True)
+        finally:
+            self._startup_sync_active = False
         from stanza_im.core import history
         self._log_startup_memory("startup-sync-done")
         try:
@@ -14340,6 +14392,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._mds_reconciling.clear()
         self._mds_reconciled.clear()
         self._mds_force_done.clear()
+        self._startup_sync_active = False
         self._mds_remote.clear()
         task = self._startup_sync_task
         if task is not None and not task.done():
