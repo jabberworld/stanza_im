@@ -450,6 +450,7 @@ STRINGS = {
     "notes_added_osd_title": "Заметки",
     "notes_added_osd": "Сообщение добавлено в заметки.",
     "chat_moderate": "Модерация",
+    "chat_menu": "Меню",
     "edit_cancel": "Отменить редактирование",
     "edit_in_progress": "Редактирование сообщения…",
     "msg_edited_tooltip": "Сообщение изменено",

@@ -73,6 +73,8 @@ Rectangle {
     property int actionWidth: 17
     property int actionHeight: 14
     property int actionBarHeight: 16
+    property int actionSlotWidth: 95
+    property color separatorColor: "#cccccc"
     property bool selectionDragging: false
     property int fabSize: 48
     property string actionReactLabel: "React"
@@ -80,6 +82,7 @@ Rectangle {
     property string actionEditLabel: "Edit"
     property string actionDeleteLabel: "Delete"
     property string actionModerateLabel: "Moderation"
+    property string actionMenuLabel: "Menu"
 
     function _pinBottom() {
         if (!root._stickBottom || list.count === 0)
@@ -419,8 +422,12 @@ Rectangle {
 
         ScrollBar.vertical: ScrollBar {
             id: verticalScrollBar
-            policy: ScrollBar.AsNeeded
+            orientation: Qt.Vertical
+            active: true
+            policy: list.contentHeight > list.height
+                ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             width: 10
+            z: 5
         }
 
         WheelHandler {
@@ -461,6 +468,16 @@ Rectangle {
                         ? "#fff3cd" : "transparent")
                 opacity: (model.unreadMarker || (root.highlightRef
                     && model.ref === root.highlightRef)) ? 0.55 : 0
+            }
+
+            Rectangle {
+                anchors.top: parent.top
+                width: parent.width
+                height: 1
+                color: root.separatorColor
+                opacity: 0.5
+                visible: model.kind !== "status"
+                    && !model.unreadMarker
             }
 
             HoverHandler {
@@ -547,8 +564,7 @@ Rectangle {
                                 elide: Text.ElideRight
                                 width: Math.max(20, headerRow.width
                                     - timeText.width - 6
-                                    - (messageActions.visible
-                                        ? messageActions.width + 8 : 0))
+                                    - messageActions.width - 8)
                                 MouseArea {
                                     width: Math.min(senderText.contentWidth,
                                         senderText.width)
@@ -562,10 +578,11 @@ Rectangle {
                             }
                             Rectangle {
                                 id: messageActions
-                                visible: rowHover.hovered
+                                opacity: (rowHover.hovered
                                     && !model.unreadMarker
-                                    && model.kind !== "status"
-                                width: actionsRow.width + 6
+                                    && model.kind !== "status") ? 1 : 0
+                                enabled: opacity > 0
+                                width: root.actionSlotWidth
                                 height: root.actionBarHeight
                                 radius: 4
                                 color: root.actionBgColor
@@ -727,6 +744,51 @@ Rectangle {
                                             text: model.outgoing
                                                 ? root.actionDeleteLabel
                                                 : root.actionModerateLabel
+                                        }
+                                    }
+
+                                    Item {
+                                        id: menuAction
+                                        width: root.actionWidth
+                                        height: root.actionHeight
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 3
+                                            color: menuMouse.containsMouse
+                                                ? root.actionHoverColor
+                                                : "transparent"
+                                        }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "..."
+                                            font.family: root.bodyFontFamily
+                                            font.pixelSize: root.actionFontSize
+                                            color: root.actionFgColor
+                                        }
+                                        MouseArea {
+                                            id: menuMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                var p = mapToGlobal(
+                                                    mouse.x, mouse.y)
+                                                chatBridge.messageContext(
+                                                    model.replyAbleId
+                                                        || model.ref || "",
+                                                    model.sender || "",
+                                                    model.time || "",
+                                                    root.selectionText()
+                                                        || model.body || "",
+                                                    model.media
+                                                        && model.media.url
+                                                        ? model.media.url : "",
+                                                    "", p.x, p.y)
+                                            }
+                                        }
+                                        ToolTip {
+                                            visible: menuMouse.containsMouse
+                                            text: root.actionMenuLabel
                                         }
                                     }
                                 }

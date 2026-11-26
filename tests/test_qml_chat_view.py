@@ -231,6 +231,18 @@ check("QML selection prevents the ListView from stealing the drag",
       and "interactive: false" in chat_qml)
 check("QML row hover covers the whole message",
       "HoverHandler" in chat_qml and "rowHover.hovered" in chat_qml)
+check("QML message actions include the WebEngine menu button",
+      "id: menuAction" in chat_qml and "text: \"...\"" in chat_qml)
+check("QML actions reserve a stable layout slot",
+      int(view.rootObject().property("actionSlotWidth")) >= 95
+      and "width: root.actionSlotWidth" in chat_qml
+      and "opacity: (rowHover.hovered" in chat_qml)
+check("QML rows draw a separator line",
+      "color: root.separatorColor" in chat_qml
+      and "height: 1" in chat_qml)
+check("QML scrollbar is shown only when the content overflows",
+      "ScrollBar.AlwaysOn" in chat_qml
+      and "ScrollBar.AlwaysOff" in chat_qml)
 media_view.add_message(
     sender="Bob", body="https://example.com/video.mp4", timestamp="12:03",
     direction="incoming", message_id="vid1",
@@ -303,6 +315,16 @@ def _find_class(item, class_name):
     return None
 
 
+def _find_class_contains(item, token):
+    if token in item.metaObject().className():
+        return item
+    for child in item.childItems():
+        found = _find_class_contains(child, token)
+        if found is not None:
+            return found
+    return None
+
+
 scroll_list = _find_class(scroll_root, "QQuickListView")
 heights = []
 positions = []
@@ -320,6 +342,9 @@ check("wheel scrolling keeps the content height stable",
       len(set(heights)) == 1)
 check("upward wheel scrolling does not jump back",
       all(a <= b for a, b in zip(positions, positions[1:])))
+scrollbar = _find_class_contains(scroll_root, "ScrollBar")
+check("the QML scrollbar is visible for a long chat",
+      scrollbar is not None and bool(scrollbar.property("visible")))
 
 body_texts = []
 editor_bodies = []

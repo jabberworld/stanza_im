@@ -197,6 +197,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._root.setProperty("actionHeight", max(14, self._px_default(14)))
         self._root.setProperty("actionBarHeight",
                                max(16, self._px_default(16)))
+        self._root.setProperty(
+            "actionSlotWidth",
+            max(95, 5 * max(17, self._px_default(17)) + 10))
+        self._root.setProperty(
+            "separatorColor",
+            getattr(self._theme, "_chat_separator_color", "") or muted)
         self._root.setProperty("incomingColor", colors["incoming"])
         self._root.setProperty("outgoingColor", colors["outgoing"])
         self._root.setProperty("statusColor", colors["status"])
@@ -218,6 +224,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._root.setProperty("actionEditLabel", tr("chat_edit"))
         self._root.setProperty("actionDeleteLabel", tr("chat_delete"))
         self._root.setProperty("actionModerateLabel", tr("chat_moderate"))
+        self._root.setProperty("actionMenuLabel", tr("chat_menu"))
 
     def _px(self, points: float) -> int:
         """Convert a CSS ``pt`` value to QML pixels, honouring chat zoom."""
