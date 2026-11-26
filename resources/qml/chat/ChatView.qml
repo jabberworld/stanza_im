@@ -51,6 +51,7 @@ Rectangle {
     property bool _pinning: false
     property real _lastContentY: 0
     property int _preserveToken: 0
+    property int _jumpToken: 0
     property string _lastVisibleJson: ""
     property bool selectionActive: false
     property int selectionAnchorIndex: -1
@@ -73,6 +74,7 @@ Rectangle {
     property int actionHeight: 14
     property int actionBarHeight: 16
     property bool selectionDragging: false
+    property int fabSize: 48
     property string actionReactLabel: "React"
     property string actionReplyLabel: "Reply"
     property string actionEditLabel: "Edit"
@@ -93,10 +95,13 @@ Rectangle {
         if (list.count === 0)
             return
         root._preserveToken += 1
+        root._jumpToken += 1
         root._stickBottom = true
         root._programmatic = true
+        list.forceLayout()
         root._pinBottom()
         Qt.callLater(function() {
+            list.forceLayout()
             root._pinBottom()
             root._programmatic = false
             root.sendVisibleRefsNow()
@@ -122,12 +127,26 @@ Rectangle {
 
     function scrollToIndex(index, center) {
         root._preserveToken += 1
+        root._jumpToken += 1
         root._stickBottom = false
         var i = Number(index)
-        if (isNaN(i) || i < 0 || i >= list.count)
+        if (isNaN(i) || i < 0)
             return
+        if (i >= list.count) {
+            root.scrollToBottom()
+            return
+        }
+        var token = root._jumpToken
+        list.forceLayout()
         list.positionViewAtIndex(i, center ? ListView.Center : ListView.Beginning)
-        Qt.callLater(root.sendVisibleRefsNow)
+        Qt.callLater(function() {
+            if (token !== root._jumpToken)
+                return
+            list.forceLayout()
+            list.positionViewAtIndex(
+                i, center ? ListView.Center : ListView.Beginning)
+            root.sendVisibleRefsNow()
+        })
     }
 
     function _collectVisibleRefs() {
@@ -393,7 +412,7 @@ Rectangle {
         clip: true
         cacheBuffer: 10000
         reuseItems: false
-        interactive: !root.selectionDragging
+        interactive: false
         model: chatModel
         spacing: 1
         boundsBehavior: Flickable.StopAtBounds
@@ -402,6 +421,18 @@ Rectangle {
             id: verticalScrollBar
             policy: ScrollBar.AsNeeded
             width: 10
+        }
+
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse
+            onWheel: function(event) {
+                if (!event.angleDelta.y)
+                    return
+                var maxY = Math.max(0, list.contentHeight - list.height)
+                list.contentY = Math.max(0, Math.min(
+                    maxY, list.contentY - event.angleDelta.y * 2.0))
+                event.accepted = true
+            }
         }
 
         delegate: Item {
@@ -432,12 +463,9 @@ Rectangle {
                     && model.ref === root.highlightRef)) ? 0.55 : 0
             }
 
-            MouseArea {
+            HoverHandler {
                 id: rowHover
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.NoButton
-                z: -1
+                acceptedDevices: PointerDevice.Mouse
             }
 
             MouseArea {
@@ -534,7 +562,7 @@ Rectangle {
                             }
                             Rectangle {
                                 id: messageActions
-                                visible: rowHover.containsMouse
+                                visible: rowHover.hovered
                                     && !model.unreadMarker
                                     && model.kind !== "status"
                                 width: actionsRow.width + 6
@@ -863,19 +891,6 @@ Rectangle {
                                 onCanceled: {
                                     root.selectionDragging = false
                                 }
-                                WheelHandler {
-                                    onWheel: function(event) {
-                                        if (!event.angleDelta.y)
-                                            return
-                                        var maxY = Math.max(0,
-                                            list.contentHeight - list.height)
-                                        list.contentY = Math.max(0,
-                                            Math.min(maxY,
-                                                list.contentY
-                                                - event.angleDelta.y))
-                                        event.accepted = true
-                                    }
-                                }
                             }
                         }
 
@@ -1127,21 +1142,21 @@ Rectangle {
 
         Rectangle {
             visible: root.mentionCount > 0
-            width: Math.max(34, mentionText.implicitWidth + 12)
-            height: 34
-            radius: 17
+            width: Math.max(root.fabSize, mentionText.implicitWidth + 12)
+            height: root.fabSize
+            radius: root.fabSize / 2
             color: "#ececec"
             Text { id: mentionText; anchors.centerIn: parent
                 text: "@" + (root.mentionCount > 99 ? " 99+" : " " + root.mentionCount)
-                color: "#555"; font.pixelSize: 16 }
+                color: "#555"; font.pixelSize: 20 }
             MouseArea { anchors.fill: parent; onClicked: chatBridge.mention() }
         }
 
         Rectangle {
             visible: root.unseenCount > 0 || root.scrolledUp
-            width: Math.max(34, jumpText.implicitWidth + 12)
-            height: 34
-            radius: 17
+            width: Math.max(root.fabSize, jumpText.implicitWidth + 12)
+            height: root.fabSize
+            radius: root.fabSize / 2
             color: "#ececec"
             Text { id: jumpText; anchors.centerIn: parent
                 text: root.unseenCount > 0
@@ -1150,21 +1165,21 @@ Rectangle {
                     : "▼"
                 color: "#555"
                 font.family: root.emojiFontFamily
-                font.pixelSize: 16 }
+                font.pixelSize: 20 }
             MouseArea { anchors.fill: parent; onClicked: chatBridge.jumpClickedRequest() }
         }
 
         Rectangle {
             visible: root.reactionCount > 0
-            width: Math.max(34, reactionText.implicitWidth + 12)
-            height: 34
-            radius: 17
+            width: Math.max(root.fabSize, reactionText.implicitWidth + 12)
+            height: root.fabSize
+            radius: root.fabSize / 2
             color: "#ececec"
             Text { id: reactionText; anchors.centerIn: parent
                 text: "♥" + (root.reactionCount > 99 ? " 99+" : " " + root.reactionCount)
                 color: "#c0392b"
                 font.family: root.emojiFontFamily
-                font.pixelSize: 16 }
+                font.pixelSize: 20 }
             MouseArea { anchors.fill: parent; onClicked: chatBridge.reaction() }
         }
     }

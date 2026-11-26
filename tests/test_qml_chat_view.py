@@ -224,9 +224,13 @@ check("QML action buttons use the WebEngine geometry",
       int(view.rootObject().property("actionWidth")) == 17
       and int(view.rootObject().property("actionHeight")) == 14
       and int(view.rootObject().property("actionBarHeight")) == 16)
+check("QML floating buttons use the larger size",
+      int(view.rootObject().property("fabSize")) == 48)
 check("QML selection prevents the ListView from stealing the drag",
       "preventStealing: true" in chat_qml
-      and "interactive: !root.selectionDragging" in chat_qml)
+      and "interactive: false" in chat_qml)
+check("QML row hover covers the whole message",
+      "HoverHandler" in chat_qml and "rowHover.hovered" in chat_qml)
 media_view.add_message(
     sender="Bob", body="https://example.com/video.mp4", timestamp="12:03",
     direction="incoming", message_id="vid1",

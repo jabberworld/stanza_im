@@ -1416,9 +1416,12 @@ keeps a bounded `cacheBuffer` (10 000 px), so scrolling does not rewrite
 `contentHeight` under the viewport while the offscreen delegate cache stays
 bounded. Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), and a text-selection drag has
-`preventStealing: true` plus a temporary `ListView` non-interactive state; edge
-auto-scroll starts only when the pointer leaves the viewport. `pauseMedia()`
-stops inline QML media when the viewer opens.
+`preventStealing: true`; the `ListView` is non-interactive for drags and wheel
+scrolling (2× step) always goes through the list handler. Edge auto-scroll
+starts only when the pointer leaves the viewport. The floating mention/jump/
+reaction buttons are 48 px; a delegate-level `HoverHandler` reveals the message
+actions over the whole row. `pauseMedia()` stops inline QML media when the
+viewer opens.
 The bottom is pinned with a tolerant `atBottom` (2 px) plus repeated
 `positionViewAtEnd` after delegate-height changes; user movement clears the
 bottom-follow flag before a height change can pull the view back. Hover actions
