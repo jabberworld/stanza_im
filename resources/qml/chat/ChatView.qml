@@ -65,6 +65,19 @@ Rectangle {
     property real listContentHeight: list ? list.contentHeight : 0
     property int cacheBufferPx: list ? list.cacheBuffer : 0
     property bool reuseItemsEnabled: list ? list.reuseItems : false
+    property color actionBgColor: "#ececec"
+    property color actionHoverColor: "#d5d5d5"
+    property color actionFgColor: "#555555"
+    property int actionFontSize: 10
+    property int actionWidth: 17
+    property int actionHeight: 14
+    property int actionBarHeight: 16
+    property bool selectionDragging: false
+    property string actionReactLabel: "React"
+    property string actionReplyLabel: "Reply"
+    property string actionEditLabel: "Edit"
+    property string actionDeleteLabel: "Delete"
+    property string actionModerateLabel: "Moderation"
 
     function _pinBottom() {
         if (!root._stickBottom || list.count === 0)
@@ -339,6 +352,14 @@ Rectangle {
         return parts.join("\n")
     }
 
+    function pauseMedia() {
+        for (var i = 0; i < list.count; i++) {
+            var item = list.itemAtIndex(i)
+            if (item && item.pauseMedia)
+                item.pauseMedia()
+        }
+    }
+
     function setScrollSuspended(value) {
         root.scrollSuspended = !!value
         if (root.scrollSuspended)
@@ -372,6 +393,7 @@ Rectangle {
         clip: true
         cacheBuffer: 10000
         reuseItems: false
+        interactive: !root.selectionDragging
         model: chatModel
         spacing: 1
         boundsBehavior: Flickable.StopAtBounds
@@ -393,6 +415,11 @@ Rectangle {
             property var reactionsData: model.reactions || []
             property var bodyEditor: bodyEditLoader.item
             property alias bodyMouse: bodySelect
+
+            function pauseMedia() {
+                if (inlineMedia.item && inlineMedia.item.pause)
+                    inlineMedia.item.pause()
+            }
 
             Component.onCompleted: root.applySelectionToRow(row, index)
 
@@ -505,67 +532,176 @@ Rectangle {
                                             model.sender || ""))
                                 }
                             }
-                            Row {
+                            Rectangle {
                                 id: messageActions
                                 visible: rowHover.containsMouse
                                     && !model.unreadMarker
                                     && model.kind !== "status"
-                                width: implicitWidth
-                                spacing: 5
+                                width: actionsRow.width + 6
+                                height: root.actionBarHeight
+                                radius: 4
+                                color: root.actionBgColor
                                 z: 2
 
-                                Text { text: "🙂"
-                                    font.family: root.emojiFontFamily
-                                    font.pixelSize: Math.max(
-                                        16, root.senderFontSize)
-                                    color: "#555"
-                                    MouseArea { anchors.fill: parent
-                                        onClicked: chatBridge.openLink(
-                                            "stanza:react:"
-                                            + encodeURIComponent(
-                                                model.replyAbleId
-                                                || model.ref)) } }
-                                Text { text: "↰"
-                                    font.pixelSize: Math.max(
-                                        16, root.senderFontSize)
-                                    color: "#555"
-                                    MouseArea { anchors.fill: parent
-                                        onClicked: chatBridge.openLink(
-                                            "stanza:reply:"
-                                            + encodeURIComponent(
-                                                model.replyAbleId
-                                                || model.ref) + "//"
-                                            + encodeURIComponent(
-                                                model.sender || "") + "/"
-                                            + encodeURIComponent(
-                                                model.body || "")) } }
-                                Text { visible: model.outgoing; text: "✎"
-                                    font.pixelSize: Math.max(
-                                        16, root.senderFontSize)
-                                    color: "#555"
-                                    MouseArea { anchors.fill: parent
-                                        onClicked: chatBridge.openLink(
-                                            "stanza:edit:"
-                                            + encodeURIComponent(
-                                                model.replyAbleId
-                                                || model.ref)) } }
-                                Text { visible: model.outgoing
-                                        || model.moderatable
-                                    text: "✕"
-                                    font.pixelSize: Math.max(
-                                        16, root.senderFontSize)
-                                    color: "#555"
-                                    MouseArea { anchors.fill: parent
-                                        onClicked: chatBridge.openLink(
-                                            model.outgoing
-                                                ? "stanza:delete:"
-                                                    + encodeURIComponent(
-                                                        model.replyAbleId
-                                                        || model.ref)
-                                                : "stanza:moderate:"
-                                                    + encodeURIComponent(
-                                                        model.replyAbleId
-                                                        || model.ref)) } }
+                                Row {
+                                    id: actionsRow
+                                    anchors.centerIn: parent
+                                    spacing: 1
+
+                                    Item {
+                                        id: reactAction
+                                        width: root.actionWidth
+                                        height: root.actionHeight
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 3
+                                            color: reactMouse.containsMouse
+                                                ? root.actionHoverColor
+                                                : "transparent"
+                                        }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "🙂"
+                                            font.family: root.emojiFontFamily
+                                            font.pixelSize: root.actionFontSize
+                                            color: root.actionFgColor
+                                        }
+                                        MouseArea {
+                                            id: reactMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: chatBridge.openLink(
+                                                "stanza:react:"
+                                                + encodeURIComponent(
+                                                    model.replyAbleId
+                                                    || model.ref))
+                                        }
+                                        ToolTip {
+                                            visible: reactMouse.containsMouse
+                                            text: root.actionReactLabel
+                                        }
+                                    }
+
+                                    Item {
+                                        id: replyAction
+                                        width: root.actionWidth
+                                        height: root.actionHeight
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 3
+                                            color: replyMouse.containsMouse
+                                                ? root.actionHoverColor
+                                                : "transparent"
+                                        }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "↰"
+                                            font.family: root.bodyFontFamily
+                                            font.pixelSize: root.actionFontSize
+                                            color: root.actionFgColor
+                                        }
+                                        MouseArea {
+                                            id: replyMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: chatBridge.openLink(
+                                                "stanza:reply:"
+                                                + encodeURIComponent(
+                                                    model.replyAbleId
+                                                    || model.ref) + "//"
+                                                + encodeURIComponent(
+                                                    model.sender || "") + "/"
+                                                + encodeURIComponent(
+                                                    model.body || ""))
+                                        }
+                                        ToolTip {
+                                            visible: replyMouse.containsMouse
+                                            text: root.actionReplyLabel
+                                        }
+                                    }
+
+                                    Item {
+                                        id: editAction
+                                        visible: model.outgoing
+                                        width: root.actionWidth
+                                        height: root.actionHeight
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 3
+                                            color: editMouse.containsMouse
+                                                ? root.actionHoverColor
+                                                : "transparent"
+                                        }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "✎"
+                                            font.family: root.bodyFontFamily
+                                            font.pixelSize: root.actionFontSize
+                                            color: root.actionFgColor
+                                        }
+                                        MouseArea {
+                                            id: editMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: chatBridge.openLink(
+                                                "stanza:edit:"
+                                                + encodeURIComponent(
+                                                    model.replyAbleId
+                                                    || model.ref))
+                                        }
+                                        ToolTip {
+                                            visible: editMouse.containsMouse
+                                            text: root.actionEditLabel
+                                        }
+                                    }
+
+                                    Item {
+                                        id: deleteAction
+                                        visible: model.outgoing
+                                            || model.moderatable
+                                        width: root.actionWidth
+                                        height: root.actionHeight
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 3
+                                            color: deleteMouse.containsMouse
+                                                ? root.actionHoverColor
+                                                : "transparent"
+                                        }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "✕"
+                                            font.family: root.bodyFontFamily
+                                            font.pixelSize: root.actionFontSize
+                                            color: root.actionFgColor
+                                        }
+                                        MouseArea {
+                                            id: deleteMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: chatBridge.openLink(
+                                                model.outgoing
+                                                    ? "stanza:delete:"
+                                                        + encodeURIComponent(
+                                                            model.replyAbleId
+                                                            || model.ref)
+                                                    : "stanza:moderate:"
+                                                        + encodeURIComponent(
+                                                            model.replyAbleId
+                                                            || model.ref))
+                                        }
+                                        ToolTip {
+                                            visible: deleteMouse.containsMouse
+                                            text: model.outgoing
+                                                ? root.actionDeleteLabel
+                                                : root.actionModerateLabel
+                                        }
+                                    }
+                                }
                             }
                             Text {
                                 id: timeText
@@ -668,8 +804,12 @@ Rectangle {
                                 acceptedButtons: Qt.LeftButton
                                     | Qt.RightButton
                                 hoverEnabled: true
+                                preventStealing: true
                                 cursorShape: Qt.IBeamCursor
                                 onPressed: function(mouse) {
+                                    mouse.accepted = true
+                                    if (mouse.button === Qt.LeftButton)
+                                        root.selectionDragging = true
                                     if (mouse.button === Qt.RightButton) {
                                         var p = mapToGlobal(mouse.x, mouse.y)
                                         var editor = row.bodyEditor || bodyText
@@ -702,10 +842,10 @@ Rectangle {
                                         mouse.x, mouse.y)
                                     var viewPoint = mapToItem(
                                         list, mouse.x, mouse.y)
-                                    if (viewPoint.y < 0) {
+                                    if (viewPoint.y < -1) {
                                         list.contentY = Math.max(
                                             0, list.contentY - 18)
-                                    } else if (viewPoint.y > list.height) {
+                                    } else if (viewPoint.y > list.height + 1) {
                                         list.contentY = Math.min(
                                             Math.max(0, list.contentHeight
                                                 - list.height),
@@ -715,9 +855,13 @@ Rectangle {
                                         contentPoint.x, contentPoint.y)
                                 }
                                 onReleased: function(mouse) {
+                                    root.selectionDragging = false
                                     if (mouse.button === Qt.LeftButton)
                                         root.endSelection(row.bodyEditor
                                             || bodyText, mouse.x, mouse.y)
+                                }
+                                onCanceled: {
+                                    root.selectionDragging = false
                                 }
                                 WheelHandler {
                                     onWheel: function(event) {

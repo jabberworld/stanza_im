@@ -183,9 +183,20 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             emoji_family = emoji_font_family()
         except Exception:
             emoji_family = ""
+        action_bg = palette.alternateBase().color().name()
+        action_hover = palette.mid().color().name()
+        action_fg = palette.text().color().name()
         self._root.setProperty("backgroundColor", bg)
         self._root.setProperty("textColor", text)
         self._root.setProperty("mutedColor", muted)
+        self._root.setProperty("actionBgColor", action_bg)
+        self._root.setProperty("actionHoverColor", action_hover)
+        self._root.setProperty("actionFgColor", action_fg)
+        self._root.setProperty("actionFontSize", self._px_default(10))
+        self._root.setProperty("actionWidth", max(17, self._px_default(17)))
+        self._root.setProperty("actionHeight", max(14, self._px_default(14)))
+        self._root.setProperty("actionBarHeight",
+                               max(16, self._px_default(16)))
         self._root.setProperty("incomingColor", colors["incoming"])
         self._root.setProperty("outgoingColor", colors["outgoing"])
         self._root.setProperty("statusColor", colors["status"])
@@ -202,6 +213,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._root.setProperty("emojiFontFamily", emoji_family)
         self._root.setProperty("fontFamily", body_family)
         self._root.setProperty("fontSize", body_size)
+        self._root.setProperty("actionReactLabel", tr("chat_react"))
+        self._root.setProperty("actionReplyLabel", tr("chat_reply"))
+        self._root.setProperty("actionEditLabel", tr("chat_edit"))
+        self._root.setProperty("actionDeleteLabel", tr("chat_delete"))
+        self._root.setProperty("actionModerateLabel", tr("chat_moderate"))
 
     def _px(self, points: float) -> int:
         """Convert a CSS ``pt`` value to QML pixels, honouring chat zoom."""
@@ -789,6 +805,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 tr("media_open_viewer"),
                 lambda u=media_url, k="image":
                 self.media_open_requested.emit(u, k))
+        row = (self._model.row(self._model.find_index(ref)) or {}
+               if ref else {})
         if ref:
             menu.addSeparator()
             menu.addAction(
@@ -797,6 +815,20 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             menu.addAction(
                 tr("chat_reply"),
                 lambda r=ref: self.reply_requested.emit(r, sender, sender, text))
+            if row.get("outgoing"):
+                menu.addAction(
+                    tr("chat_edit"),
+                    lambda r=ref: self.link_clicked.emit(
+                        "stanza:edit:" + r))
+                menu.addAction(
+                    tr("chat_delete"),
+                    lambda r=ref: self.link_clicked.emit(
+                        "stanza:delete:" + r))
+            elif row.get("moderatable"):
+                menu.addAction(
+                    tr("chat_moderate"),
+                    lambda r=ref: self.link_clicked.emit(
+                        "stanza:moderate:" + r))
         if text and self._notes_enabled:
             menu.addAction(
                 tr("chat_to_note"),
@@ -896,10 +928,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._apply_theme()
 
     def pause_media(self) -> None:
-        return
+        self._call("pauseMedia")
 
     def shutdown(self) -> None:
-        return
+        self._call("pauseMedia")
 
     def load_theme(self, variant: str = "") -> None:
         if variant:

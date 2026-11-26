@@ -31,6 +31,11 @@ Item {
         playerRequested = true
     }
 
+    function pause() {
+        playerRequested = false
+        playerFailed = false
+    }
+
     function _openViewer() {
         if (typeof chatBridge !== "undefined" && chatBridge)
             chatBridge.openMedia(root.mediaUrl || "",

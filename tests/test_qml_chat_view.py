@@ -220,6 +220,13 @@ chat_qml = open(os.path.join(_ROOT, "resources/qml/chat/ChatView.qml"),
 check("selection auto-scroll compares the viewport, not content coordinates",
       "var viewPoint = mapToItem(" in chat_qml
       and "list, mouse.x, mouse.y" in chat_qml)
+check("QML action buttons use the WebEngine geometry",
+      int(view.rootObject().property("actionWidth")) == 17
+      and int(view.rootObject().property("actionHeight")) == 14
+      and int(view.rootObject().property("actionBarHeight")) == 16)
+check("QML selection prevents the ListView from stealing the drag",
+      "preventStealing: true" in chat_qml
+      and "interactive: !root.selectionDragging" in chat_qml)
 media_view.add_message(
     sender="Bob", body="https://example.com/video.mp4", timestamp="12:03",
     direction="incoming", message_id="vid1",
@@ -237,6 +244,9 @@ check("the lazy QML card does not import Qt Multimedia",
       and "InlineMediaPlayer.qml" in inline_src)
 check("Qt Multimedia is isolated in the on-demand player",
       "QtMultimedia" in player_src and "MediaPlayer" in player_src)
+check("the QML media card exposes a pause operation",
+      "function pause()" in inline_src
+      and "function pauseMedia()" in chat_qml)
 media_view.deleteLater()
 app.processEvents()
 
