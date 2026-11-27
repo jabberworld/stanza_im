@@ -1417,8 +1417,10 @@ quote, body, blank line between messages). A press without movement keeps the
 normal click action (sender mention, quote jump, body link); a drag selects.
 The reply quote is a styled block with a `stanza:jump:` target using the normal
 `_jump_to_message` path. XEP-0393 `>` blockquotes are converted for QML into a
-QML-safe table with a coloured left cell (the WebEngine CSS border-left is not
-rendered by QML `Text`). Ctrl+C copies the selection through
+single QML-safe table with a coloured left cell (the WebEngine CSS border-left
+is not rendered by QML `Text`); nested quotes use an inline `▍` marker in the
+same cell instead of a nested table, which would lose the outer bar. Ctrl+C
+copies the selection through
 `ChatQmlBridge.copyText`/`QmlChatView.copy_selection`; clicking the composer
 clears the QML selection so its own copy shortcut is not stolen. The QML list
 keeps the current and previous tab views alive
@@ -1447,7 +1449,10 @@ the same routine, so variable-height rows cannot leave the viewport above or
 below the last message. `atBottom`, `scrollFraction` and the scrollbar size use
 `lastItemBottomPx`; the attached scrollbar position stays automatic. User
 movement clears the bottom-follow flag before a height change can pull the view
-back. Hover actions sit before the timestamp in the header. A late live/MAM row
+back. When an anchor restore is released, `reportBottomIfAtEnd()` re-arms the
+one-shot bottom report, so a view already at the last delegate clears unread
+after the anchor lock is gone. Hover actions sit before the timestamp in the
+header. A late live/MAM row
 whose timestamp is
 older than the rendered tail triggers a sorted re-render instead of an append;
 the ordered-window cache is invalidated by a mutation revision. Selection

@@ -123,6 +123,26 @@ Rectangle {
             verticalScrollBar.size = root.scrollBarSize
     }
 
+    function reportBottomIfAtEnd() {
+        if (!list || list.count <= 0)
+            return
+        if (root.anchorRestorePending || root.scrollSuspended
+                || root.bottomLocked)
+            return
+        var bottom = root._lastItemBottom()
+        if (bottom <= 0)
+            return
+        if (list.contentY + list.height < bottom - 2) {
+            root._bottomHit = false
+            return
+        }
+        root._stickBottom = true
+        if (root._bottomHit)
+            return
+        root._bottomHit = true
+        chatBridge.atBottom()
+    }
+
     function _scrollToLastItem() {
         if (!list || list.count <= 0)
             return
@@ -186,6 +206,7 @@ Rectangle {
         Qt.callLater(function() {
             root._scrollToLastItem()
             root._programmatic = false
+            root.reportBottomIfAtEnd()
             root.sendVisibleRefsNow()
         })
     }
@@ -617,11 +638,32 @@ Rectangle {
         if (root.anchorRestorePending) {
             root.bottomLocked = true
             root._bottomHit = false
+        } else {
+            root.reportBottomIfAtEnd()
         }
     }
 
     function releaseBottomLock() {
         root.bottomLocked = false
+        root._bottomHit = false
+        root.reportBottomIfAtEnd()
+    }
+
+    onAnchorRestorePendingChanged: {
+        if (root.anchorRestorePending) {
+            root.bottomLocked = true
+            root._bottomHit = false
+        } else {
+            Qt.callLater(root.reportBottomIfAtEnd)
+        }
+    }
+
+    onBottomLockedChanged: {
+        if (root.bottomLocked) {
+            root._bottomHit = false
+        } else {
+            Qt.callLater(root.reportBottomIfAtEnd)
+        }
     }
 
     Shortcut {
@@ -1588,6 +1630,7 @@ Rectangle {
 
         onContentHeightChanged: {
             root._updateScrollMetrics()
+            Qt.callLater(root.reportBottomIfAtEnd)
             if (root._stickBottom)
                 Qt.callLater(root._pinBottom)
             if (root.selectionActive)
@@ -1596,6 +1639,7 @@ Rectangle {
         }
         onCountChanged: {
             root._updateScrollMetrics()
+            Qt.callLater(root.reportBottomIfAtEnd)
             if (root._stickBottom)
                 Qt.callLater(root._pinBottom)
             if (root.selectionActive)

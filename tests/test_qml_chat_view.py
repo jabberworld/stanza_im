@@ -309,14 +309,20 @@ check("selection includes sender, time, quote and body",
 check("the model exposes a quote segment for offscreen rows",
       seg_view._model.segmentTextAt(0, "quote") == "↰ Alice: quoted")
 seg_view.add_message(
-    sender="Alice", body="> quoted line\n> second", timestamp="12:05",
-    direction="incoming", message_id="seg-quote",
+    sender="Alice",
+    body="> > Rain, очередной рестарт ТГ-транспорта?\n"
+         "> А, там не транспорт, а машина целиком.",
+    timestamp="12:05", direction="incoming", message_id="seg-quote",
     raw_timestamp="2026-11-22T12:05:00Z")
 app.processEvents()
 quote_row = seg_view._model.row(1)
-check("QML blockquotes use a rendered table bar",
-      "<table" in (quote_row.get("bodyHtml") or "")
-      and "<blockquote" not in (quote_row.get("bodyHtml") or ""))
+quote_html = quote_row.get("bodyHtml") or ""
+check("QML nested blockquotes use one outer table bar",
+      quote_html.count("<table") == 1
+      and "<blockquote" not in quote_html
+      and "Rain, очередной" in quote_html
+      and "А, там не транспорт" in quote_html
+      and "▍" in quote_html)
 seg_view.copy_selection()
 check("the QML copy action writes the selection to the clipboard",
       QtWidgets.QApplication.clipboard().text()
@@ -409,6 +415,14 @@ content_y = float(scroll_list.property("contentY"))
 view_height = float(scroll_list.property("height"))
 check("the QML bottom follows the last delegate, not contentHeight",
       abs(last_bottom - (content_y + view_height)) <= 2)
+bottom_hits = []
+scroll_view.bottom_reached.connect(lambda: bottom_hits.append(True))
+scroll_view._call("setAnchorRestorePending", True)
+scroll_view._finish_anchor_visible()
+QtTest.QTest.qWait(80)
+app.processEvents()
+check("releasing an anchor restore at the bottom reports it",
+      len(bottom_hits) >= 1)
 
 body_texts = []
 editor_bodies = []
