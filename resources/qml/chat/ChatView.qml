@@ -62,6 +62,8 @@ Rectangle {
     property string selectionFocusSegment: "body"
     property int selectionFocusPos: 0
     property bool selectionMoved: false
+    property real selectionPressX: 0
+    property real selectionPressY: 0
     property int selectionPendingIndex: -1
     property string selectionPendingSegment: "body"
     property real selectionPendingX: 0
@@ -397,9 +399,8 @@ Rectangle {
         root.selectionFocusSegment = segment
         root.selectionFocusPos = pos
         root.selectionMoved = root.selectionMoved
-            || index !== root.selectionAnchorIndex
-            || segment !== root.selectionAnchorSegment
-            || pos !== root.selectionAnchorPos
+            || Math.abs(x - root.selectionPressX) > 3
+            || Math.abs(y - root.selectionPressY) > 3
         root.applyVisibleSelection()
     }
 
@@ -508,9 +509,12 @@ Rectangle {
         }
     }
 
-    function startSegmentPress(index, segment, mouse) {
+    function startSegmentPress(index, segment, mouse, area) {
         root.selectionDragging = true
         root.prepareSelection(index, segment, mouse.x, mouse.y)
+        var point = area.mapToItem(list.contentItem, mouse.x, mouse.y)
+        root.selectionPressX = point.x
+        root.selectionPressY = point.y
     }
 
     function dragSegment(mouse, area) {
@@ -848,7 +852,7 @@ Rectangle {
                                             return
                                         }
                                         root.startSegmentPress(index,
-                                            "sender", mouse)
+                                            "sender", mouse, senderSelect)
                                     }
                                     onPositionChanged: function(mouse) {
                                         if (!pressed || !(mouse.buttons
@@ -1130,7 +1134,7 @@ Rectangle {
                                             return
                                         }
                                         root.startSegmentPress(index, "time",
-                                            mouse)
+                                            mouse, timeSelect)
                                     }
                                     onPositionChanged: function(mouse) {
                                         if (!pressed || !(mouse.buttons
@@ -1224,7 +1228,7 @@ Rectangle {
                                         return
                                     }
                                     root.startSegmentPress(index, "quote",
-                                        mouse)
+                                        mouse, quoteSelect)
                                 }
                                 onPositionChanged: function(mouse) {
                                     if (!pressed || !(mouse.buttons
@@ -1320,7 +1324,7 @@ Rectangle {
                                         return
                                     }
                                     root.startSegmentPress(index, "body",
-                                        mouse)
+                                        mouse, bodySelect)
                                 }
                                 onPositionChanged: function(mouse) {
                                     if (!pressed || !(mouse.buttons

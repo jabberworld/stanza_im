@@ -229,6 +229,9 @@ check("QML floating buttons use the larger size",
 check("QML selection prevents the ListView from stealing the drag",
       "preventStealing: true" in chat_qml
       and "interactive: false" in chat_qml)
+check("QML selection keeps a click below the drag threshold",
+      "selectionPressX" in chat_qml
+      and "Math.abs(x - root.selectionPressX) > 3" in chat_qml)
 check("QML row hover covers the whole message",
       "HoverHandler" in chat_qml and "rowHover.hovered" in chat_qml)
 check("QML message actions include the WebEngine menu button",
