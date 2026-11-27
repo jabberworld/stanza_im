@@ -53,6 +53,7 @@ Rectangle {
 
     property bool _nearTopHit: false
     property bool _bottomHit: false
+    property bool _bottomUserRequested: false
     property bool _programmatic: false
     property bool _pinning: false
     property real _lastContentY: 0
@@ -129,6 +130,8 @@ Rectangle {
         if (root.anchorRestorePending || root.scrollSuspended
                 || root.bottomLocked)
             return
+        if (!root._bottomUserRequested)
+            return
         var bottom = root._lastItemBottom()
         if (bottom <= 0)
             return
@@ -140,6 +143,13 @@ Rectangle {
         if (root._bottomHit)
             return
         root._bottomHit = true
+        if (root.debugImages)
+            console.log("QMLBOTTOM contentY=" + list.contentY
+                + " height=" + list.height
+                + " last=" + bottom
+                + " anchor=" + root.anchorRestorePending
+                + " suspended=" + root.scrollSuspended
+                + " locked=" + root.bottomLocked)
         chatBridge.atBottom()
     }
 
@@ -207,6 +217,7 @@ Rectangle {
         root._preserveToken += 1
         root._jumpToken += 1
         root._stickBottom = true
+        root._bottomUserRequested = true
         root._programmatic = true
         root._scrollToLastItem()
         Qt.callLater(function() {
@@ -643,35 +654,29 @@ Rectangle {
         root.anchorRestorePending = !!value
         if (root.anchorRestorePending) {
             root._stickBottom = false
+            root._bottomUserRequested = false
             root.bottomLocked = true
             root._bottomHit = false
-        } else {
-            root.reportBottomIfAtEnd()
         }
     }
 
     function releaseBottomLock() {
         root.bottomLocked = false
         root._bottomHit = false
-        root.reportBottomIfAtEnd()
     }
 
     onAnchorRestorePendingChanged: {
         if (root.anchorRestorePending) {
             root._stickBottom = false
+            root._bottomUserRequested = false
             root.bottomLocked = true
             root._bottomHit = false
-        } else {
-            Qt.callLater(root.reportBottomIfAtEnd)
         }
     }
 
     onBottomLockedChanged: {
-        if (root.bottomLocked) {
+        if (root.bottomLocked)
             root._bottomHit = false
-        } else {
-            Qt.callLater(root.reportBottomIfAtEnd)
-        }
     }
 
     Shortcut {
@@ -728,8 +733,10 @@ Rectangle {
                 var target = Math.max(0, Math.min(
                     maxY, list.contentY - delta))
                 list.contentY = target
-                if (delta < 0 && target >= maxY - 1)
+                if (delta < 0 && target >= maxY - 1) {
+                    root._bottomUserRequested = true
                     root._scrollToLastItem()
+                }
                 event.accepted = true
             }
         }
@@ -1678,7 +1685,8 @@ Rectangle {
             if (!root.scrollSuspended && !root.anchorRestorePending) {
                 if (realBottom) {
                     root._stickBottom = true
-                    if (!root.bottomLocked && !root._bottomHit) {
+                    if (root._bottomUserRequested
+                            && !root.bottomLocked && !root._bottomHit) {
                         root._bottomHit = true
                         chatBridge.atBottom()
                     }

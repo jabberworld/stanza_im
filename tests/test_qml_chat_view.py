@@ -435,8 +435,13 @@ scroll_view._call("setAnchorRestorePending", True)
 scroll_view._finish_anchor_visible()
 QtTest.QTest.qWait(80)
 app.processEvents()
-check("releasing an anchor restore at the bottom reports it",
-      len(bottom_hits) >= 1)
+check("releasing an anchor restore does not report bottom by itself",
+      not bottom_hits)
+scroll_view.scroll_to_bottom()
+QtTest.QTest.qWait(100)
+app.processEvents()
+check("an explicit bottom action reports after the anchor is released",
+      bottom_hits)
 
 anchor_view = QmlChatView(ChatThemeFactory())
 anchor_view.resize(500, 320)
