@@ -1406,11 +1406,20 @@ decode by the rich-text widget. Video/audio cards are lazy: `InlineMedia.qml`
 is a static poster/play card without Qt Multimedia, and `InlineMediaPlayer.qml`
 (the only QML file importing QtMultimedia) is loaded only after the user
 presses Play, so opening a room cannot initialize the Qt Multimedia backend. A
-shared QML selection controller tracks an anchor/focus `(row, character)` pair:
-the selected rows' `TextEdit` instances are selected through `TextEdit.select()`
-and offscreen rows through `displayTextAt()`, so text can be selected across
-several messages and still reaches the context menu, Forward and «В заметки».
-Delegate height comes from the body `Text.implicitHeight` (never volatile
+shared QML selection controller tracks an anchor/focus
+`(row, segment, character)` triple: sender, timestamp, reply quote and body are
+separate selectable segments, each with a lazy `TextEdit` that exists only while
+a selection is active. Selected segments are applied through `TextEdit.select()`
+and offscreen rows through the model's plain-text segment accessor, so a
+selection can cross messages and still reaches the context menu, Forward and
+«В заметки»; `selectionText()` copies them in visual order (`sender time`,
+quote, body, blank line between messages). A press without movement keeps the
+normal click action (sender mention, quote jump, body link); a drag selects.
+The reply quote is a styled block with a `stanza:jump:` target using the normal
+`_jump_to_message` path. The QML list keeps the current and previous tab views
+alive (`ChatWindow.previous_jid()`), so switching back does not recreate a
+`QQuickWidget` or rebuild a frozen chat. Delegate height comes from the body
+`Text.implicitHeight` (never volatile
 `TextEdit.contentHeight`), so no hidden measurement copy is needed, and the list
 keeps a bounded `cacheBuffer` (10 000 px), so scrolling does not rewrite
 `contentHeight` under the viewport while the offscreen delegate cache stays
@@ -1426,9 +1435,12 @@ reaction buttons are 48 px, and a delegate-level `HoverHandler` reveals the
 message actions over the whole row. `pauseMedia()` stops inline QML media when
 the viewer opens.
 The bottom is pinned with a tolerant `atBottom` (2 px) plus repeated
-`positionViewAtEnd` after delegate-height changes; user movement clears the
-bottom-follow flag before a height change can pull the view back. Hover actions
-sit before the timestamp in the header. A late live/MAM row whose timestamp is
+`positionViewAtEnd` after delegate-height changes; a wheel at the provisional
+end re-runs `forceLayout`/`positionViewAtEnd` and continues to the real
+`contentHeight`, so variable-height rows do not stop one screen short. User
+movement clears the bottom-follow flag before a height change can pull the view
+back. Hover actions sit before the timestamp in the header. A late live/MAM row
+whose timestamp is
 older than the rendered tail triggers a sorted re-render instead of an append;
 the ordered-window cache is invalidated by a mutation revision. Selection
 auto-scroll compares the pointer against the `list` viewport (not
@@ -4426,10 +4438,12 @@ text is kept. Returning activity (`eventFilter`) resumes
    rewritten. vCard PHOTO bytes are dropped after the avatar file is saved
 3. **ChatView**: shared `QWebEngineProfile` (not per-tab)
 4. **Idle tab suspension**: `chat.idle_unload_minutes` (default `10`, `0` = off,
-   Preferences → Chat → «General»). `MainWindow._suspend_hidden_tabs` suspends
-   every non-current tab immediately when another tab becomes current; the per-minute
-   `_maybe_suspend_tabs` timer still catches any remaining cold tabs. It asks
-   `ChatWindow.suspend_tab` for tabs that are not current, have no unread
+   Preferences → Chat → «General»). `MainWindow._suspend_hidden_tabs` keeps the
+   current and previous conversation alive and suspends the other tabs
+   immediately when another tab becomes current; the per-minute
+   `_maybe_suspend_tabs` timer applies the same current+previous rule and
+   catches any remaining cold tabs. It asks
+   `ChatWindow.suspend_tab` for tabs that are not current/previous, have no unread
    message and saw no activity within the window; `ChatWidget.suspend`
    frees the `ChatView`/WebEngine page and the MUC participant row widgets
    (the participant data stays in `_users` and `resume` rebuilds the rows) and

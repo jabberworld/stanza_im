@@ -147,6 +147,30 @@ class MessageListModel(QtCore.QAbstractListModel):
             return ""
         return str(row.get("displayText") or row.get("body") or "")
 
+    @QtCore.pyqtSlot(int, str, result=str)
+    def segmentTextAt(self, index: int, segment: str) -> str:
+        """Plain text of one selectable message segment.
+
+        The QML selection controller needs the same text the delegate renders,
+        even when a row is temporarily outside the visible delegate cache.
+        """
+        row = self.row(int(index))
+        if not row:
+            return ""
+        segment = str(segment or "")
+        if segment == "sender":
+            return str(row.get("sender") or "")
+        if segment == "time":
+            return str(row.get("time") or "")
+        if segment == "quote":
+            quote = row.get("replyQuote") or {}
+            sender = str(quote.get("sender") or "")
+            snippet = str(quote.get("snippet") or "")
+            if not sender and not snippet:
+                return ""
+            return "↰ " + sender + (": " + snippet if snippet else "")
+        return str(row.get("displayText") or row.get("body") or "")
+
     def find_index(self, ref: str) -> int:
         ref = str(ref or "")
         if not ref:

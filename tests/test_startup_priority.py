@@ -103,6 +103,10 @@ check("Qt uses the same stanza-im directory as the XDG stores",
       'setApplicationName("stanza-im")' in main_src)
 check("the human-readable app name stays the display name",
       "setApplicationDisplayName(APP_NAME)" in main_src)
+filter_src = inspect.getsource(app_module.install_qt_message_filter)
+check("Qt6CT palette spam is filtered without hiding other Qt messages",
+      "Qt6CTPlatformTheme::palette" in filter_src
+      and "qInstallMessageHandler" in filter_src)
 
 # 5. diagnostic XML logging does not retain base64 PHOTO payloads -------------
 record = logging.LogRecord(

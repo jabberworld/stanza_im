@@ -9518,9 +9518,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if minutes <= 0:
             return
         current = chat_window.current_jid()
+        previous = (
+            chat_window.previous_jid()
+            if callable(getattr(chat_window, "previous_jid", None)) else None)
         suspended = False
         for jid in chat_window.tabs():
-            if jid == current:
+            if jid in (current, previous):
                 continue
             if chat_window.suspend_tab(jid):
                 logger.debug("Suspended hidden tab %s", jid)
@@ -9544,9 +9547,15 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         now = time.monotonic()
         idle = minutes * 60
+        keep = {chat_window.current_jid()}
+        previous = (
+            chat_window.previous_jid()
+            if callable(getattr(chat_window, "previous_jid", None)) else None)
+        if previous:
+            keep.add(previous)
         suspended_any = False
         for jid in chat_window.tabs():
-            if jid in self._unread_jids:
+            if jid in keep or jid in self._unread_jids:
                 continue
             if now - self._tab_activity.get(jid.split("/")[0], 0.0) < idle:
                 continue

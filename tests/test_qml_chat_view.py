@@ -218,7 +218,7 @@ check("the QML media card still carries the thumbnail file",
 chat_qml = open(os.path.join(_ROOT, "resources/qml/chat/ChatView.qml"),
                 encoding="utf-8").read()
 check("selection auto-scroll compares the viewport, not content coordinates",
-      "var viewPoint = mapToItem(" in chat_qml
+      "var viewPoint = area.mapToItem(" in chat_qml
       and "list, mouse.x, mouse.y" in chat_qml)
 check("QML action buttons use the WebEngine geometry",
       int(view.rootObject().property("actionWidth")) == 17
@@ -280,12 +280,42 @@ sel_view._call("selectRange", 0, 0, 2, 4)
 selected = QtCore.QMetaObject.invokeMethod(
     root3, "selectionText", QtCore.Q_RETURN_ARG(QtCore.QVariant))
 check("selection spans multiple message rows",
-      selected == "one two\nthree four\nfive")
+      selected == "one two\n\nBob 12:04\nthree four\n\nBob 12:04\nfive")
 check("the model exposes plain text for offscreen selection",
       sel_view._model.displayTextAt(1) == "three four")
 sel_view._call("clearSelection")
 check("selection can be cleared",
       root3.property("selectionActive") is False)
+
+# Sender, timestamp, quote and body are one selectable block.
+seg_view = QmlChatView(ChatThemeFactory())
+seg_view.resize(360, 240)
+seg_view.show()
+seg_view.add_message(
+    sender="Bob", body="reply body", timestamp="12:04",
+    direction="incoming", message_id="seg-0",
+    raw_timestamp="2026-11-22T12:04:00Z",
+    reply_quote=("Alice", "quoted", "orig-1"))
+app.processEvents()
+seg_root = seg_view.rootObject()
+seg_view._call("selectSegmentRange", 0, "sender", 0, 0, "body", 10)
+seg_selected = QtCore.QMetaObject.invokeMethod(
+    seg_root, "selectionText", QtCore.Q_RETURN_ARG(QtCore.QVariant))
+check("selection includes sender, time, quote and body",
+      seg_selected == "Bob 12:04\n↰ Alice: quoted\nreply body")
+check("the model exposes a quote segment for offscreen rows",
+      seg_view._model.segmentTextAt(0, "quote") == "↰ Alice: quoted")
+seg_view.shutdown()
+seg_view.deleteLater()
+app.processEvents()
+
+check("reply quotes are clickable jump blocks",
+      "stanza:jump:" in chat_qml and "quoteBox" in chat_qml
+      and "replyTarget" in chat_qml)
+sel_view._unseen_target = "old"
+sel_view.set_unseen_count(0)
+check("a zero unseen count drops its stale target",
+      sel_view._unseen_target == "")
 sel_view.shutdown()
 sel_view.deleteLater()
 app.processEvents()

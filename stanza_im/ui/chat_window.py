@@ -61,6 +61,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._tab_order: list[str] = []         # ordered jid list
         self._tab_title_length = 30
         self._active_jid: str | None = None
+        self._previous_jid: str | None = None
         self._remote_activity: dict[str, str] = {}
         self._tab_status: dict[str, str] = {}   # jid -> latest show
         self._tab_unread: dict[str, tuple[int, int]] = {}  # jid -> (unread, mentions)
@@ -384,6 +385,10 @@ class ChatWindow(QtWidgets.QMainWindow):
             widget.deleteLater()
             del self._tabs[jid]
             self._tab_order = [j for j in self._tab_order if j != jid]
+            if self._previous_jid == jid:
+                self._previous_jid = None
+            if self._active_jid == jid:
+                self._active_jid = None
         if not self._tabs and not self._embedded:
             self.hide()
         self._update_title()
@@ -826,6 +831,13 @@ class ChatWindow(QtWidgets.QMainWindow):
             return w.jid
         return None
 
+    def previous_jid(self) -> str | None:
+        """The conversation active immediately before the current one."""
+        jid = self._previous_jid
+        if jid and jid not in self._tabs:
+            return None
+        return jid
+
     def media_for_url(self, url: str) -> dict | None:
         """The XEP-0385 media dict for *url* from any open chat (or ``None``)."""
         if not url:
@@ -1047,9 +1059,12 @@ class ChatWindow(QtWidgets.QMainWindow):
                 self._active_jid = current
                 self._update_title()
                 return
+            self._previous_jid = previous if previous in self._tabs else None
             self._resume_widget(widget)
             widget.focus_input()
             self.tab_focused.emit(widget.jid)
+        elif current is None:
+            self._previous_jid = previous if previous in self._tabs else None
         previous_widget = self._tabs.get(previous) if previous else None
         current_widget = self._tabs.get(current) if current else None
         if (previous and previous != current and previous_widget

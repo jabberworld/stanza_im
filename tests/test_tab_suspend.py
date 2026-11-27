@@ -89,9 +89,17 @@ idx = win._chat_window._tab_widget.indexOf(
     win._chat_window.get_chat("c@example.com"))
 win._chat_window._tab_widget.setCurrentIndex(idx)   # make C current
 win._maybe_suspend_tabs()
+check("the previous tab is kept awake too",
+      not win._chat_window.is_suspended("d@example.com"))
+
+win._chat_window.open_chat("e@example.com", "E")      # current E, previous C
+win._tab_activity.clear()
+win._maybe_suspend_tabs()
 check("cold tab suspended by scheduler",
       win._chat_window.is_suspended("d@example.com"))
 check("current tab stays awake",
+      not win._chat_window.is_suspended("e@example.com"))
+check("previous tab stays awake",
       not win._chat_window.is_suspended("c@example.com"))
 
 # opening a suspended tab again wakes it
@@ -101,21 +109,19 @@ win._chat_window._tab_widget.setCurrentIndex(
 check("switching to a tab resumes it",
       not win._chat_window.is_suspended("d@example.com"))
 
-# A tab switch suspends the now-hidden read tab immediately.
-win._unread_jids.clear()
-idx = win._chat_window._tab_widget.indexOf(
-    win._chat_window.get_chat("c@example.com"))
-win._chat_window._tab_widget.setCurrentIndex(idx)
+# A tab switch keeps current+previous and suspends the rest immediately.
 win._suspend_hidden_tabs()
 check("switching suspends a hidden read tab immediately",
-      win._chat_window.is_suspended("d@example.com"))
+      win._chat_window.is_suspended("c@example.com"))
+check("the previous tab survives the immediate sweep",
+      not win._chat_window.is_suspended("e@example.com"))
 
 # 3. threshold 0 disables suspension -----------------------------------------
 win._config.chat.idle_unload_minutes = 0
 win._tab_activity.clear()
 win._maybe_suspend_tabs()
 check("threshold 0 keeps tabs loaded",
-      not win._chat_window.is_suspended("c@example.com"))
+      not win._chat_window.is_suspended("e@example.com"))
 
 # 4. main-process housekeeping ------------------------------------------------
 win._trim_main_process_memory()   # must not raise

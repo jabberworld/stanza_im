@@ -54,12 +54,16 @@ Rectangle {
     property int _jumpToken: 0
     property string _lastVisibleJson: ""
     property bool selectionActive: false
+    property var selectionSegments: ["sender", "time", "quote", "body"]
     property int selectionAnchorIndex: -1
+    property string selectionAnchorSegment: "body"
     property int selectionAnchorPos: 0
     property int selectionFocusIndex: -1
+    property string selectionFocusSegment: "body"
     property int selectionFocusPos: 0
     property bool selectionMoved: false
     property int selectionPendingIndex: -1
+    property string selectionPendingSegment: "body"
     property real selectionPendingX: 0
     property real selectionPendingY: 0
     property int listCount: list ? list.count : 0
@@ -88,10 +92,19 @@ Rectangle {
         if (!root._stickBottom || list.count === 0)
             return
         root._pinning = true
+        list.forceLayout()
         list.positionViewAtEnd()
         if (list.contentHeight > list.height)
             list.contentY = list.contentHeight - list.height
-        Qt.callLater(function() { root._pinning = false })
+        Qt.callLater(function() {
+            if (root._stickBottom && list.count > 0) {
+                list.forceLayout()
+                list.positionViewAtEnd()
+                if (list.contentHeight > list.height)
+                    list.contentY = list.contentHeight - list.height
+            }
+            root._pinning = false
+        })
     }
 
     function scrollToBottom() {
@@ -198,40 +211,76 @@ Rectangle {
                     + " src=" + value.slice(0, 120))
     }
 
-    function _textLength(index) {
+    function _segmentRank(segment) {
+        var rank = root.selectionSegments.indexOf(segment)
+        return rank < 0 ? 99 : rank
+    }
+
+    function _segmentText(index, segment) {
+        return String(chatModel.segmentTextAt(index, segment))
+    }
+
+    function _segmentLength(index, segment) {
         var item = list.itemAtIndex(index)
-        if (item && item.bodyEditor)
-            return item.bodyEditor.length
-        return String(chatModel.displayTextAt(index)).length
+        var editor = item && item.segmentEditor
+            ? item.segmentEditor(segment) : null
+        if (editor)
+            return editor.length
+        return root._segmentText(index, segment).length
     }
 
     function _selectionBounds() {
         var firstIndex = root.selectionAnchorIndex
+        var firstSegment = root.selectionAnchorSegment
         var firstPos = root.selectionAnchorPos
         var lastIndex = root.selectionFocusIndex
+        var lastSegment = root.selectionFocusSegment
         var lastPos = root.selectionFocusPos
+        var firstRank = root._segmentRank(firstSegment)
+        var lastRank = root._segmentRank(lastSegment)
         if (lastIndex < firstIndex
-                || (lastIndex === firstIndex && lastPos < firstPos)) {
+                || (lastIndex === firstIndex
+                    && (lastRank < firstRank
+                        || (lastRank === firstRank && lastPos < firstPos)))) {
             var swapIndex = firstIndex
+            var swapSegment = firstSegment
             var swapPos = firstPos
             firstIndex = lastIndex
+            firstSegment = lastSegment
             firstPos = lastPos
             lastIndex = swapIndex
+            lastSegment = swapSegment
             lastPos = swapPos
         }
-        return { firstIndex: firstIndex, firstPos: firstPos,
-                 lastIndex: lastIndex, lastPos: lastPos }
+        return { firstIndex: firstIndex, firstSegment: firstSegment,
+                 firstPos: firstPos, lastIndex: lastIndex,
+                 lastSegment: lastSegment, lastPos: lastPos }
     }
 
-    function _rangeForRow(index) {
+    function _rangeForSegment(index, segment) {
         if (!root.selectionActive)
             return null
         var bounds = root._selectionBounds()
         if (index < bounds.firstIndex || index > bounds.lastIndex)
             return null
-        var length = root._textLength(index)
-        var start = index === bounds.firstIndex ? bounds.firstPos : 0
-        var end = index === bounds.lastIndex ? bounds.lastPos : length
+        var rank = root._segmentRank(segment)
+        var firstRank = root._segmentRank(bounds.firstSegment)
+        var lastRank = root._segmentRank(bounds.lastSegment)
+        var length = root._segmentLength(index, segment)
+        var start = 0
+        var end = length
+        if (index === bounds.firstIndex) {
+            if (rank < firstRank)
+                return null
+            if (rank === firstRank)
+                start = bounds.firstPos
+        }
+        if (index === bounds.lastIndex) {
+            if (rank > lastRank)
+                return null
+            if (rank === lastRank)
+                end = bounds.lastPos
+        }
         if (start > end) {
             var swap = start
             start = end
@@ -241,14 +290,20 @@ Rectangle {
     }
 
     function applySelectionToRow(item, index) {
-        if (!item || !item.bodyEditor)
+        if (!item)
             return
-        var range = root._rangeForRow(index)
-        if (!range || range[1] <= range[0]) {
-            item.bodyEditor.deselect()
-            return
+        for (var s = 0; s < root.selectionSegments.length; s++) {
+            var segment = root.selectionSegments[s]
+            var editor = item.segmentEditor(segment)
+            if (!editor)
+                continue
+            var range = root._rangeForSegment(index, segment)
+            if (!range || range[1] <= range[0]) {
+                editor.deselect()
+                continue
+            }
+            editor.select(range[0], range[1])
         }
-        item.bodyEditor.select(range[0], range[1])
     }
 
     function applyVisibleSelection() {
@@ -264,36 +319,47 @@ Rectangle {
     function clearSelection() {
         for (var i = 0; i < list.count; i++) {
             var item = list.itemAtIndex(i)
-            if (item && item.bodyEditor)
-                item.bodyEditor.deselect()
+            if (!item)
+                continue
+            for (var s = 0; s < root.selectionSegments.length; s++) {
+                var editor = item.segmentEditor(root.selectionSegments[s])
+                if (editor)
+                    editor.deselect()
+            }
         }
         root.selectionActive = false
         root.selectionMoved = false
         root.selectionAnchorIndex = -1
+        root.selectionAnchorSegment = "body"
         root.selectionFocusIndex = -1
+        root.selectionFocusSegment = "body"
         root.selectionAnchorPos = 0
         root.selectionFocusPos = 0
         root.selectionPendingIndex = -1
+        root.selectionPendingSegment = "body"
     }
 
-    function prepareSelection(index, x, y) {
+    function prepareSelection(index, segment, x, y) {
         root.clearSelection()
         root.selectionPendingIndex = index
+        root.selectionPendingSegment = segment || "body"
         root.selectionPendingX = x
         root.selectionPendingY = y
         root.selectionActive = true
     }
 
-    function beginSelection(index, editor, x, y) {
-        root.clearSelection()
+    function beginSelection(index, segment, editor, x, y) {
         root.selectionActive = true
         root.selectionAnchorIndex = index
         root.selectionFocusIndex = index
+        root.selectionAnchorSegment = segment || "body"
+        root.selectionFocusSegment = segment || "body"
         var pos = Math.max(0, Math.min(editor.length, editor.positionAt(x, y)))
         root.selectionAnchorPos = pos
         root.selectionFocusPos = pos
         root.selectionMoved = false
         root.selectionPendingIndex = -1
+        root.selectionPendingSegment = "body"
     }
 
     function updateSelectionAt(x, y) {
@@ -311,39 +377,70 @@ Rectangle {
         if (index < 0 || index >= list.count)
             return
         var item = list.itemAtIndex(index)
+        var segment = "body"
         var pos = 0
-        if (item && item.bodyEditor) {
-            var local = item.bodyEditor.mapFromItem(list.contentItem, x, y)
-            pos = Math.max(0, Math.min(item.bodyEditor.length,
-                item.bodyEditor.positionAt(local.x, local.y)))
+        if (item) {
+            var local = item.mapFromItem(list.contentItem, x, y)
+            segment = item.segmentAt(local.x, local.y)
+            var editor = item.segmentEditor(segment)
+            if (editor) {
+                var ep = editor.mapFromItem(list.contentItem, x, y)
+                pos = Math.max(0, Math.min(editor.length,
+                    editor.positionAt(ep.x, ep.y)))
+            } else {
+                pos = y < 0 ? 0 : root._segmentLength(index, segment)
+            }
         } else {
-            pos = y < 0 ? 0 : root._textLength(index)
+            pos = y < 0 ? 0 : root._segmentLength(index, segment)
         }
         root.selectionFocusIndex = index
+        root.selectionFocusSegment = segment
         root.selectionFocusPos = pos
         root.selectionMoved = root.selectionMoved
             || index !== root.selectionAnchorIndex
+            || segment !== root.selectionAnchorSegment
             || pos !== root.selectionAnchorPos
         root.applyVisibleSelection()
     }
 
     function selectRange(firstIndex, firstPos, lastIndex, lastPos) {
+        root.selectSegmentRange(firstIndex, "body", firstPos,
+                                lastIndex, "body", lastPos)
+    }
+
+    function selectSegmentRange(firstIndex, firstSegment, firstPos,
+                                lastIndex, lastSegment, lastPos) {
         root.clearSelection()
         root.selectionActive = true
         root.selectionAnchorIndex = firstIndex
+        root.selectionAnchorSegment = firstSegment
         root.selectionAnchorPos = firstPos
         root.selectionFocusIndex = lastIndex
+        root.selectionFocusSegment = lastSegment
         root.selectionFocusPos = lastPos
         root.selectionMoved = firstIndex !== lastIndex
+            || firstSegment !== lastSegment
             || firstPos !== lastPos
         root.applyVisibleSelection()
     }
 
-    function endSelection(editor, x, y) {
+    function endSelection(index, segment, editor, x, y) {
         if (!root.selectionActive)
             return
         if (!root.selectionMoved) {
-            var link = editor.linkAt(x, y) || ""
+            var item = list.itemAtIndex(index)
+            if (!editor && item)
+                editor = item.segmentEditor(segment)
+            var link = editor ? (editor.linkAt(x, y) || "") : ""
+            if (!link && segment === "sender" && item
+                    && root.mentionSenders && !item.outgoingMessage) {
+                link = "stanza:mention:" + encodeURIComponent(
+                    item.senderName || "")
+            } else if (!link && segment === "quote" && item) {
+                link = item.replyTarget
+                    ? "stanza:jump:" + encodeURIComponent(item.replyTarget)
+                    : ""
+            }
             root.clearSelection()
             if (link)
                 chatBridge.openLink(link)
@@ -356,22 +453,75 @@ Rectangle {
         if (!root.selectionActive)
             return ""
         var bounds = root._selectionBounds()
-        var parts = []
+        var blocks = []
         for (var i = bounds.firstIndex; i <= bounds.lastIndex; i++) {
-            var range = root._rangeForRow(i)
-            if (!range || range[1] <= range[0])
-                continue
-            var item = list.itemAtIndex(i)
-            var value = ""
-            if (item && item.bodyEditor)
-                value = item.bodyEditor.getText(range[0], range[1])
-            else
-                value = String(chatModel.displayTextAt(i))
-                    .substring(range[0], range[1])
-            if (value)
-                parts.push(value)
+            var parts = []
+            var header = []
+            var senderRange = root._rangeForSegment(i, "sender")
+            if (senderRange && senderRange[1] > senderRange[0]) {
+                header.push(root._segmentText(i, "sender")
+                    .substring(senderRange[0], senderRange[1]))
+            }
+            var timeRange = root._rangeForSegment(i, "time")
+            if (timeRange && timeRange[1] > timeRange[0]) {
+                header.push(root._segmentText(i, "time")
+                    .substring(timeRange[0], timeRange[1]))
+            }
+            if (header.length)
+                parts.push(header.join(" "))
+            var quoteRange = root._rangeForSegment(i, "quote")
+            if (quoteRange && quoteRange[1] > quoteRange[0]) {
+                var quote = root._segmentText(i, "quote")
+                    .substring(quoteRange[0], quoteRange[1])
+                if (quote)
+                    parts.push(quote)
+            }
+            var bodyRange = root._rangeForSegment(i, "body")
+            if (bodyRange && bodyRange[1] > bodyRange[0]) {
+                var item = list.itemAtIndex(i)
+                var editor = item && item.segmentEditor
+                    ? item.segmentEditor("body") : null
+                var body = editor
+                    ? editor.getText(bodyRange[0], bodyRange[1])
+                    : root._segmentText(i, "body")
+                        .substring(bodyRange[0], bodyRange[1])
+                if (body)
+                    parts.push(body)
+            }
+            if (parts.length)
+                blocks.push(parts.join("\n"))
         }
-        return parts.join("\n")
+        return blocks.join("\n\n")
+    }
+
+    function setupSegmentEditor(index, segment, editor) {
+        if (!editor || !root.selectionActive)
+            return
+        if (root.selectionPendingIndex === index
+                && root.selectionPendingSegment === segment) {
+            root.beginSelection(index, segment, editor,
+                root.selectionPendingX, root.selectionPendingY)
+        } else {
+            root.applySelectionToRow(list.itemAtIndex(index), index)
+        }
+    }
+
+    function startSegmentPress(index, segment, mouse) {
+        root.selectionDragging = true
+        root.prepareSelection(index, segment, mouse.x, mouse.y)
+    }
+
+    function dragSegment(mouse, area) {
+        var contentPoint = area.mapToItem(list.contentItem, mouse.x, mouse.y)
+        var viewPoint = area.mapToItem(list, mouse.x, mouse.y)
+        if (viewPoint.y < -1) {
+            list.contentY = Math.max(0, list.contentY - 18)
+        } else if (viewPoint.y > list.height + 1) {
+            list.contentY = Math.min(
+                Math.max(0, list.contentHeight - list.height),
+                list.contentY + 18)
+        }
+        root.updateSelectionAt(contentPoint.x, contentPoint.y)
     }
 
     function pauseMedia() {
@@ -435,9 +585,26 @@ Rectangle {
             onWheel: function(event) {
                 if (!event.angleDelta.y)
                     return
+                var delta = event.angleDelta.y * 2.0
                 var maxY = Math.max(0, list.contentHeight - list.height)
-                list.contentY = Math.max(0, Math.min(
-                    maxY, list.contentY - event.angleDelta.y * 2.0))
+                var target = Math.max(0, Math.min(
+                    maxY, list.contentY - delta))
+                list.contentY = target
+                if (delta < 0 && target >= maxY - 1) {
+                    // ListView reports a provisional contentHeight until the
+                    // bottom delegates exist. Re-layout and continue to the
+                    // real end instead of stopping one screen short.
+                    list.forceLayout()
+                    list.positionViewAtEnd()
+                    Qt.callLater(function() {
+                        var realMax = Math.max(
+                            0, list.contentHeight - list.height)
+                        if (realMax > maxY + 1) {
+                            list.contentY = realMax
+                        }
+                        list.positionViewAtEnd()
+                    })
+                }
                 event.accepted = true
             }
         }
@@ -453,10 +620,72 @@ Rectangle {
             property var reactionsData: model.reactions || []
             property var bodyEditor: bodyEditLoader.item
             property alias bodyMouse: bodySelect
+            property string senderName: model.sender || ""
+            property bool outgoingMessage: !!model.outgoing
+            property string replyTarget: model.replyQuote
+                && model.replyQuote.target ? model.replyQuote.target : ""
 
             function pauseMedia() {
                 if (inlineMedia.item && inlineMedia.item.pause)
                     inlineMedia.item.pause()
+            }
+
+            function segmentEditor(segment) {
+                if (segment === "sender")
+                    return senderEditLoader.item
+                if (segment === "time")
+                    return timeEditLoader.item
+                if (segment === "quote")
+                    return quoteEditLoader.item
+                return bodyEditLoader.item
+            }
+
+            function segmentAt(localX, localY) {
+                var p = senderText.mapFromItem(row, localX, localY)
+                if (p.x >= 0 && p.y >= 0 && p.x <= senderText.width
+                        && p.y <= senderText.height)
+                    return "sender"
+                p = timeText.mapFromItem(row, localX, localY)
+                if (p.x >= 0 && p.y >= 0 && p.x <= timeText.width
+                        && p.y <= timeText.height)
+                    return "time"
+                if (quoteText.height > 0) {
+                    p = quoteText.mapFromItem(row, localX, localY)
+                    if (p.x >= 0 && p.y >= 0 && p.x <= quoteText.width
+                            && p.y <= quoteText.height)
+                        return "quote"
+                }
+                return "body"
+            }
+
+            function showContext(mouse, segment, area) {
+                var p = area.mapToItem(row, mouse.x, mouse.y)
+                var gp = row.mapToGlobal(p.x, p.y)
+                var editor = segmentEditor(segment) || bodyText
+                var local = editor.mapFromItem(area, mouse.x, mouse.y)
+                var link = editor && editor.linkAt
+                    ? (editor.linkAt(local.x, local.y) || "") : ""
+                chatBridge.messageContext(
+                    model.replyAbleId || model.ref || "",
+                    model.sender || "", model.time || "",
+                    root.selectionText() || model.body || "",
+                    model.media && model.media.url
+                        ? model.media.url : "",
+                    link, gp.x, gp.y)
+            }
+
+            Component {
+                id: segmentEditComponent
+                TextEdit {
+                    readOnly: true
+                    selectByMouse: false
+                    persistentSelection: true
+                    activeFocusOnPress: false
+                    cursorVisible: false
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.NoWrap
+                    clip: true
+                }
             }
 
             Component.onCompleted: root.applySelectionToRow(row, index)
@@ -552,28 +781,82 @@ Rectangle {
                             id: headerRow
                             width: parent.width
                             spacing: 5
-                            Text {
-                                id: senderText
-                                text: model.sender || ""
-                                color: model.outgoing
-                                    ? root.outgoingColor
-                                    : (model.senderColor || root.incomingColor)
-                                font.family: root.senderFontFamily
-                                font.pixelSize: Math.max(9, root.senderFontSize)
-                                font.bold: true
-                                elide: Text.ElideRight
+                            Item {
+                                id: senderBox
                                 width: Math.max(20, headerRow.width
-                                    - timeText.width - 6
+                                    - timeBox.width - 6
                                     - messageActions.width - 8)
+                                height: Math.max(1, senderText.height)
+                                Text {
+                                    id: senderText
+                                    text: model.sender || ""
+                                    color: model.outgoing
+                                        ? root.outgoingColor
+                                        : (model.senderColor
+                                            || root.incomingColor)
+                                    font.family: root.senderFontFamily
+                                    font.pixelSize: Math.max(9,
+                                        root.senderFontSize)
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                    width: parent.width
+                                    visible: !senderEditLoader.visible
+                                }
+                                Loader {
+                                    id: senderEditLoader
+                                    anchors.fill: parent
+                                    active: root.selectionActive
+                                    sourceComponent: segmentEditComponent
+                                    visible: status === Loader.Ready
+                                    onLoaded: {
+                                        item.width = senderBox.width
+                                        item.height = senderBox.height
+                                        item.text = model.sender || ""
+                                        item.color = model.outgoing
+                                            ? root.outgoingColor
+                                            : (model.senderColor
+                                                || root.incomingColor)
+                                        item.font.family = root.senderFontFamily
+                                        item.font.pixelSize = Math.max(9,
+                                            root.senderFontSize)
+                                        item.font.bold = true
+                                        root.setupSegmentEditor(index,
+                                            "sender", item)
+                                    }
+                                }
                                 MouseArea {
-                                    width: Math.min(senderText.contentWidth,
-                                        senderText.width)
-                                    height: senderText.height
-                                    enabled: root.mentionSenders && !model.outgoing
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: chatBridge.openLink(
-                                        "stanza:mention:" + encodeURIComponent(
-                                            model.sender || ""))
+                                    id: senderSelect
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.LeftButton
+                                        | Qt.RightButton
+                                    hoverEnabled: true
+                                    preventStealing: true
+                                    cursorShape: root.mentionSenders
+                                        && !model.outgoing
+                                        ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                    onPressed: function(mouse) {
+                                        if (mouse.button === Qt.RightButton) {
+                                            row.showContext(mouse, "sender",
+                                                senderSelect)
+                                            return
+                                        }
+                                        root.startSegmentPress(index,
+                                            "sender", mouse)
+                                    }
+                                    onPositionChanged: function(mouse) {
+                                        if (!pressed || !(mouse.buttons
+                                                & Qt.LeftButton))
+                                            return
+                                        root.dragSegment(mouse, senderSelect)
+                                    }
+                                    onReleased: function(mouse) {
+                                        root.selectionDragging = false
+                                        if (mouse.button === Qt.LeftButton)
+                                            root.endSelection(index, "sender",
+                                                senderEditLoader.item,
+                                                mouse.x, mouse.y)
+                                    }
+                                    onCanceled: root.selectionDragging = false
                                 }
                             }
                             Rectangle {
@@ -793,30 +1076,164 @@ Rectangle {
                                     }
                                 }
                             }
-                            Text {
-                                id: timeText
-                                text: model.time || ""
-                                color: root.mutedColor
-                                font.family: root.timeFontFamily
-                                font.pixelSize: Math.max(8, root.timeFontSize)
+                            Item {
+                                id: timeBox
+                                width: Math.max(1, timeText.implicitWidth)
+                                height: Math.max(1, timeText.height)
+                                Text {
+                                    id: timeText
+                                    text: model.time || ""
+                                    color: root.mutedColor
+                                    font.family: root.timeFontFamily
+                                    font.pixelSize: Math.max(8,
+                                        root.timeFontSize)
+                                    width: parent.width
+                                    visible: !timeEditLoader.visible
+                                }
+                                Loader {
+                                    id: timeEditLoader
+                                    anchors.fill: parent
+                                    active: root.selectionActive
+                                    sourceComponent: segmentEditComponent
+                                    visible: status === Loader.Ready
+                                    onLoaded: {
+                                        item.width = timeBox.width
+                                        item.height = timeBox.height
+                                        item.text = model.time || ""
+                                        item.color = root.mutedColor
+                                        item.font.family = root.timeFontFamily
+                                        item.font.pixelSize = Math.max(8,
+                                            root.timeFontSize)
+                                        root.setupSegmentEditor(index, "time",
+                                            item)
+                                    }
+                                }
+                                MouseArea {
+                                    id: timeSelect
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.LeftButton
+                                        | Qt.RightButton
+                                    hoverEnabled: true
+                                    preventStealing: true
+                                    cursorShape: Qt.IBeamCursor
+                                    onPressed: function(mouse) {
+                                        if (mouse.button === Qt.RightButton) {
+                                            row.showContext(mouse, "time",
+                                                timeSelect)
+                                            return
+                                        }
+                                        root.startSegmentPress(index, "time",
+                                            mouse)
+                                    }
+                                    onPositionChanged: function(mouse) {
+                                        if (!pressed || !(mouse.buttons
+                                                & Qt.LeftButton))
+                                            return
+                                        root.dragSegment(mouse, timeSelect)
+                                    }
+                                    onReleased: function(mouse) {
+                                        root.selectionDragging = false
+                                        if (mouse.button === Qt.LeftButton)
+                                            root.endSelection(index, "time",
+                                                timeEditLoader.item,
+                                                mouse.x, mouse.y)
+                                    }
+                                    onCanceled: root.selectionDragging = false
+                                }
                             }
                         }
 
-                        Text {
+                        Item {
+                            id: quoteBox
                             width: parent.width
+                            height: visible ? quoteText.height + 6 : 0
                             visible: !!(model.replyQuote
-                                && (model.replyQuote.snippet || model.replyQuote.sender))
-                            text: model.replyQuote
-                                ? ("↰ " + (model.replyQuote.sender || "") +
-                                   (model.replyQuote.snippet
-                                    ? ": " + model.replyQuote.snippet : ""))
-                                : ""
-                            color: root.mutedColor
-                            font.family: root.timeFontFamily
-                            font.pixelSize: Math.max(8, root.timeFontSize)
-                            wrapMode: Text.Wrap
-                            elide: Text.ElideRight
-                            maximumLineCount: 2
+                                && (model.replyQuote.snippet
+                                    || model.replyQuote.sender))
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 3
+                                color: root.mutedColor
+                                opacity: 0.10
+                            }
+                            Rectangle {
+                                width: 3
+                                height: parent.height
+                                radius: 1
+                                color: root.mutedColor
+                                opacity: 0.45
+                            }
+                            Text {
+                                id: quoteText
+                                x: 8
+                                y: 3
+                                width: parent.width - 12
+                                text: model.replyQuote
+                                    ? ("↰ " + (model.replyQuote.sender || "") +
+                                       (model.replyQuote.snippet
+                                        ? ": " + model.replyQuote.snippet : ""))
+                                    : ""
+                                color: root.mutedColor
+                                font.family: root.timeFontFamily
+                                font.pixelSize: Math.max(8, root.timeFontSize)
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideRight
+                                maximumLineCount: 2
+                                visible: !quoteEditLoader.visible
+                            }
+                            Loader {
+                                id: quoteEditLoader
+                                anchors.fill: quoteText
+                                active: root.selectionActive
+                                sourceComponent: segmentEditComponent
+                                visible: status === Loader.Ready
+                                onLoaded: {
+                                    item.width = quoteText.width
+                                    item.height = quoteText.height
+                                    item.text = quoteText.text
+                                    item.color = root.mutedColor
+                                    item.font.family = root.timeFontFamily
+                                    item.font.pixelSize = Math.max(8,
+                                        root.timeFontSize)
+                                    item.wrapMode = TextEdit.Wrap
+                                    root.setupSegmentEditor(index, "quote",
+                                        item)
+                                }
+                            }
+                            MouseArea {
+                                id: quoteSelect
+                                anchors.fill: quoteText
+                                acceptedButtons: Qt.LeftButton
+                                    | Qt.RightButton
+                                hoverEnabled: true
+                                preventStealing: true
+                                cursorShape: row.replyTarget
+                                    ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                onPressed: function(mouse) {
+                                    if (mouse.button === Qt.RightButton) {
+                                        row.showContext(mouse, "quote",
+                                            quoteSelect)
+                                        return
+                                    }
+                                    root.startSegmentPress(index, "quote",
+                                        mouse)
+                                }
+                                onPositionChanged: function(mouse) {
+                                    if (!pressed || !(mouse.buttons
+                                            & Qt.LeftButton))
+                                        return
+                                    root.dragSegment(mouse, quoteSelect)
+                                }
+                                onReleased: function(mouse) {
+                                    root.selectionDragging = false
+                                    if (mouse.button === Qt.LeftButton)
+                                        root.endSelection(index, "quote",
+                                            quoteEditLoader.item,
+                                            mouse.x, mouse.y)
+                                }
+                                onCanceled: root.selectionDragging = false
+                            }
                         }
 
                         Item {
@@ -864,8 +1281,6 @@ Rectangle {
                                 width: parent.width
                                 height: bodyBox.height
                                 active: root.selectionActive
-                                    && (root._rangeForRow(index) !== null
-                                        || root.selectionPendingIndex === index)
                                 sourceComponent: bodyEditComponent
                                 visible: status === Loader.Ready
                                 onLoaded: {
@@ -877,13 +1292,7 @@ Rectangle {
                                     item.font.family = root.bodyFontFamily
                                     item.font.pixelSize = root.bodyFontSize
                                     item.font.italic = model.kind === "action"
-                                    if (root.selectionPendingIndex === index) {
-                                        root.beginSelection(index, item,
-                                            root.selectionPendingX,
-                                            root.selectionPendingY)
-                                    } else {
-                                        root.applySelectionToRow(item, index)
-                                    }
+                                    root.setupSegmentEditor(index, "body", item)
                                 }
                             }
 
@@ -898,57 +1307,26 @@ Rectangle {
                                 cursorShape: Qt.IBeamCursor
                                 onPressed: function(mouse) {
                                     mouse.accepted = true
-                                    if (mouse.button === Qt.LeftButton)
-                                        root.selectionDragging = true
                                     if (mouse.button === Qt.RightButton) {
-                                        var p = mapToGlobal(mouse.x, mouse.y)
-                                        var editor = row.bodyEditor || bodyText
-                                        var local = editor.mapFromItem(row,
-                                            mouse.x, mouse.y)
-                                        var link = editor.linkAt(local.x,
-                                            local.y) || ""
-                                        chatBridge.messageContext(
-                                            model.replyAbleId
-                                                || model.ref || "",
-                                            model.sender || "",
-                                            model.time || "",
-                                            root.selectionText()
-                                                || model.body || "",
-                                            model.media
-                                                && model.media.url
-                                                ? model.media.url : "",
-                                            link, p.x, p.y)
+                                        row.showContext(mouse, "body",
+                                            bodySelect)
                                         return
                                     }
-                                    root.prepareSelection(index,
-                                        mouse.x, mouse.y)
+                                    root.startSegmentPress(index, "body",
+                                        mouse)
                                 }
                                 onPositionChanged: function(mouse) {
                                     if (!pressed || !(mouse.buttons
                                             & Qt.LeftButton))
                                         return
-                                    var contentPoint = mapToItem(
-                                        list.contentItem,
-                                        mouse.x, mouse.y)
-                                    var viewPoint = mapToItem(
-                                        list, mouse.x, mouse.y)
-                                    if (viewPoint.y < -1) {
-                                        list.contentY = Math.max(
-                                            0, list.contentY - 18)
-                                    } else if (viewPoint.y > list.height + 1) {
-                                        list.contentY = Math.min(
-                                            Math.max(0, list.contentHeight
-                                                - list.height),
-                                            list.contentY + 18)
-                                    }
-                                    root.updateSelectionAt(
-                                        contentPoint.x, contentPoint.y)
+                                    root.dragSegment(mouse, bodySelect)
                                 }
                                 onReleased: function(mouse) {
                                     root.selectionDragging = false
                                     if (mouse.button === Qt.LeftButton)
-                                        root.endSelection(row.bodyEditor
-                                            || bodyText, mouse.x, mouse.y)
+                                        root.endSelection(index, "body",
+                                            bodyEditLoader.item,
+                                            mouse.x, mouse.y)
                                 }
                                 onCanceled: {
                                     root.selectionDragging = false
@@ -1136,6 +1514,8 @@ Rectangle {
             root.sendVisibleRefs()
         }
         onCountChanged: {
+            if (root._stickBottom)
+                Qt.callLater(root._pinBottom)
             if (root.selectionActive)
                 root.applyVisibleSelection()
             root.sendVisibleRefs()

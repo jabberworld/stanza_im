@@ -262,8 +262,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             pass
 
     def _set_property(self, name: str, value) -> None:
-        if self._root is not None:
-            self._root.setProperty(name, value)
+        try:
+            if self._root is not None:
+                self._root.setProperty(name, value)
+        except RuntimeError:
+            # A deferred highlight/anchor callback can outlive its QQuickWidget.
+            self._root = None
 
     # ── ChatView API: messages ───────────────────────────────────
 
@@ -850,6 +854,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def set_unseen_count(self, count: int,
                          target_id: str | None = None) -> None:
         self._unread_count = max(0, int(count or 0))
+        if target_id is not None:
+            self._unseen_target = str(target_id or "")
+        elif self._unread_count == 0:
+            self._unseen_target = ""
         self._set_property("unseenCount", self._unread_count)
 
     def set_unseen_target(self, target_id: str) -> None:

@@ -82,6 +82,35 @@ def apply_chromium_flags(mode: str) -> None:
         logger.info("WebEngine flags (%s): %s", mode, " ".join(flags))
 
 
+def install_qt_message_filter() -> None:
+    """Suppress the Qt6CT platform theme's palette debug spam.
+
+    Qt6CT prints one uncategorised debug line per palette query, which floods
+    the console without any diagnostic value.  Keep every other Qt message;
+    the handler is installed before ``QApplication`` so the platform theme's
+    startup output is filtered as well.
+    """
+    try:
+        from PyQt6 import QtCore
+    except Exception:  # noqa: BLE001 - diagnostics must never block startup
+        return
+
+    def handler(mode, context, message) -> None:
+        text = str(message or "")
+        if "Qt6CTPlatformTheme::palette" in text:
+            return
+        try:
+            sys.stderr.write(text + "\n")
+            sys.stderr.flush()
+        except Exception:  # noqa: BLE001 - never fail while logging
+            return
+
+    try:
+        QtCore.qInstallMessageHandler(handler)
+    except Exception:  # noqa: BLE001 - keep the default handler on failure
+        return
+
+
 def apply_media_flags(hw_decode: bool) -> None:
     """Select Qt Multimedia FFmpeg software/hardware video decoding.
 
@@ -385,6 +414,7 @@ def run() -> int:
     # Keep Qt's own cache/data paths in the same XDG directory as our stores.
     # Using the display name ("Stanza IM") here made Qt create a second
     # ~/.cache/Stanza IM tree (qtpipelinecache, WebEngine profile).
+    install_qt_message_filter()
     QtCore.QCoreApplication.setApplicationName("stanza-im")
     app = QtWidgets.QApplication(sys.argv)
     app.setApplicationName("stanza-im")
