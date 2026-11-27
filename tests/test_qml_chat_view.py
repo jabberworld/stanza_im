@@ -308,6 +308,29 @@ check("selection includes sender, time, quote and body",
       seg_selected == "Bob 12:04\n↰ Alice: quoted\nreply body")
 check("the model exposes a quote segment for offscreen rows",
       seg_view._model.segmentTextAt(0, "quote") == "↰ Alice: quoted")
+seg_view.add_message(
+    sender="Alice", body="> quoted line\n> second", timestamp="12:05",
+    direction="incoming", message_id="seg-quote",
+    raw_timestamp="2026-11-22T12:05:00Z")
+app.processEvents()
+quote_row = seg_view._model.row(1)
+check("QML blockquotes use a rendered table bar",
+      "<table" in (quote_row.get("bodyHtml") or "")
+      and "<blockquote" not in (quote_row.get("bodyHtml") or ""))
+seg_view.copy_selection()
+check("the QML copy action writes the selection to the clipboard",
+      QtWidgets.QApplication.clipboard().text()
+      == "Bob 12:04\n↰ Alice: quoted\nreply body")
+seg_view.setFocus()
+seg_view._call("selectSegmentRange", 0, "sender", 0, 0, "body", 10)
+QtWidgets.QApplication.clipboard().clear()
+QtTest.QTest.keyClick(
+    seg_view, QtCore.Qt.Key.Key_C,
+    QtCore.Qt.KeyboardModifier.ControlModifier)
+app.processEvents()
+check("Ctrl+C copies the QML selection",
+      QtWidgets.QApplication.clipboard().text()
+      == "Bob 12:04\n↰ Alice: quoted\nreply body")
 seg_view.shutdown()
 seg_view.deleteLater()
 app.processEvents()
@@ -378,6 +401,14 @@ check("upward wheel scrolling does not jump back",
 scrollbar = _find_class_contains(scroll_root, "ScrollBar")
 check("the QML scrollbar is visible for a long chat",
       scrollbar is not None and bool(scrollbar.property("visible")))
+scroll_view.scroll_to_bottom()
+QtTest.QTest.qWait(100)
+app.processEvents()
+last_bottom = float(scroll_root.property("lastItemBottomPx"))
+content_y = float(scroll_list.property("contentY"))
+view_height = float(scroll_list.property("height"))
+check("the QML bottom follows the last delegate, not contentHeight",
+      abs(last_bottom - (content_y + view_height)) <= 2)
 
 body_texts = []
 editor_bodies = []

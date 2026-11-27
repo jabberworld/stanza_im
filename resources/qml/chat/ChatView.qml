@@ -4,6 +4,7 @@ import QtQuick.Controls 2.15
 Rectangle {
     id: root
     color: backgroundColor
+    focus: true
 
     property color backgroundColor: "#ffffff"
     property color textColor: "#333333"
@@ -35,13 +36,18 @@ Rectangle {
     property bool scrollSuspended: false
     property bool anchorRestorePending: false
     property bool bottomLocked: false
-    property real scrollFraction: list.contentHeight > list.height
+    property real lastItemBottomPx: 0
+    property real scrollBarSize: 1
+    property real scrollBarPosition: 0
+    property real _bottomPad: 0
+    property real scrollFraction: lastItemBottomPx > list.height
         ? Math.max(0, Math.min(1, list.contentY /
-            Math.max(1, list.contentHeight - list.height))) : 1
+            Math.max(1, lastItemBottomPx - list.height))) : 1
     property bool _stickBottom: false
-    property bool atBottom: _stickBottom || list.atYEnd
-        || list.contentHeight <= list.height
-        || (list.contentY + list.height >= list.contentHeight - 2)
+    property bool atBottom: _stickBottom
+        || (lastItemBottomPx > 0
+            ? list.contentY + list.height >= lastItemBottomPx - 2
+            : list.contentHeight <= list.height)
     property bool scrolledUp: !atBottom
     property int firstVisibleIndex: list.indexAt(1, list.contentY)
 
@@ -90,23 +96,83 @@ Rectangle {
     property string actionModerateLabel: "Moderation"
     property string actionMenuLabel: "Menu"
 
-    function _pinBottom() {
-        if (!root._stickBottom || list.count === 0)
+    function _lastItemBottom() {
+        if (!list || list.count <= 0)
+            return 0
+        var item = list.itemAtIndex(list.count - 1)
+        if (item)
+            return Math.max(0, item.y + item.height)
+        return Math.max(0, list.contentHeight)
+    }
+
+    function _updateScrollMetrics() {
+        var bottom = root._lastItemBottom()
+        root.lastItemBottomPx = bottom
+        var view = Math.max(1, list.height)
+        if (bottom > view) {
+            root.scrollBarSize = Math.max(0.04,
+                Math.min(1, view / bottom))
+            var range = Math.max(1, bottom - view)
+            root.scrollBarPosition = Math.max(0, Math.min(
+                1 - root.scrollBarSize, list.contentY / range))
+        } else {
+            root.scrollBarSize = 1
+            root.scrollBarPosition = 0
+        }
+        if (verticalScrollBar)
+            verticalScrollBar.size = root.scrollBarSize
+    }
+
+    function _scrollToLastItem() {
+        if (!list || list.count <= 0)
             return
         root._pinning = true
         list.forceLayout()
         list.positionViewAtEnd()
-        if (list.contentHeight > list.height)
-            list.contentY = list.contentHeight - list.height
-        Qt.callLater(function() {
-            if (root._stickBottom && list.count > 0) {
+        var item = list.itemAtIndex(list.count - 1)
+        if (item) {
+            var needed = item.y + item.height
+            var extra = Math.max(0, needed - list.contentHeight)
+            if (Math.abs(root._bottomPad - extra) > 0.5) {
+                root._bottomPad = extra
                 list.forceLayout()
-                list.positionViewAtEnd()
-                if (list.contentHeight > list.height)
-                    list.contentY = list.contentHeight - list.height
             }
+            var maxY = Math.max(0, list.contentHeight - list.height)
+            var target = Math.max(0, needed - list.height)
+            target = Math.min(maxY, target)
+            if (Math.abs(list.contentY - target) > 0.5)
+                list.contentY = target
+        }
+        root._updateScrollMetrics()
+        Qt.callLater(function() {
+            if (list.count <= 0) {
+                root._pinning = false
+                return
+            }
+            list.forceLayout()
+            var last = list.itemAtIndex(list.count - 1)
+            if (last) {
+                var needed2 = last.y + last.height
+                var extra2 = Math.max(0, needed2 - list.contentHeight)
+                if (Math.abs(root._bottomPad - extra2) > 0.5) {
+                    root._bottomPad = extra2
+                    list.forceLayout()
+                }
+                var maxY2 = Math.max(0, list.contentHeight - list.height)
+                var target2 = Math.max(0, needed2 - list.height)
+                target2 = Math.min(maxY2, target2)
+                if (Math.abs(list.contentY - target2) > 0.5)
+                    list.contentY = target2
+            }
+            root._updateScrollMetrics()
             root._pinning = false
         })
+    }
+
+    function _pinBottom() {
+        if (!root._stickBottom || list.count === 0)
+            return
+        root._scrollToLastItem()
     }
 
     function scrollToBottom() {
@@ -116,11 +182,9 @@ Rectangle {
         root._jumpToken += 1
         root._stickBottom = true
         root._programmatic = true
-        list.forceLayout()
-        root._pinBottom()
+        root._scrollToLastItem()
         Qt.callLater(function() {
-            list.forceLayout()
-            root._pinBottom()
+            root._scrollToLastItem()
             root._programmatic = false
             root.sendVisibleRefsNow()
         })
@@ -130,7 +194,9 @@ Rectangle {
         root._preserveToken += 1
         root._stickBottom = false
         var f = Math.max(0, Math.min(1, Number(fraction) || 0))
-        list.contentY = f * Math.max(0, list.contentHeight - list.height)
+        var bottom = root.lastItemBottomPx || list.contentHeight
+        list.contentY = f * Math.max(0, bottom - list.height)
+        root._updateScrollMetrics()
     }
 
     function preserveAfterPrepend(count, firstIndex) {
@@ -510,6 +576,7 @@ Rectangle {
     }
 
     function startSegmentPress(index, segment, mouse, area) {
+        root.forceActiveFocus()
         root.selectionDragging = true
         root.prepareSelection(index, segment, mouse.x, mouse.y)
         var point = area.mapToItem(list.contentItem, mouse.x, mouse.y)
@@ -523,8 +590,9 @@ Rectangle {
         if (viewPoint.y < -1) {
             list.contentY = Math.max(0, list.contentY - 18)
         } else if (viewPoint.y > list.height + 1) {
+            var bottom = root.lastItemBottomPx || list.contentHeight
             list.contentY = Math.min(
-                Math.max(0, list.contentHeight - list.height),
+                Math.max(0, bottom - list.height),
                 list.contentY + 18)
         }
         root.updateSelectionAt(contentPoint.x, contentPoint.y)
@@ -556,6 +624,14 @@ Rectangle {
         root.bottomLocked = false
     }
 
+    Shortcut {
+        sequences: [StandardKey.Copy]
+        context: Qt.WindowShortcut
+        enabled: root.selectionActive
+            && root.selectionText().length > 0
+        onActivated: chatBridge.copyText(root.selectionText())
+    }
+
     Timer {
         id: visibleTimer
         interval: 80
@@ -576,11 +652,16 @@ Rectangle {
         spacing: 1
         boundsBehavior: Flickable.StopAtBounds
 
+        footer: Item {
+            width: 1
+            height: root._bottomPad
+        }
+
         ScrollBar.vertical: ScrollBar {
             id: verticalScrollBar
             orientation: Qt.Vertical
             active: true
-            policy: list.contentHeight > list.height
+            policy: root.lastItemBottomPx > list.height
                 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             width: 10
             z: 5
@@ -592,25 +673,13 @@ Rectangle {
                 if (!event.angleDelta.y)
                     return
                 var delta = event.angleDelta.y * 2.0
-                var maxY = Math.max(0, list.contentHeight - list.height)
+                var bottom = root.lastItemBottomPx || list.contentHeight
+                var maxY = Math.max(0, bottom - list.height)
                 var target = Math.max(0, Math.min(
                     maxY, list.contentY - delta))
                 list.contentY = target
-                if (delta < 0 && target >= maxY - 1) {
-                    // ListView reports a provisional contentHeight until the
-                    // bottom delegates exist. Re-layout and continue to the
-                    // real end instead of stopping one screen short.
-                    list.forceLayout()
-                    list.positionViewAtEnd()
-                    Qt.callLater(function() {
-                        var realMax = Math.max(
-                            0, list.contentHeight - list.height)
-                        if (realMax > maxY + 1) {
-                            list.contentY = realMax
-                        }
-                        list.positionViewAtEnd()
-                    })
-                }
+                if (delta < 0 && target >= maxY - 1)
+                    root._scrollToLastItem()
                 event.accepted = true
             }
         }
@@ -1518,6 +1587,7 @@ Rectangle {
         }
 
         onContentHeightChanged: {
+            root._updateScrollMetrics()
             if (root._stickBottom)
                 Qt.callLater(root._pinBottom)
             if (root.selectionActive)
@@ -1525,6 +1595,7 @@ Rectangle {
             root.sendVisibleRefs()
         }
         onCountChanged: {
+            root._updateScrollMetrics()
             if (root._stickBottom)
                 Qt.callLater(root._pinBottom)
             if (root.selectionActive)
@@ -1533,11 +1604,13 @@ Rectangle {
         }
 
         onContentYChanged: {
+            root._updateScrollMetrics()
             if (root._programmatic || root._pinning)
                 return
-            var realBottom = list.atYEnd
-                || list.contentHeight <= list.height
-                || (contentY + list.height >= list.contentHeight - 2)
+            var realBottom = root.lastItemBottomPx > 0
+                ? contentY + list.height >= root.lastItemBottomPx - 2
+                : (list.contentHeight <= list.height
+                    || contentY + list.height >= list.contentHeight - 2)
             if (contentY < root._lastContentY)
                 root._stickBottom = false
             if (!realBottom)
@@ -1568,6 +1641,7 @@ Rectangle {
         }
 
         Component.onCompleted: {
+            root._updateScrollMetrics()
             root.sendVisibleRefsNow()
             chatBridge.settled()
         }

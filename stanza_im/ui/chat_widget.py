@@ -1505,6 +1505,13 @@ class ChatWidget(QtWidgets.QWidget):
             self.typing_changed.emit(self.jid, False)
 
     def eventFilter(self, obj, event):
+        if (obj is self._input
+                and event.type() in (QtCore.QEvent.Type.FocusIn,
+                                     QtCore.QEvent.Type.MouseButtonPress)):
+            view = self.__dict__.get("_view")
+            clear = getattr(view, "clear_selection", None)
+            if callable(clear):
+                clear()
         if obj is self._input and event.type() == QtCore.QEvent.Type.KeyPress:
             modifiers = event.modifiers()
             has_ctrl = bool(modifiers & QtCore.Qt.KeyboardModifier.ControlModifier)

@@ -37,6 +37,8 @@ _ROLE_NAMES = (
 _VARIANT_COLOR_RE = re.compile(
     r"\.(incoming|outgoing|status|greyed)\s*\{\s*color:\s*(#[0-9a-fA-F]{3,8})")
 _IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc\s*=\s*["\']([^"\']+)', re.I)
+_BLOCKQUOTE_RE = re.compile(
+    r'<blockquote\b[^>]*>(.*?)</blockquote>', re.I | re.S)
 
 
 def _image_source_debug(src) -> str:
@@ -139,6 +141,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.bookmarkRequested.connect(self.bookmark_requested)
         b.addContactRequested.connect(self.add_contact_requested)
         b.noteRequested.connect(self.note_requested)
+        b.copyTextRequested.connect(self._copy_text)
         b.mentionClicked.connect(self.mention_jump_requested)
         b.reactionClicked.connect(self.reaction_jump_requested)
         b.jumpClicked.connect(self._jump_to_unseen_or_bottom)
@@ -268,6 +271,28 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         except RuntimeError:
             # A deferred highlight/anchor callback can outlive its QQuickWidget.
             self._root = None
+
+    def _copy_text(self, text: str) -> None:
+        value = str(text or "")
+        if value:
+            QtWidgets.QApplication.clipboard().setText(value)
+
+    def copy_selection(self) -> str:
+        """Copy the current QML selection and return the copied text."""
+        root = self._root
+        if root is None:
+            return ""
+        try:
+            value = QtCore.QMetaObject.invokeMethod(
+                root, "selectionText", QtCore.Q_RETURN_ARG(QtCore.QVariant))
+        except (TypeError, RuntimeError):
+            return ""
+        text = str(value or "")
+        self._copy_text(text)
+        return text
+
+    def clear_selection(self) -> None:
+        self._call("clearSelection")
 
     # ── ChatView API: messages ───────────────────────────────────
 
@@ -407,12 +432,41 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 allow_media=False)
         except Exception:
             html = body
+        html = self._qml_quote_html(html)
         if logger.isEnabledFor(logging.DEBUG):
             ref = str(values.get("ref") or values.get("messageId")
                       or values.get("message_id") or "")
             for src in _IMG_SRC_RE.findall(html):
                 logger.debug("QMLBODY[img] ref=%s src=%s", ref,
                              _image_source_debug(src))
+        return html
+
+    def _qml_quote_html(self, html: str) -> str:
+        """Turn XEP-0393 blockquotes into markup QML Text renders reliably.
+
+        QML's rich-text engine ignores the CSS ``border-left`` used by the
+        WebEngine skin, so a quoted block looked like ordinary text.  A
+        one-cell table with a coloured left cell gives the same visual bar and
+        nested quotes are converted recursively.
+        """
+        if not html or "<blockquote" not in html.lower():
+            return html
+        muted = str(getattr(self._theme, "_chat_muted_color", "") or "")
+        if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", muted):
+            muted = "#9aa0a6"
+
+        def replace(match: re.Match) -> str:
+            inner = self._qml_quote_html(match.group(1))
+            return (
+                '<table cellspacing="0" cellpadding="0" border="0">'
+                '<tr><td bgcolor="%s" width="3"></td>'
+                '<td style="padding-left:8px;">%s</td></tr></table>'
+                % (muted, inner))
+
+        previous = None
+        while html != previous:
+            previous = html
+            html = _BLOCKQUOTE_RE.sub(replace, html)
         return html
 
     @staticmethod

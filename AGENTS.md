@@ -1416,8 +1416,13 @@ selection can cross messages and still reaches the context menu, Forward and
 quote, body, blank line between messages). A press without movement keeps the
 normal click action (sender mention, quote jump, body link); a drag selects.
 The reply quote is a styled block with a `stanza:jump:` target using the normal
-`_jump_to_message` path. The QML list keeps the current and previous tab views
-alive (`ChatWindow.previous_jid()`), so switching back does not recreate a
+`_jump_to_message` path. XEP-0393 `>` blockquotes are converted for QML into a
+QML-safe table with a coloured left cell (the WebEngine CSS border-left is not
+rendered by QML `Text`). Ctrl+C copies the selection through
+`ChatQmlBridge.copyText`/`QmlChatView.copy_selection`; clicking the composer
+clears the QML selection so its own copy shortcut is not stolen. The QML list
+keeps the current and previous tab views alive
+(`ChatWindow.previous_jid()`), so switching back does not recreate a
 `QQuickWidget` or rebuild a frozen chat. Delegate height comes from the body
 `Text.implicitHeight` (never volatile
 `TextEdit.contentHeight`), so no hidden measurement copy is needed, and the list
@@ -1434,10 +1439,13 @@ scrollbar appears only when the content overflows, the floating mention/jump/
 reaction buttons are 48 px, and a delegate-level `HoverHandler` reveals the
 message actions over the whole row. `pauseMedia()` stops inline QML media when
 the viewer opens.
-The bottom is pinned with a tolerant `atBottom` (2 px) plus repeated
-`positionViewAtEnd` after delegate-height changes; a wheel at the provisional
-end re-runs `forceLayout`/`positionViewAtEnd` and continues to the real
-`contentHeight`, so variable-height rows do not stop one screen short. User
+The bottom is pinned to the **last delegate** (not the estimated
+`contentHeight`): `_scrollToLastItem()` force-lays out, positions the last
+index, sets `contentY` from its actual `y + height`, and adds a temporary
+footer pad when the estimate is short. The wheel at the provisional end runs
+the same routine, so variable-height rows cannot leave the viewport above or
+below the last message. `atBottom`, `scrollFraction` and the scrollbar size use
+`lastItemBottomPx`; the attached scrollbar position stays automatic. User
 movement clears the bottom-follow flag before a height change can pull the view
 back. Hover actions sit before the timestamp in the header. A late live/MAM row
 whose timestamp is
