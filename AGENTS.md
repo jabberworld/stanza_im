@@ -1455,9 +1455,10 @@ over the anchor to the newest message. `ChatWidget._bottom_user_requested`
 stays false for an unread boundary: a live message cannot switch the tab to
 bottom-follow, and `_render_all()` refuses `scroll_to_bottom()` until the user
 explicitly reaches the end. The QML `_bottomUserRequested` flag is set only by
-a wheel at the real end or an explicit bottom jump; releasing an anchor restore
-does not report the bottom by itself. This keeps the unread block intact until
-the user actually scrolls to the last message. Hover actions sit before the timestamp in the
+a wheel or scrollbar drag at the real last delegate, or an explicit bottom
+jump; the check uses `lastItemBottomPx`, not the estimated `contentHeight`.
+Releasing an anchor restore does not report the bottom by itself. This keeps
+the unread block intact until the user actually scrolls to the last message. Hover actions sit before the timestamp in the
 header. A late live/MAM row
 whose timestamp is
 older than the rendered tail triggers a sorted re-render instead of an append;

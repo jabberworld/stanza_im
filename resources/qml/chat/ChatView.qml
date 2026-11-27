@@ -124,6 +124,15 @@ Rectangle {
             verticalScrollBar.size = root.scrollBarSize
     }
 
+    function atRealBottom() {
+        if (!list || list.count <= 0)
+            return false
+        var bottom = root._lastItemBottom()
+        if (bottom > 0)
+            return list.contentY + list.height >= bottom - 2
+        return list.contentHeight <= list.height
+    }
+
     function reportBottomIfAtEnd() {
         if (!list || list.count <= 0)
             return
@@ -218,6 +227,7 @@ Rectangle {
         root._jumpToken += 1
         root._stickBottom = true
         root._bottomUserRequested = true
+        root._bottomHit = false
         root._programmatic = true
         root._scrollToLastItem()
         Qt.callLater(function() {
@@ -720,6 +730,13 @@ Rectangle {
                 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             width: 10
             z: 5
+            onPositionChanged: {
+                if (pressed && root.atRealBottom()) {
+                    root._bottomUserRequested = true
+                    root._bottomHit = false
+                    root.reportBottomIfAtEnd()
+                }
+            }
         }
 
         WheelHandler {
@@ -733,9 +750,12 @@ Rectangle {
                 var target = Math.max(0, Math.min(
                     maxY, list.contentY - delta))
                 list.contentY = target
-                if (delta < 0 && target >= maxY - 1) {
+                if (delta < 0
+                        && (target >= maxY - 1 || root.atRealBottom())) {
                     root._bottomUserRequested = true
+                    root._bottomHit = false
                     root._scrollToLastItem()
+                    Qt.callLater(root.reportBottomIfAtEnd)
                 }
                 event.accepted = true
             }

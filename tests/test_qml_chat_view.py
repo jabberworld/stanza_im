@@ -431,6 +431,18 @@ check("the QML bottom follows the last delegate, not contentHeight",
       abs(last_bottom - (content_y + view_height)) <= 2)
 bottom_hits = []
 scroll_view.bottom_reached.connect(lambda: bottom_hits.append(True))
+scroll_root.setProperty("_bottomUserRequested", False)
+wheel = QtGui.QWheelEvent(
+    QtCore.QPointF(250, 150), QtCore.QPointF(250, 150),
+    QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
+    QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.NoModifier,
+    QtCore.Qt.ScrollPhase.ScrollUpdate, False)
+QtWidgets.QApplication.sendEvent(scroll_view, wheel)
+QtTest.QTest.qWait(80)
+app.processEvents()
+check("a wheel at the real last delegate enables the bottom report",
+      bottom_hits and scroll_root.property("_bottomUserRequested") is True)
+bottom_hits.clear()
 scroll_view._call("setAnchorRestorePending", True)
 scroll_view._finish_anchor_visible()
 QtTest.QTest.qWait(80)
