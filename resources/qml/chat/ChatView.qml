@@ -192,11 +192,17 @@ Rectangle {
     function _pinBottom() {
         if (!root._stickBottom || list.count === 0)
             return
+        if (root.anchorRestorePending || root.scrollSuspended
+                || root.bottomLocked)
+            return
         root._scrollToLastItem()
     }
 
     function scrollToBottom() {
         if (list.count === 0)
+            return
+        if (root.anchorRestorePending || root.scrollSuspended
+                || root.bottomLocked)
             return
         root._preserveToken += 1
         root._jumpToken += 1
@@ -636,6 +642,7 @@ Rectangle {
     function setAnchorRestorePending(value) {
         root.anchorRestorePending = !!value
         if (root.anchorRestorePending) {
+            root._stickBottom = false
             root.bottomLocked = true
             root._bottomHit = false
         } else {
@@ -651,6 +658,7 @@ Rectangle {
 
     onAnchorRestorePendingChanged: {
         if (root.anchorRestorePending) {
+            root._stickBottom = false
             root.bottomLocked = true
             root._bottomHit = false
         } else {
@@ -1630,7 +1638,6 @@ Rectangle {
 
         onContentHeightChanged: {
             root._updateScrollMetrics()
-            Qt.callLater(root.reportBottomIfAtEnd)
             if (root._stickBottom)
                 Qt.callLater(root._pinBottom)
             if (root.selectionActive)
@@ -1639,7 +1646,6 @@ Rectangle {
         }
         onCountChanged: {
             root._updateScrollMetrics()
-            Qt.callLater(root.reportBottomIfAtEnd)
             if (root._stickBottom)
                 Qt.callLater(root._pinBottom)
             if (root.selectionActive)

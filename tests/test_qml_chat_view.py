@@ -424,6 +424,49 @@ app.processEvents()
 check("releasing an anchor restore at the bottom reports it",
       len(bottom_hits) >= 1)
 
+anchor_view = QmlChatView(ChatThemeFactory())
+anchor_view.resize(500, 320)
+anchor_view.show()
+for index in range(60):
+    anchor_view.add_message(
+        sender="Alice", body="anchor %d " % index + "long text " * 8,
+        timestamp="12:06", direction="incoming",
+        message_id="anchor-%d" % index,
+        raw_timestamp="2026-11-22T12:06:%02dZ" % index)
+app.processEvents()
+anchor_view.scroll_to_bottom()
+QtTest.QTest.qWait(100)
+app.processEvents()
+anchor_root = anchor_view.rootObject()
+anchor_bottom_hits = []
+anchor_view.bottom_reached.connect(lambda: anchor_bottom_hits.append(True))
+anchor_view._call("setAnchorRestorePending", True)
+anchor_view.add_message(
+    sender="Alice", body="new message after anchor",
+    timestamp="12:07", direction="incoming", message_id="anchor-new",
+    raw_timestamp="2026-11-22T12:07:00Z")
+QtTest.QTest.qWait(100)
+app.processEvents()
+anchor_list = _find_class(anchor_root, "QQuickListView")
+check("layout changes do not pin an anchor restore to the bottom",
+      float(anchor_list.property("contentY"))
+      + float(anchor_list.property("height"))
+      < float(anchor_root.property("lastItemBottomPx")) - 2
+      and not anchor_bottom_hits)
+anchor_view._finish_anchor_visible()
+QtTest.QTest.qWait(80)
+app.processEvents()
+check("releasing a non-bottom anchor restore does not report bottom",
+      not anchor_bottom_hits)
+anchor_view.scroll_to_bottom()
+QtTest.QTest.qWait(100)
+app.processEvents()
+check("an explicit bottom scroll reports after the anchor is released",
+      anchor_bottom_hits and anchor_root.property("atBottom") is True)
+anchor_view.shutdown()
+anchor_view.deleteLater()
+app.processEvents()
+
 body_texts = []
 editor_bodies = []
 
