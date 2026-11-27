@@ -1451,7 +1451,10 @@ below the last message. `atBottom`, `scrollFraction` and the scrollbar size use
 movement clears the bottom-follow flag before a height change can pull the view
 back. While an anchor restore is pending, `_pinBottom`/`scrollToBottom` are
 blocked and `_stickBottom` is cleared, so a content-height change cannot jump
-over the anchor to the newest message. When the anchor restore is released,
+over the anchor to the newest message. `ChatWidget._bottom_user_requested`
+stays false for an unread boundary: a live message cannot switch the tab to
+bottom-follow, and `_render_all()` refuses `scroll_to_bottom()` until the user
+explicitly reaches the end. When the anchor restore is released,
 `reportBottomIfAtEnd()` re-arms the one-shot bottom report, so a view already at
 the last delegate clears unread after the anchor lock is gone. Hover actions sit before the timestamp in the
 header. A late live/MAM row

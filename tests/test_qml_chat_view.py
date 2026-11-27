@@ -127,6 +127,20 @@ check("ChatWidget reactions update the QML row",
 check("ChatWidget retractions update the QML row",
       widget.retract_message_by_ref("m1")
       and widget._view._model.row(0)["retracted"] is True)
+widget._unread_boundary = {"ts": "2026-11-22T12:00:00Z"}
+widget._bottom_user_requested = False
+widget._anchor_bottom = False
+widget.add_message(
+    sender="Bob", body="while anchored", timestamp="12:01",
+    direction="incoming", message_id="anchor-live")
+check("a live message keeps an unread anchor from following the bottom",
+      widget._anchor_bottom is False)
+widget._bottom_user_requested = True
+widget.add_message(
+    sender="Bob", body="after user bottom", timestamp="12:02",
+    direction="incoming", message_id="anchor-bottom")
+check("a live message follows the bottom after the user reached it",
+      widget._anchor_bottom is True)
 widget.detach()
 widget.close()
 

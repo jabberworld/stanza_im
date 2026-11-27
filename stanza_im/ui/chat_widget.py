@@ -590,6 +590,10 @@ class ChatWidget(QtWidgets.QWidget):
         self._server_fetching = False
         self._cleared = False
         self._anchor_bottom = True
+        # True only after the user explicitly reaches the newest message.
+        # An unread anchor restore must not be turned into bottom-follow by a
+        # live message arriving while the viewport is still suspended.
+        self._bottom_user_requested = True
         self._preserve_fraction: float | None = None
         self._users: list[dict] = []
         self._self_nick: str = ""
@@ -2377,9 +2381,18 @@ class ChatWidget(QtWidgets.QWidget):
             self._mark_rendered([entry])
         self._sync_quick_response_buttons()
         mine = self._is_mine(entry)
-        if direction == "incoming" and not mine and self._view.is_scrolled_up():
-            self._view.note_new_message(self._reply_target_id(entry))
-            self._anchor_bottom = False
+        if direction == "incoming" and not mine:
+            if self._unread_boundary and not self._bottom_user_requested:
+                # The user is still inside the restored unread block.  A
+                # live message must not switch the tab to bottom-follow just
+                # because an anchor scroll temporarily reports "not at
+                # bottom" (or is suspended).
+                self._anchor_bottom = False
+            elif self._view.is_scrolled_up():
+                self._view.note_new_message(self._reply_target_id(entry))
+                self._anchor_bottom = False
+            else:
+                self._anchor_bottom = True
         else:
             self._anchor_bottom = True
             if mine:
@@ -2784,7 +2797,14 @@ class ChatWidget(QtWidgets.QWidget):
         if callable(cleanup) and self._unread_boundary:
             cleanup()
         self._preserve_fraction = None
-        if self._anchor_bottom:
+        if (self._anchor_bottom
+                and (not self._unread_boundary
+                     or self._bottom_user_requested)):
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "RENDER[bottom] jid=%s boundary=%s user=%s",
+                    self.jid, bool(self._unread_boundary),
+                    bool(self._bottom_user_requested))
             self._view.scroll_to_bottom()
         elif not self._unread_boundary:
             self._view.set_scroll_fraction(keep)
@@ -3219,6 +3239,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._unread_resolving = bool(self._unread_boundary) and not \
             self._boundary_reachable(entries)
         self._anchor_bottom = not self._unread_boundary
+        self._bottom_user_requested = not bool(self._unread_boundary)
         self._preserve_fraction = None
         # A never-read conversation has no anchor to scroll to; open at the
         # start of the unread block so the separator and the jump button are in
@@ -3276,6 +3297,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._server_fetching = False
         self._db_exhausted = True
         self._server_exhausted = False
+        self._bottom_user_requested = True
         self._render_all()
         self._view.scroll_to_bottom()
 
@@ -3478,6 +3500,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._divider_dismissed = False
         self._seen_unread_refs = set()
         self._seen_mention_refs = set()
+        self._bottom_user_requested = True
         release = getattr(self._view, "release_bottom_lock", None)
         if callable(release):
             release()
@@ -4330,6 +4353,7 @@ class ChatWidget(QtWidgets.QWidget):
     def jump_to_bottom(self) -> None:
         """Public bottom jump (conference opened from the roster/xmpp link)."""
         self._pending_jump = {}
+        self._bottom_user_requested = True
         if (self._suspended or not self._initial_load_done
                 or (not self._history and not self._messages)):
             self._pending_bottom = True
@@ -5747,6 +5771,7 @@ class ChatWidget(QtWidgets.QWidget):
 
     def _on_view_bottom(self) -> None:
         self._user_scrolled_up = False
+        self._bottom_user_requested = True
 
     def _on_last_seen(self, ref: str = "", ts: str = "", sid: str = ""):
         try:
