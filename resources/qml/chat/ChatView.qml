@@ -431,6 +431,8 @@ Rectangle {
             var item = list.itemAtIndex(index)
             if (!editor && item)
                 editor = item.segmentEditor(segment)
+            if (!editor && item && segment === "body")
+                editor = item.bodyTextItem
             var link = editor ? (editor.linkAt(x, y) || "") : ""
             if (!link && segment === "sender" && item
                     && root.mentionSenders && !item.outgoingMessage) {
@@ -620,6 +622,7 @@ Rectangle {
             property var reactionsData: model.reactions || []
             property var bodyEditor: bodyEditLoader.item
             property alias bodyMouse: bodySelect
+            property alias bodyTextItem: bodyText
             property string senderName: model.sender || ""
             property bool outgoingMessage: !!model.outgoing
             property string replyTarget: model.replyQuote
@@ -826,7 +829,11 @@ Rectangle {
                                 }
                                 MouseArea {
                                     id: senderSelect
-                                    anchors.fill: parent
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.max(1, Math.min(parent.width,
+                                        senderText.contentWidth))
+                                    height: parent.height
                                     acceptedButtons: Qt.LeftButton
                                         | Qt.RightButton
                                     hoverEnabled: true
