@@ -2654,8 +2654,12 @@ Registers XEP plugins (conditionally where noted):
   overlaps but exactly one side is archived/live; distinct archive ids are
   never collapsed. An archived row without an id match adopts one id-less twin
   (same direction/sender/body) and repairs its timestamp instead of
-  duplicating an older build's live copy. The one-time `user_version = 3`
-  migration merges existing live/MAM duplicate pairs and combines their ids.
+  duplicating an older build's live copy. Rows carry `source` (`live` or
+  `archive`); an id-less live/archive pair is merged only within a 0.2 s
+  content match, while two live/archive rows of the same provenance stay
+  distinct. The `user_version = 3` migration merges existing live/MAM pairs;
+  version 4 also collapses legacy id-less live/archive near-duplicates using
+  the millisecond/microsecond stamp heuristic.
 - **Partial progress**: the scroll poll returns all visible message refs, but
   the divider moves only on focus/activation, the start of an upward user
   scroll away from the bottom, or reaching the bottom (`anchor_update_action`,

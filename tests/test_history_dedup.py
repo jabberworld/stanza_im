@@ -119,6 +119,39 @@ history.store_message(jid5, "incoming", "live same", sender="Eve",
                       origin_id="orig-2")
 check("two live copies are kept", history.count_messages(jid5) == 2)
 
+# 4c2. id-less live/archive copies within 0.2 s are merged -------------------
+jid_near = "dedup-live-archive-near@example.com"
+history.store_message(
+    jid_near, "incoming", "same near", sender="Nia",
+    timestamp="2026-01-01T12:05:00.180508Z")
+history.store_message(
+    jid_near, "incoming", "same near", sender="Nia",
+    timestamp="2026-01-01T12:05:00.127000Z", archived=True)
+rows_near = history.load_history(jid_near, 10)
+check("id-less live/archive near copies are merged",
+      len(rows_near) == 1
+      and rows_near[0]["timestamp"] == "2026-01-01T12:05:00.127000Z")
+
+jid_near_live = "dedup-live-live-near@example.com"
+history.store_message(
+    jid_near_live, "incoming", "same live", sender="Nia",
+    timestamp="2026-01-01T12:05:00.180508Z")
+history.store_message(
+    jid_near_live, "incoming", "same live", sender="Nia",
+    timestamp="2026-01-01T12:05:00.127000Z")
+check("two id-less live near copies remain distinct",
+      history.count_messages(jid_near_live) == 2)
+
+jid_near_far = "dedup-live-archive-far@example.com"
+history.store_message(
+    jid_near_far, "incoming", "same far", sender="Nia",
+    timestamp="2026-01-01T12:05:02.000000Z")
+history.store_message(
+    jid_near_far, "incoming", "same far", sender="Nia",
+    timestamp="2026-01-01T12:05:00.127000Z", archived=True)
+check("id-less copies beyond 0.2 s remain distinct",
+      history.count_messages(jid_near_far) == 2)
+
 # 4d. the same replay re-stored with a stable id is not duplicated ---------
 jid6 = "dedup-replay-repeat@example.com"
 history.store_message(jid6, "incoming", "again", sender="Fay",
@@ -174,7 +207,7 @@ check("content unique index created",
 check("stanza-id unique index created",
       "idx_messages_stanza_unique" in indexes)
 check("user_version bumped",
-      conn.execute("PRAGMA user_version").fetchone()[0] == 3)
+      conn.execute("PRAGMA user_version").fetchone()[0] == 4)
 
 # 6b. live UUID + MAM server numbers are one message --------------------------
 jid7 = "dedup-live-uuid-mam@example.com"
@@ -255,6 +288,33 @@ check("v3 migration merges the live/MAM copy",
       len(rows10) == 1
       and rows10[0]["archive_id"] == "server-migrate"
       and rows10[0]["origin_id"] == "uuid-migrate")
+
+# 6f. migration merges id-less live/archive near copies ----------------------
+jid11 = "dedup-migrate-idless-near@example.com"
+path11 = history._path(jid11)
+raw11 = sqlite3.connect(path11)
+raw11.execute(
+    "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "direction TEXT NOT NULL, sender TEXT NOT NULL DEFAULT '', "
+    "body TEXT NOT NULL DEFAULT '', timestamp TEXT NOT NULL, "
+    "archive_id TEXT, stanza_id TEXT, origin_id TEXT, reply_to TEXT, "
+    "reply_id TEXT, message_id TEXT, edited INTEGER NOT NULL DEFAULT 0, "
+    "retracted INTEGER NOT NULL DEFAULT 0, "
+    "retract_marker INTEGER NOT NULL DEFAULT 0, retract_reason TEXT, "
+    "retract_by TEXT, reactions TEXT, media TEXT, "
+    "encrypted INTEGER NOT NULL DEFAULT 0, encryption TEXT, markup TEXT)")
+for ts in ("2026-01-01T18:00:00.180508Z", "2026-01-01T18:00:00.127000Z"):
+    raw11.execute(
+        "INSERT INTO messages (direction,sender,body,timestamp) VALUES "
+        "('incoming','Nia','migrate near',?)", (ts,))
+raw11.execute("PRAGMA user_version = 3")
+raw11.commit()
+raw11.close()
+rows11 = history.load_history(jid11, 10)
+check("v4 migration merges id-less near copies",
+      len(rows11) == 1
+      and rows11[0]["timestamp"] == "2026-01-01T18:00:00.127000Z"
+      and history.count_messages(jid11) == 1)
 
 # 7. load_day returns no duplicates ------------------------------------------
 day = history.load_day(jid5, "2026-01-01")

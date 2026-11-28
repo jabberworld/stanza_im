@@ -531,7 +531,11 @@ copies of one message share an id even when the server only provides numbers.
 `history._insert` compares any incoming id with **all four** id columns
 (archive/stanza/origin/message); if no id matches but one row is a live copy
 (no archive/stanza) and the other is its MAM copy, it merges the ids/metadata
-instead of adding a duplicate. An archived row that finds no id match still
+instead of adding a duplicate. The messages table records `source`
+(`live`/`archive`); an id-less live/archive pair is merged only when its content
+matches and its timestamps are within 0.2 s, with the server/archive timestamp
+kept when possible. Two live or two archive copies with identical text are
+never collapsed by this path. An archived row that finds no id match still
 **adopts** one id-less twin with the same direction/sender/body (an older build
 stored the replay as live with the receive time): the ids are written onto that
 row and its timestamp repaired. Distinct archived rows with different archive
@@ -549,7 +553,9 @@ query or flashes the "loading from server" status. `history._insert` also
 malformed row cannot hide the new messages forever. The one-time
 `user_version = 3` migration merges legacy live/MAM duplicate pairs in an
 existing database (exact direction/sender/body/timestamp, one live row plus
-one archived row), combining their ids so the cleanup cannot recur.
+one archived row), combining their ids so the cleanup cannot recur; version 4
+removes legacy id-less live/archive near-duplicates using the same 0.2 s
+content rule and millisecond-stamp heuristic for old rows without provenance.
 [`tests/test_history_tail_refresh.py`, `tests/test_history_dedup.py`,
 `tests/test_mam_forward.py`]
 

@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS messages (
     quick_response TEXT,
     encrypted INTEGER NOT NULL DEFAULT 0,
     encryption TEXT,
-    stanza_id TEXT
+    stanza_id TEXT,
+    source TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp);
 CREATE TABLE IF NOT EXISTS mam_sync (
@@ -97,7 +98,7 @@ _NO_IDS_SQL = ("(archive_id IS NULL OR archive_id = '') "
 
 _ROW_FIELDS = ("id, archive_id, stanza_id, origin_id, message_id, timestamp, "
                "body, encrypted, reply_to, reply_id, media, markup, encryption, "
-               "quick_response")
+               "quick_response, source")
 
 # jid -> (connection, last_use_monotonic)
 _pool: OrderedDict[str, tuple[sqlite3.Connection, float]] = OrderedDict()
@@ -141,7 +142,7 @@ def _merge_live_mam_duplicates(conn: sqlite3.Connection) -> int:
         "FROM messages ORDER BY id").fetchall()
     groups: dict[tuple, list] = {}
     for row in rows:
-        groups.setdefault((row[14], row[15], row[6], row[5]), []).append(row)
+        groups.setdefault((row[15], row[16], row[6], row[5]), []).append(row)
     removed = 0
     for group in groups.values():
         if len(group) < 2:
@@ -178,7 +179,67 @@ def _merge_live_mam_duplicates(conn: sqlite3.Connection) -> int:
                 markup=str(other[11] or ""),
                 encrypted=bool(other[7]),
                 encryption=str(other[12] or ""),
-                quick_response=str(other[13] or ""))
+                quick_response=str(other[13] or ""),
+                source=str(other[14] or ""))
+    return removed
+
+
+def _merge_idless_near_duplicates(conn: sqlite3.Connection) -> int:
+    """Collapse conservative live/archive pairs without stable ids.
+
+    Old MUC servers can omit every stable id.  A live row then has the local
+    receive time (microseconds), while its join replay/MAM copy has the server
+    stamp (often milliseconds).  Only a single live/archive candidate within
+    0.2 s is merged; two rows of the same provenance or an ambiguous group are
+    left untouched.
+    """
+    rows = conn.execute(
+        "SELECT " + _ROW_FIELDS + ", direction, sender "
+        "FROM messages ORDER BY id").fetchall()
+    groups: dict[tuple, list] = {}
+    for row in rows:
+        if not _row_is_idless(row):
+            continue
+        groups.setdefault((str(row[15] or ""), str(row[16] or ""),
+                           str(row[6] or "")), []).append(row)
+    removed = 0
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        pairs = []
+        for first in range(len(group)):
+            for second in range(first + 1, len(group)):
+                if _rows_can_merge_near(group[first], group[second]):
+                    pairs.append((group[first], group[second]))
+        if len(pairs) != 1:
+            if len(pairs) > 1:
+                logger.debug("HISTORY[dedup-skip] reason=ambiguous")
+            continue
+        first, second = pairs[0]
+        first_source = str(first[14] or "")
+        second_source = str(second[14] or "")
+        if first_source == "archive" or second_source == "live":
+            survivor, other = first, second
+        elif second_source == "archive" or first_source == "live":
+            survivor, other = second, first
+        elif _is_millisecond_stamp(str(first[5] or "")) != _is_millisecond_stamp(
+                str(second[5] or "")):
+            # Legacy rows have no provenance: keep the server-shaped stamp.
+            survivor, other = (
+                (first, second)
+                if _is_millisecond_stamp(str(first[5] or ""))
+                else (second, first))
+        else:
+            survivor, other = first, second
+        conn.execute("DELETE FROM messages WHERE id = ?", (other[0],))
+        if not survivor[14] and other[14]:
+            conn.execute("UPDATE messages SET source = ? WHERE id = ?",
+                         (other[14], survivor[0]))
+        removed += 1
+        logger.debug(
+            "HISTORY[dedup-provenance] removed=%s kept=%s source=%s/%s",
+            other[0], survivor[0], first_source or "?",
+            second_source or "?")
     return removed
 
 
@@ -236,8 +297,17 @@ def _migrate_dedup(conn: sqlite3.Connection) -> None:
                             removed)
         except sqlite3.Error as exc:
             logger.warning("History live/MAM dedup migration failed: %s", exc)
+    if version < 4:
+        try:
+            removed = _merge_idless_near_duplicates(conn)
+            if removed:
+                logger.info("HISTORY[dedup] merged %d live/archive id-less rows",
+                            removed)
+        except sqlite3.Error as exc:
+            logger.warning("History live/archive dedup migration failed: %s",
+                           exc)
     try:
-        conn.execute("PRAGMA user_version = 3")
+        conn.execute("PRAGMA user_version = 4")
     except sqlite3.Error:
         pass
 
@@ -310,6 +380,9 @@ def _connection(jid: str) -> sqlite3.Connection:
                 conn.execute("ALTER TABLE messages ADD COLUMN encryption TEXT")
             if "stanza_id" not in columns:
                 conn.execute("ALTER TABLE messages ADD COLUMN stanza_id TEXT")
+            if "source" not in columns:
+                conn.execute("ALTER TABLE messages ADD COLUMN source TEXT "
+                             "NOT NULL DEFAULT ''")
             _migrate_dedup(conn)
             conn.commit()
         except sqlite3.Error:
@@ -370,7 +443,7 @@ def _row_to_entry(row) -> dict:
     _id, direction, sender, body, timestamp, archive_id, origin_id, \
         reply_to, reply_id, message_id, edited, retracted, retract_marker, \
         retract_reason, retract_by, reactions, media, markup, encrypted, \
-        encryption, stanza_id, quick_response = row
+        encryption, stanza_id, quick_response, source = row
     return {
         "id": _id,
         "direction": direction,
@@ -394,6 +467,7 @@ def _row_to_entry(row) -> dict:
         "encryption": encryption or "",
         "stanza_id": stanza_id or "",
         "quick_response": _parse_quick_response(quick_response),
+        "source": source or "",
     }
 
 
@@ -411,6 +485,91 @@ def _entry_key(entry: dict) -> tuple:
             entry.get("body", ""), entry.get("timestamp", ""))
 
 
+def _timestamp_seconds(value: str) -> float | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.timestamp()
+
+
+def _is_millisecond_stamp(value: str) -> bool:
+    """True for a server stamp stored as ``.123`` or ``.123000``."""
+    text = str(value or "").strip()
+    dot = text.find(".")
+    if dot < 0:
+        return False
+    end = len(text)
+    for sep in ("Z", "+", "-"):
+        pos = text.find(sep, dot + 1)
+        if pos >= 0:
+            end = min(end, pos)
+    fraction = text[dot + 1:end]
+    return (len(fraction) == 3
+            or (len(fraction) > 3 and fraction.endswith("000")))
+
+
+def _row_is_idless(row) -> bool:
+    return not any(str(row[index] or "") for index in (1, 2, 3, 4))
+
+
+def _sources_can_merge(left: str, right: str, left_ts: str = "",
+                       right_ts: str = "") -> bool:
+    left = str(left or "")
+    right = str(right or "")
+    if left and right:
+        return {left, right} == {"live", "archive"}
+    # Legacy rows have no provenance.  Only the common server-stamp shape
+    # (millisecond precision) paired with a local microsecond receive time is
+    # safe enough to collapse; two equally precise rows stay distinct.
+    return (_is_millisecond_stamp(left_ts)
+            != _is_millisecond_stamp(right_ts))
+
+
+def _rows_can_merge_near(left, right, window: float = 0.2) -> bool:
+    if not _row_is_idless(left) or not _row_is_idless(right):
+        return False
+    if str(left[15] or "") != str(right[15] or ""):
+        return False
+    if str(left[16] or "") != str(right[16] or ""):
+        return False
+    if str(left[6] or "") != str(right[6] or ""):
+        return False
+    if not _sources_can_merge(str(left[14] or ""), str(right[14] or ""),
+                              str(left[5] or ""), str(right[5] or "")):
+        return False
+    first = _timestamp_seconds(str(left[5] or ""))
+    second = _timestamp_seconds(str(right[5] or ""))
+    return (first is not None and second is not None
+            and abs(first - second) <= window)
+
+
+def _find_near_idless(conn: sqlite3.Connection, direction: str, sender: str,
+                      body: str, timestamp: str, source: str,
+                      window: float = 0.2):
+    rows = conn.execute(
+        "SELECT " + _ROW_FIELDS + ", direction, sender FROM messages WHERE "
+        + _NO_IDS_SQL + " AND direction = ? AND sender = ? AND body = ? "
+        "ORDER BY id", (direction, sender, body)).fetchall()
+    incoming_ts = _timestamp_seconds(timestamp)
+    if incoming_ts is None:
+        return None
+    candidates = []
+    for row in rows:
+        if not _sources_can_merge(str(row[14] or ""), source,
+                                  str(row[5] or ""), timestamp):
+            continue
+        other_ts = _timestamp_seconds(str(row[5] or ""))
+        if other_ts is not None and abs(other_ts - incoming_ts) <= window:
+            candidates.append(row)
+    return tuple(candidates[0][:15]) if len(candidates) == 1 else None
+
+
 def _log_page(label: str, jid: str, raw: list[dict],
               entries: list[dict]) -> None:
     """Log page boundaries and dropped identities for the -l diagnostic run."""
@@ -423,14 +582,56 @@ def _log_page(label: str, jid: str, raw: list[dict],
                  max(0, len(raw) - len(entries)))
 
 
+def _entry_is_idless(entry: dict) -> bool:
+    return not any(str(entry.get(key) or "") for key in
+                   ("archive_id", "stanza_id", "origin_id", "message_id"))
+
+
+def _entries_can_merge_near(left: dict, right: dict,
+                            window: float = 0.2) -> bool:
+    if not _entry_is_idless(left) or not _entry_is_idless(right):
+        return False
+    if str(left.get("direction") or "") != str(right.get("direction") or ""):
+        return False
+    if str(left.get("sender") or "") != str(right.get("sender") or ""):
+        return False
+    if str(left.get("body") or "") != str(right.get("body") or ""):
+        return False
+    left_ts = str(left.get("timestamp") or "")
+    right_ts = str(right.get("timestamp") or "")
+    if not _sources_can_merge(str(left.get("source") or ""),
+                              str(right.get("source") or ""),
+                              left_ts, right_ts):
+        return False
+    first = _timestamp_seconds(left_ts)
+    second = _timestamp_seconds(right_ts)
+    return (first is not None and second is not None
+            and abs(first - second) <= window)
+
+
 def _dedup(entries: list[dict]) -> list[dict]:
-    """Drop entries that share the same identity (defensive read-side guard)."""
+    """Drop entries that share the same identity (defensive read-side guard).
+
+    Id-less live/archive pairs are also collapsed when their content matches
+    and the timestamps are within 0.2 s.  The provenance check keeps two live
+    or two archive messages with identical text distinct.
+    """
     seen: set = set()
+    near: dict[tuple, list[dict]] = {}
     out: list[dict] = []
     for entry in entries:
         key = _entry_key(entry)
         if key in seen:
             continue
+        if _entry_is_idless(entry):
+            content_key = (str(entry.get("direction") or ""),
+                           str(entry.get("sender") or ""),
+                           str(entry.get("body") or ""))
+            group = near.setdefault(content_key, [])
+            if any(_entries_can_merge_near(previous, entry)
+                   for previous in group):
+                continue
+            group.append(entry)
         seen.add(key)
         out.append(entry)
     return out
@@ -448,11 +649,12 @@ def _merge_existing(conn: sqlite3.Connection, row, *,
                     message_id: str, timestamp: str, body: str,
                     reply_to: str, reply_id: str, media: str, markup: str,
                     encrypted: bool, encryption: str,
-                    quick_response: str = "") -> bool:
+                    quick_response: str = "", source: str = "",
+                    timestamp_override: bool = False) -> bool:
     """Merge missing ids/metadata into an existing matching row."""
     (row_id, old_archive, old_stanza, old_origin, old_message, old_ts,
      old_body, old_encrypted, old_reply_to, old_reply_id, old_media,
-     old_markup, old_encryption, old_quick_response) = row
+     old_markup, old_encryption, old_quick_response, old_source) = row
     updates: dict[str, object] = {}
     old_archive = str(old_archive or "")
     old_stanza = str(old_stanza or "")
@@ -473,8 +675,11 @@ def _merge_existing(conn: sqlite3.Connection, row, *,
             updates["origin_id"] = origin_id
     if message_id and not old_message:
         updates["message_id"] = message_id
+    if source and (not old_source or source == "archive"):
+        updates["source"] = source
     if (timestamp and timestamp != (old_ts or "")
-            and (archive_id or stanza_id or origin_id or message_id)):
+            and (timestamp_override or archive_id or stanza_id
+                 or origin_id or message_id)):
         updates["timestamp"] = timestamp
     if reply_to and not (old_reply_to or ""):
         updates["reply_to"] = reply_to
@@ -518,7 +723,7 @@ def _insert(conn: sqlite3.Connection, direction: str, body: str, ts: str,
             retract_reason: str = "", retract_by: str = "",
             media: str = "", markup: str = "", encrypted: bool = False,
             encryption: str = "", archived: bool = False,
-            quick_response: str = "") -> bool:
+            quick_response: str = "", source: str = "") -> bool:
     """Insert one row; returns True when a row was actually written.
 
     *archived* marks a message that came from a server replay or a MAM page.
@@ -526,6 +731,7 @@ def _insert(conn: sqlite3.Connection, direction: str, body: str, ts: str,
     same replay as a live message with the receive time), so the historical
     copy is not duplicated.
     """
+    effective_source = str(source or ("archive" if archived else "live"))
     if skip_existing:
         id_values = tuple(dict.fromkeys(
             str(value) for value in
@@ -555,6 +761,19 @@ def _insert(conn: sqlite3.Connection, direction: str, body: str, ts: str,
                 "AND body = ? AND timestamp = ? LIMIT 1",
                 (direction, sender, body, ts)).fetchone()
 
+        timestamp_override = False
+        if row is None and not id_values:
+            near = _find_near_idless(
+                conn, direction, sender, body, ts, effective_source)
+            if near is not None:
+                row = near
+                timestamp_override = effective_source == "archive"
+                logger.debug(
+                    "HISTORY[dedup-near] sender=%r delta=%s source=%s",
+                    sender, abs((_timestamp_seconds(ts) or 0)
+                                - (_timestamp_seconds(str(near[5] or "")) or 0)),
+                    effective_source)
+
         if row is None and (archive_id or stanza_id):
             # A MAM/replay copy may have server ids while the live copy only
             # has the sender's origin/message id.  Adopt the live row and add
@@ -582,7 +801,8 @@ def _insert(conn: sqlite3.Connection, direction: str, body: str, ts: str,
                 origin_id=origin_id, message_id=message_id, timestamp=ts,
                 body=body, reply_to=reply_to, reply_id=reply_id, media=media,
                 markup=markup, encrypted=encrypted, encryption=encryption,
-                quick_response=quick_response)
+                quick_response=quick_response, source=effective_source,
+                timestamp_override=timestamp_override)
 
         if archived and (archive_id or stanza_id or origin_id or message_id):
             # The same message may already be stored without any stable id by
@@ -596,9 +816,10 @@ def _insert(conn: sqlite3.Connection, direction: str, body: str, ts: str,
             if legacy is not None:
                 conn.execute(
                     "UPDATE messages SET archive_id = ?, stanza_id = ?, "
-                    "origin_id = ?, message_id = ?, timestamp = ? WHERE id = ?",
+                    "origin_id = ?, message_id = ?, timestamp = ?, "
+                    "source = ? WHERE id = ?",
                     (archive_id or None, stanza_id or None, origin_id or None,
-                     message_id or None, ts, legacy[0]))
+                     message_id or None, ts, effective_source, legacy[0]))
                 logger.debug(
                     "HISTORY[dedup] adopted legacy row id=%s sender=%r body=%r",
                     legacy[0], sender, body[:40])
@@ -608,15 +829,15 @@ def _insert(conn: sqlite3.Connection, direction: str, body: str, ts: str,
         "(direction, sender, body, timestamp, archive_id, stanza_id, "
         "origin_id, reply_to, reply_id, message_id, edited, "
         "retracted, retract_marker, retract_reason, retract_by, media, "
-        "markup, quick_response, encrypted, encryption) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "markup, quick_response, encrypted, encryption, source) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (direction, sender, body, ts, archive_id or None, stanza_id or None,
          origin_id or None, reply_to or None, reply_id or None,
          message_id or None, 1 if edited else 0,
          1 if retracted else 0, 1 if retract_marker else 0,
          retract_reason or None, retract_by or None, media or None,
          markup or None, quick_response or None,
-         1 if encrypted else 0, encryption or None),
+         1 if encrypted else 0, encryption or None, effective_source),
     )
     return True
 
@@ -942,7 +1163,7 @@ def load_history(jid: str, limit: int = 200, since: str | None = None,
                 f"SELECT id, direction, sender, body, timestamp, archive_id,"
                 f" origin_id, reply_to, reply_id, message_id, edited,"
                 f" retracted, retract_marker, retract_reason, retract_by,"
-                f" reactions, media, markup, encrypted, encryption, stanza_id, quick_response"
+                f" reactions, media, markup, encrypted, encryption, stanza_id, quick_response, source"
                 f" FROM messages"
                 f"{clause} ORDER BY timestamp DESC, id DESC LIMIT ?) "
                 f"ORDER BY timestamp ASC, id ASC",
@@ -970,7 +1191,7 @@ def load_older(jid: str, before_id: int, limit: int = 200) -> list[dict]:
                 "SELECT id, direction, sender, body, timestamp, archive_id,"
                 " origin_id, reply_to, reply_id, message_id, edited,"
                 " retracted, retract_marker, retract_reason, retract_by,"
-                " reactions, media, markup, encrypted, encryption, stanza_id, quick_response"
+                " reactions, media, markup, encrypted, encryption, stanza_id, quick_response, source"
                 " FROM messages "
                 "WHERE id < ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
                 (str(int(before_id)), str(int(limit))))
@@ -990,7 +1211,7 @@ def load_older_timestamp(jid: str, before: str, limit: int = 200) -> list[dict]:
                 "SELECT * FROM (SELECT id, direction, sender, body, timestamp, archive_id,"
                 " origin_id, reply_to, reply_id, message_id, edited,"
                 " retracted, retract_marker, retract_reason, retract_by,"
-                " reactions, media, markup, encrypted, encryption, stanza_id, quick_response"
+                " reactions, media, markup, encrypted, encryption, stanza_id, quick_response, source"
                 " FROM messages WHERE timestamp < ? "
                 "ORDER BY timestamp DESC, id DESC LIMIT ?) "
                 "ORDER BY timestamp ASC, id ASC", (before, int(limit)))
@@ -1075,7 +1296,7 @@ def load_day(jid: str, date: str) -> list[dict]:
                 "SELECT id, direction, sender, body, timestamp, archive_id,"
                 " origin_id, reply_to, reply_id, message_id, edited,"
                 " retracted, retract_marker, retract_reason, retract_by,"
-                " reactions, media, markup, encrypted, encryption, stanza_id, quick_response "
+                " reactions, media, markup, encrypted, encryption, stanza_id, quick_response, source "
                 "FROM messages "
                 "WHERE local_day(timestamp) = ? "
                 "ORDER BY timestamp ASC, id ASC", (date,))
@@ -1101,7 +1322,7 @@ def media_entries(jid: str, date: str = "") -> list[dict]:
                 "SELECT id, direction, sender, body, timestamp, archive_id,"
                 " origin_id, reply_to, reply_id, message_id, edited,"
                 " retracted, retract_marker, retract_reason, retract_by,"
-                " reactions, media, markup, encrypted, encryption, stanza_id, quick_response "
+                " reactions, media, markup, encrypted, encryption, stanza_id, quick_response, source "
                 "FROM messages WHERE retracted = 0 "
                 "AND ((media IS NOT NULL AND media != '') "
                 "     OR body LIKE '%://%')")
@@ -1390,7 +1611,7 @@ def entry_by_ref(jid: str, stable_id: str) -> dict | None:
                 "SELECT id, direction, sender, body, timestamp, archive_id,"
                 " origin_id, reply_to, reply_id, message_id, edited,"
                 " retracted, retract_marker, retract_reason, retract_by,"
-                " reactions, media, markup, encrypted, encryption, stanza_id, quick_response"
+                " reactions, media, markup, encrypted, encryption, stanza_id, quick_response, source"
                 " FROM messages WHERE archive_id = ? "
                 "OR stanza_id = ? OR origin_id = ? OR message_id = ? "
                 "ORDER BY timestamp DESC, id DESC LIMIT 1",
