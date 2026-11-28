@@ -103,6 +103,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._bottom_locked = False
         self._unread_count = 0
         self._unseen_target = ""
+        self._jumped_once = False
         self._mention_count = 0
         self._reaction_count = 0
         self.highlight_nick = ""
@@ -926,6 +927,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             self._unseen_target = str(target_id or "")
         elif self._unread_count == 0:
             self._unseen_target = ""
+        if self._unread_count == 0:
+            self._jumped_once = False
         self._set_property("unseenCount", self._unread_count)
 
     def set_unseen_target(self, target_id: str) -> None:
@@ -934,20 +937,25 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def seed_unseen(self, count: int, target_id: str = "") -> None:
         self._unread_count = max(0, int(count or 0))
         self.set_unseen_target(target_id)
+        self._jumped_once = False
         self._set_property("unseenCount", self._unread_count)
 
     def _jump_to_unseen_or_bottom(self) -> None:
         self._cancel_anchor_state()
         target = str(self._unseen_target or "")
-        self._unseen_target = ""
         index = self._model.find_index(target) if target else -1
-        if index >= 0:
+        if (self._unread_count > 0 and target and not self._jumped_once
+                and index >= 0):
+            self._jumped_once = True
+            self._unseen_target = ""
             self._call("scrollToIndex", int(index), True)
             row = self._model.row(index) or {}
             self._flash_message(str(row.get("ref") or target))
             QtCore.QTimer.singleShot(
                 0, lambda: self._call("sendVisibleRefsNow"))
             return
+        self._unseen_target = ""
+        self._jumped_once = False
         self.scroll_to_bottom()
 
     def note_new_message(self, message_id: str = "") -> None:

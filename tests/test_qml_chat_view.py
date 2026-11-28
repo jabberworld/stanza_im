@@ -187,12 +187,23 @@ for index in range(20):
 view2.resize(320, 200)
 app.processEvents()
 
-view2.set_unseen_target("me1")
+view2.set_unseen_count(3, "me1")
 view2._jump_to_unseen_or_bottom()
 app.processEvents()
 check("the floating jump uses the first unseen target",
       view2._model.find_index("me1") >= 0
       and root2.property("atBottom") is False)
+view2.set_unseen_target("qf-10")
+view2._jump_to_unseen_or_bottom()
+app.processEvents()
+app.processEvents()
+check("a later floating jump goes to the bottom",
+      view2._unseen_target == "" and not view2._jumped_once
+      and root2.property("atBottom") is True)
+view2._jumped_once = True
+view2.seed_unseen(2, "me1")
+check("seeding a new unread block re-arms the first jump",
+      not view2._jumped_once and view2._unseen_target == "me1")
 view2.scroll_to_time("2026-11-22T12:03:05Z")
 check("a timestamp scroll does not raise",
       view2._model.rowCount() == 22)
@@ -359,9 +370,10 @@ check("reply quotes are clickable jump blocks",
       "stanza:jump:" in chat_qml and "quoteBox" in chat_qml
       and "replyTarget" in chat_qml)
 sel_view._unseen_target = "old"
+sel_view._jumped_once = True
 sel_view.set_unseen_count(0)
-check("a zero unseen count drops its stale target",
-      sel_view._unseen_target == "")
+check("a zero unseen count drops its stale target and jump state",
+      sel_view._unseen_target == "" and not sel_view._jumped_once)
 sel_view.shutdown()
 sel_view.deleteLater()
 app.processEvents()
