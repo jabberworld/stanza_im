@@ -148,7 +148,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.reactionAnchor.connect(self.reaction_anchor)
         b.messageContextRequested.connect(self._show_message_context)
         b.nearTop.connect(self.near_top)
-        b.bottomReached.connect(self.bottom_reached)
+        b.bottomReached.connect(self._on_bottom_reached)
         b.scrollPositionChanged.connect(self._on_scroll_state)
         b.visibleRefsChanged.connect(self._on_visible_refs)
         b.anchorVisible.connect(self.anchor_visible)
@@ -760,6 +760,13 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def consume_anchor_move(self) -> bool:
         return False
 
+    def _on_bottom_reached(self) -> None:
+        """The QML list confirmed the actual last delegate is visible."""
+        self._unseen_target = ""
+        self._jumped_once = False
+        logger.debug("QMLBOTTOM[confirmed]")
+        self.bottom_reached.emit()
+
     def _on_scroll_state(self, content_y: float, content_height: float,
                          view_height: float) -> None:
         try:
@@ -927,8 +934,6 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             self._unseen_target = str(target_id or "")
         elif self._unread_count == 0:
             self._unseen_target = ""
-        if self._unread_count == 0:
-            self._jumped_once = False
         self._set_property("unseenCount", self._unread_count)
 
     def set_unseen_target(self, target_id: str) -> None:
@@ -948,6 +953,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 and index >= 0):
             self._jumped_once = True
             self._unseen_target = ""
+            logger.debug("QMLJUMP[target] ref=%r index=%d count=%d",
+                         target, index, self._unread_count)
             self._call("scrollToIndex", int(index), True)
             row = self._model.row(index) or {}
             self._flash_message(str(row.get("ref") or target))
@@ -956,6 +963,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             return
         self._unseen_target = ""
         self._jumped_once = False
+        logger.debug("QMLJUMP[bottom] target=%r index=%d count=%d",
+                     target, index, self._unread_count)
         self.scroll_to_bottom()
 
     def note_new_message(self, message_id: str = "") -> None:

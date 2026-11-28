@@ -372,8 +372,10 @@ check("reply quotes are clickable jump blocks",
 sel_view._unseen_target = "old"
 sel_view._jumped_once = True
 sel_view.set_unseen_count(0)
-check("a zero unseen count drops its stale target and jump state",
-      sel_view._unseen_target == "" and not sel_view._jumped_once)
+check("a zero unseen count only drops its stale target",
+      sel_view._unseen_target == "" and sel_view._jumped_once)
+sel_view._on_bottom_reached()
+check("a confirmed bottom resets the jump step", not sel_view._jumped_once)
 sel_view.shutdown()
 sel_view.deleteLater()
 app.processEvents()
@@ -546,6 +548,48 @@ app.processEvents()
 
 view2.shutdown()
 view2.deleteLater()
+app.processEvents()
+
+deep_view = QmlChatView(ChatThemeFactory())
+deep_view.resize(500, 320)
+deep_view.show()
+for index in range(300):
+    body = "deep %d " % index
+    body += "long line " * (45 if index % 17 == 0 else 3)
+    deep_view.add_message(
+        sender="Alice", body=body, timestamp="12:08",
+        direction="incoming", message_id="deep-%d" % index,
+        raw_timestamp="2026-11-22T12:08:%02dZ" % (index % 60))
+deep_view.add_message(
+    sender="Alice", body="deep last " + "long line " * 80,
+    timestamp="12:09", direction="incoming", message_id="deep-last",
+    raw_timestamp="2026-11-22T12:09:00Z")
+app.processEvents()
+deep_root = deep_view.rootObject()
+deep_bottom_states = []
+deep_view.bottom_reached.connect(
+    lambda: deep_bottom_states.append(
+        (bool(deep_root.property("lastItemReady")),
+         float(deep_root.property("lastItemBottomPx")))))
+deep_view.scroll_to_bottom()
+for _ in range(25):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+deep_list = _find_class(deep_root, "QQuickListView")
+check("a deep bottom scroll reaches the actual last row",
+      bool(deep_root.property("lastItemReady"))
+      and bool(deep_root.property("atBottom"))
+      and "deep-last" in deep_view.visible_refs())
+check("the deep bottom report waits for the real last delegate",
+      bool(deep_bottom_states)
+      and all(ready and bottom > 0
+              for ready, bottom in deep_bottom_states))
+check("the deep bottom uses the last delegate, not contentHeight",
+      abs(float(deep_root.property("lastItemBottomPx"))
+          - (float(deep_list.property("contentY"))
+             + float(deep_list.property("height")))) <= 2)
+deep_view.shutdown()
+deep_view.deleteLater()
 app.processEvents()
 
 model = MessageListModel()

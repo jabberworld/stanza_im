@@ -1449,11 +1449,16 @@ message actions over the whole row. `pauseMedia()` stops inline QML media when
 the viewer opens.
 The bottom is pinned to the **last delegate** (not the estimated
 `contentHeight`): `_scrollToLastItem()` force-lays out, positions the last
-index, sets `contentY` from its actual `y + height`, and adds a temporary
-footer pad when the estimate is short. The wheel at the provisional end runs
-the same routine, so variable-height rows cannot leave the viewport above or
-below the last message. `atBottom`, `scrollFraction` and the scrollbar size use
-`lastItemBottomPx`; the attached scrollbar position stays automatic. User
+index and retries (`_settleBottom`, bounded attempts) until the last delegate
+is realised, sets `contentY` from its actual `y + height`, and adds a temporary
+footer pad when the estimate is short. `lastItemReady` is false while that
+delegate is missing, and `contentHeight` is never accepted as the real bottom;
+a long chat therefore cannot report "bottom" (or clear unread) in the middle of
+history. The wheel at the provisional end runs the same routine, so
+variable-height rows cannot leave the viewport above or below the last message.
+`atBottom`, `scrollFraction` and the scrollbar size use
+`lastItemBottomPx` only when `lastItemReady`; the attached scrollbar position
+stays automatic. User
 movement clears the bottom-follow flag before a height change can pull the view
 back. While an anchor restore is pending, `_pinBottom`/`scrollToBottom` are
 blocked and `_stickBottom` is cleared, so a content-height change cannot jump

@@ -37,17 +37,13 @@ Rectangle {
     property bool anchorRestorePending: false
     property bool bottomLocked: false
     property real lastItemBottomPx: 0
+    property bool lastItemReady: false
     property real scrollBarSize: 1
     property real scrollBarPosition: 0
     property real _bottomPad: 0
-    property real scrollFraction: lastItemBottomPx > list.height
-        ? Math.max(0, Math.min(1, list.contentY /
-            Math.max(1, lastItemBottomPx - list.height))) : 1
+    property real scrollFraction: root._scrollFraction()
     property bool _stickBottom: false
-    property bool atBottom: _stickBottom
-        || (lastItemBottomPx > 0
-            ? list.contentY + list.height >= lastItemBottomPx - 2
-            : list.contentHeight <= list.height)
+    property bool atBottom: root._atBottom()
     property bool scrolledUp: !atBottom
     property int firstVisibleIndex: list.indexAt(1, list.contentY)
 
@@ -59,6 +55,7 @@ Rectangle {
     property real _lastContentY: 0
     property int _preserveToken: 0
     property int _jumpToken: 0
+    property int _bottomSettleToken: 0
     property string _lastVisibleJson: ""
     property bool selectionActive: false
     property var selectionSegments: ["sender", "time", "quote", "body"]
@@ -97,23 +94,49 @@ Rectangle {
     property string actionModerateLabel: "Moderation"
     property string actionMenuLabel: "Menu"
 
-    function _lastItemBottom() {
+    function _lastDelegate() {
         if (!list || list.count <= 0)
-            return 0
-        var item = list.itemAtIndex(list.count - 1)
-        if (item)
-            return Math.max(0, item.y + item.height)
-        return Math.max(0, list.contentHeight)
+            return null
+        return list.itemAtIndex(list.count - 1)
+    }
+
+    function _lastItemBottom() {
+        var item = root._lastDelegate()
+        return item ? Math.max(0, item.y + item.height) : 0
+    }
+
+    function _scrollFraction() {
+        if (!list)
+            return 1
+        var bottom = root.lastItemReady ? root.lastItemBottomPx
+                                        : list.contentHeight
+        if (bottom <= list.height)
+            return 1
+        return Math.max(0, Math.min(1,
+            list.contentY / Math.max(1, bottom - list.height)))
+    }
+
+    function _atBottom() {
+        if (!list || list.count <= 0)
+            return true
+        if (root._stickBottom)
+            return true
+        if (root.lastItemReady && root.lastItemBottomPx > 0)
+            return list.contentY + list.height >= root.lastItemBottomPx - 2
+        return list.contentHeight <= list.height
     }
 
     function _updateScrollMetrics() {
         var bottom = root._lastItemBottom()
-        root.lastItemBottomPx = bottom
+        root.lastItemReady = bottom > 0
+        if (bottom > 0)
+            root.lastItemBottomPx = bottom
+        var rangeBottom = bottom > 0 ? bottom : list.contentHeight
         var view = Math.max(1, list.height)
-        if (bottom > view) {
+        if (rangeBottom > view) {
             root.scrollBarSize = Math.max(0.04,
-                Math.min(1, view / bottom))
-            var range = Math.max(1, bottom - view)
+                Math.min(1, view / rangeBottom))
+            var range = Math.max(1, rangeBottom - view)
             root.scrollBarPosition = Math.max(0, Math.min(
                 1 - root.scrollBarSize, list.contentY / range))
         } else {
@@ -127,9 +150,8 @@ Rectangle {
     function atRealBottom() {
         if (!list || list.count <= 0)
             return false
-        var bottom = root._lastItemBottom()
-        if (bottom > 0)
-            return list.contentY + list.height >= bottom - 2
+        if (root.lastItemReady && root.lastItemBottomPx > 0)
+            return list.contentY + list.height >= root.lastItemBottomPx - 2
         return list.contentHeight <= list.height
     }
 
@@ -141,7 +163,15 @@ Rectangle {
             return
         if (!root._bottomUserRequested)
             return
-        var bottom = root._lastItemBottom()
+        var item = root._lastDelegate()
+        if (!item) {
+            root._bottomHit = false
+            if (root._stickBottom)
+                Qt.callLater(root._pinBottom)
+            return
+        }
+        root._updateScrollMetrics()
+        var bottom = Math.max(0, item.y + item.height)
         if (bottom <= 0)
             return
         if (list.contentY + list.height < bottom - 2) {
@@ -156,60 +186,77 @@ Rectangle {
             console.log("QMLBOTTOM contentY=" + list.contentY
                 + " height=" + list.height
                 + " last=" + bottom
+                + " ready=" + root.lastItemReady
                 + " anchor=" + root.anchorRestorePending
                 + " suspended=" + root.scrollSuspended
                 + " locked=" + root.bottomLocked)
         chatBridge.atBottom()
     }
 
+    function _settleBottom(token, attempt) {
+        if (token !== root._bottomSettleToken)
+            return
+        if (!root._stickBottom || !list || list.count <= 0) {
+            root._pinning = false
+            return
+        }
+        list.forceLayout()
+        var item = root._lastDelegate()
+        if (!item) {
+            var approx = Math.max(0, list.contentHeight - list.height)
+            if (Math.abs(list.contentY - approx) > 0.5)
+                list.contentY = approx
+            list.positionViewAtEnd()
+            root._updateScrollMetrics()
+            if (attempt < 12) {
+                Qt.callLater(function() {
+                    root._settleBottom(token, attempt + 1)
+                })
+            } else {
+                root._pinning = false
+            }
+            return
+        }
+        var needed = item.y + item.height
+        var extra = Math.max(0, needed - list.contentHeight)
+        if (Math.abs(root._bottomPad - extra) > 0.5) {
+            root._bottomPad = extra
+            list.forceLayout()
+            item = root._lastDelegate() || item
+            needed = item.y + item.height
+        }
+        var maxY = Math.max(0, list.contentHeight - list.height)
+        var target = Math.max(0, Math.min(maxY, needed - list.height))
+        if (Math.abs(list.contentY - target) > 0.5)
+            list.contentY = target
+        root._updateScrollMetrics()
+        var atEnd = list.contentY + list.height >= needed - 2
+        if ((!atEnd || Math.abs(root.lastItemBottomPx - needed) > 0.5)
+                && attempt < 12) {
+            Qt.callLater(function() {
+                root._settleBottom(token, attempt + 1)
+            })
+            return
+        }
+        root._pinning = false
+        root._updateScrollMetrics()
+        root.reportBottomIfAtEnd()
+    }
+
     function _scrollToLastItem() {
         if (!list || list.count <= 0)
-            return
+            return 0
+        root._bottomSettleToken += 1
+        var token = root._bottomSettleToken
         root._pinning = true
         list.forceLayout()
         list.positionViewAtEnd()
-        var item = list.itemAtIndex(list.count - 1)
-        if (item) {
-            var needed = item.y + item.height
-            var extra = Math.max(0, needed - list.contentHeight)
-            if (Math.abs(root._bottomPad - extra) > 0.5) {
-                root._bottomPad = extra
-                list.forceLayout()
-            }
-            var maxY = Math.max(0, list.contentHeight - list.height)
-            var target = Math.max(0, needed - list.height)
-            target = Math.min(maxY, target)
-            if (Math.abs(list.contentY - target) > 0.5)
-                list.contentY = target
-        }
-        root._updateScrollMetrics()
-        Qt.callLater(function() {
-            if (list.count <= 0) {
-                root._pinning = false
-                return
-            }
-            list.forceLayout()
-            var last = list.itemAtIndex(list.count - 1)
-            if (last) {
-                var needed2 = last.y + last.height
-                var extra2 = Math.max(0, needed2 - list.contentHeight)
-                if (Math.abs(root._bottomPad - extra2) > 0.5) {
-                    root._bottomPad = extra2
-                    list.forceLayout()
-                }
-                var maxY2 = Math.max(0, list.contentHeight - list.height)
-                var target2 = Math.max(0, needed2 - list.height)
-                target2 = Math.min(maxY2, target2)
-                if (Math.abs(list.contentY - target2) > 0.5)
-                    list.contentY = target2
-            }
-            root._updateScrollMetrics()
-            root._pinning = false
-        })
+        root._settleBottom(token, 0)
+        return token
     }
 
     function _pinBottom() {
-        if (!root._stickBottom || list.count === 0)
+        if (!root._stickBottom || list.count === 0 || root._pinning)
             return
         if (root.anchorRestorePending || root.scrollSuspended
                 || root.bottomLocked)
@@ -229,11 +276,11 @@ Rectangle {
         root._bottomUserRequested = true
         root._bottomHit = false
         root._programmatic = true
-        root._scrollToLastItem()
+        var token = root._scrollToLastItem()
         Qt.callLater(function() {
-            root._scrollToLastItem()
+            if (token === root._bottomSettleToken)
+                root.reportBottomIfAtEnd()
             root._programmatic = false
-            root.reportBottomIfAtEnd()
             root.sendVisibleRefsNow()
         })
     }
@@ -726,7 +773,9 @@ Rectangle {
             id: verticalScrollBar
             orientation: Qt.Vertical
             active: true
-            policy: root.lastItemBottomPx > list.height
+            policy: (root.lastItemReady
+                     ? root.lastItemBottomPx > list.height
+                     : list.contentHeight > list.height)
                 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             width: 10
             z: 5
@@ -1684,10 +1733,9 @@ Rectangle {
             root._updateScrollMetrics()
             if (root._programmatic || root._pinning)
                 return
-            var realBottom = root.lastItemBottomPx > 0
+            var realBottom = root.lastItemReady && root.lastItemBottomPx > 0
                 ? contentY + list.height >= root.lastItemBottomPx - 2
-                : (list.contentHeight <= list.height
-                    || contentY + list.height >= list.contentHeight - 2)
+                : list.contentHeight <= list.height
             if (contentY < root._lastContentY)
                 root._stickBottom = false
             if (!realBottom)
