@@ -10132,6 +10132,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     # the initial visible-unread reconciliation.
                     QtCore.QTimer.singleShot(
                         0, lambda: self._apply_visible_unread(key))
+                    chat = self._chat_window.get_chat(key)
+                    retry = getattr(chat, "retry_pending_near_top", None)
+                    if callable(retry):
+                        QtCore.QTimer.singleShot(0, retry)
 
     def _reload_chat_after_sync(self, key: str) -> None:
         """Re-read the now-complete history window of the active chat.

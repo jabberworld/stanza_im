@@ -629,6 +629,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._anchor_restore_queued = False
         self._anchor_page_running = False
         self._anchor_watchdog_ticks = 0
+        self._near_top_pending = False
         self._unread_boundary: dict = {}
         self._unread_marker_shown = False
         self._unread_armed = False
@@ -3453,6 +3454,7 @@ class ChatWidget(QtWidgets.QWidget):
             self.anchor_settled.emit(self.jid)
         except (AttributeError, RuntimeError):
             pass
+        QtCore.QTimer.singleShot(0, self.retry_pending_near_top)
 
     def _on_viewport_settled(self) -> None:
         """The viewport/DOM is ready for a visible-unread reconciliation."""
@@ -3836,6 +3838,35 @@ class ChatWidget(QtWidgets.QWidget):
         self._finish_unread_resolve(None, fallback_unread=True)
         self._flash_first_unread()
 
+    def _release_anchor_view(self) -> None:
+        """Clear the view's anchor/suspend flags after a fallback.
+
+        The fallback itself scrolls to the first unread row; keeping the
+        anchor lock on afterwards suppresses every visible-ref/seen and
+        near-top report until the user closes the tab.
+        """
+        view = self.__dict__.get("_view")
+        if view is None:
+            return
+        cancel = getattr(view, "cancel_anchor_restore", None)
+        if callable(cancel):
+            cancel()
+        resume = getattr(view, "resume_scroll_reports", None)
+        if callable(resume):
+            resume()
+
+    def retry_pending_near_top(self) -> None:
+        """Retry a near-top page that arrived while the anchor was settling."""
+        if not self._near_top_pending:
+            return
+        if (not self._initial_load_done or self._hist_loading
+                or self._server_fetching):
+            return
+        if self._restore_anchor or self.anchor_restore_pending():
+            return
+        self._near_top_pending = False
+        self._load_older_batch()
+
     def _anchor_watchdog(self) -> None:
         """Fallback when an automatic anchor restore never settles."""
         if self._released or not self._unread_boundary:
@@ -3858,9 +3889,8 @@ class ChatWidget(QtWidgets.QWidget):
         self._clear_anchor_restore()
         self._finish_unread_resolve(None, fallback_unread=True)
         self._flash_first_unread()
-        cancel = getattr(self._view, "cancel_anchor_restore", None)
-        if callable(cancel):
-            cancel()
+        self._release_anchor_view()
+        QtCore.QTimer.singleShot(0, self.retry_pending_near_top)
 
     def _on_anchor_scroll_failed(self) -> None:
         """The stored read point could not be reached in the rendered window.
@@ -3874,9 +3904,8 @@ class ChatWidget(QtWidgets.QWidget):
         self._clear_anchor_restore()
         self._finish_unread_resolve(None, fallback_unread=True)
         self._flash_first_unread()
-        cancel = getattr(self._view, "cancel_anchor_restore", None)
-        if callable(cancel):
-            cancel()
+        self._release_anchor_view()
+        QtCore.QTimer.singleShot(0, self.retry_pending_near_top)
 
     def anchor_restore_pending(self) -> bool:
         """Whether a read-anchor resume has not been confirmed yet."""
@@ -4052,6 +4081,7 @@ class ChatWidget(QtWidgets.QWidget):
         else:
             self._hist_loading = False
             self._server_exhausted = True
+        QtCore.QTimer.singleShot(0, self.retry_pending_near_top)
 
     async def _apply_server_page(self):
         """Fold the SQLite rows of the fetched MAM page into the window."""
@@ -4277,6 +4307,7 @@ class ChatWidget(QtWidgets.QWidget):
                 or getattr(self._view, "_deferred_scroll", None) is not None):
             # The read-anchor resume owns the viewport.  Prepending history
             # now would move the anchor before the user can see it.
+            self._near_top_pending = True
             return
         if self._cleared:
             if self._server_archive_available:
@@ -4482,6 +4513,7 @@ class ChatWidget(QtWidgets.QWidget):
             self.anchor_settled.emit(self.jid)
         except (AttributeError, RuntimeError):
             pass
+        QtCore.QTimer.singleShot(0, self.retry_pending_near_top)
 
     def load_more_from_server(self):
         if (self._server_fetching or self._server_exhausted
@@ -4501,9 +4533,13 @@ class ChatWidget(QtWidgets.QWidget):
             self._server_fetching, self._initial_load_done)
         if (not self._initial_load_done or self._hist_loading
                 or self._server_fetching):
+            if self._hist_loading or self._server_fetching:
+                self._near_top_pending = True
             return
         if self._restore_anchor or self.anchor_restore_pending():
+            self._near_top_pending = True
             return
+        self._near_top_pending = False
         self._load_older_batch()
 
     def resizeEvent(self, event):

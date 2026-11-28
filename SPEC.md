@@ -2133,8 +2133,10 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   (`ChatWidget._first_unread_entry`) instead of the newest one, so the block is
   not marked read by the transient bottom position. While the anchor is
   pending, buffered chunks do not auto-scroll to the bottom, and a failed
-  anchor scroll (`anchor_scroll_failed`) falls back to the first unread; the
-  bottom report is ignored until `anchor_restore_pending()` clears. The anchor
+  anchor scroll (`anchor_scroll_failed`) falls back to the first unread; after a
+  fallback the view anchor lock is cancelled and scroll reports resume, a
+  near-top page that arrived meanwhile is retried once the anchor settles, and
+  the bottom report is ignored until `anchor_restore_pending()` clears. The anchor
   request is retained until the view confirms the target visible, so a slow
   first render cannot lose the parked scroll; a timestamp-only anchor pages
   the local archive back before a fallback. Unread reconciliation never runs

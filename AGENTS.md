@@ -2050,7 +2050,11 @@ transient "at the bottom" position during the anchor restore. An automatic
 anchor restore also sets `ChatView._bottom_locked`; the first bottom position
 is then ignored until the user actually scrolls away and back (or explicitly
 marks the chat read), so a short unread block cannot lose its divider as soon
-as the restore highlight starts.
+as the restore highlight starts. When the watchdog/`anchor_scroll_failed`
+falls back to the first unread row, `_release_anchor_view()` cancels the QML
+anchor lock and resumes scroll reports; a near-top event received while the
+anchor was settling sets `_near_top_pending` and is retried after the anchor
+settles instead of being lost.
 `ChatView.scroll_to_message`/`scroll_to_time` park the request in
 `_deferred_scroll` while the document is empty or has buffered chunks
 (`clear()` loads a fresh page asynchronously), replaying it in

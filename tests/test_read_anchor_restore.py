@@ -931,6 +931,23 @@ _aw._load_older_batch()
 check("older paging waits while a programmatic scroll is suspended",
       _aw._started == [])
 
+_aw._view._scroll_suspended = False
+_aw._view._anchor_restore_pending = False
+_aw._view._anchor_scroll = None
+_aw._server_archive_available = False
+_aw._restore_anchor = {"ts": "2026-10-02T10:03:00Z"}
+_aw._on_near_top()
+check("a near-top page is remembered while the anchor settles",
+      _aw._near_top_pending is True)
+_aw._started = []
+_aw._load_older_batch = lambda: _aw._started.append("older")
+_aw._restore_anchor = {}
+_aw._hist_loading = False
+_aw._server_fetching = False
+_aw.retry_pending_near_top()
+check("a pending near-top page is retried after the anchor settles",
+      _aw._started == ["older"] and _aw._near_top_pending is False)
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")
