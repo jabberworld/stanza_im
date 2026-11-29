@@ -1451,7 +1451,10 @@ The bottom is pinned to the **last delegate** (not the estimated
 `contentHeight`): `_scrollToLastItem()` force-lays out, positions the last
 index and retries (`_settleBottom`, bounded attempts) until the last delegate
 is realised, sets `contentY` from its actual `y + height`, and adds a temporary
-footer pad when the estimate is short. `lastItemReady` is false while that
+footer pad when the estimate is short. The pad is computed from the base
+`contentHeight - _bottomPad` (the footer is already part of `contentHeight`)
+and a `_padChanging` guard suppresses pin restarts while it settles, so the
+footer cannot oscillate pad→0→pad and make the last rows jitter. `lastItemReady` is false while that
 delegate is missing, and `contentHeight` is never accepted as the real bottom;
 a long chat therefore cannot report "bottom" (or clear unread) in the middle of
 history. The wheel at the provisional end runs the same routine, so

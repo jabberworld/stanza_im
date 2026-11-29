@@ -168,6 +168,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.visibleRefsChanged.connect(self._on_visible_refs)
         b.anchorVisible.connect(self.anchor_visible)
         b.viewportSettled.connect(self.viewport_settled)
+        b.settleDebug.connect(self._on_settle_debug)
 
     def _apply_theme(self) -> None:
         if self._root is None:
@@ -264,6 +265,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._root.setProperty("bottomLocked", bool(self._bottom_locked))
         self._root.setProperty(
             "debugImages", logger.isEnabledFor(logging.DEBUG))
+        self._root.setProperty(
+            "debugBottom", logger.isEnabledFor(logging.DEBUG))
 
     def _call(self, name: str, *args) -> None:
         root = self._root
@@ -806,6 +809,9 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._unseen_anchor = ""
         logger.debug("QMLBOTTOM[confirmed]")
         self.bottom_reached.emit()
+
+    def _on_settle_debug(self, text: str) -> None:
+        logger.debug("QMLSETTLE %s", text)
 
     def _on_scroll_state(self, content_y: float, content_height: float,
                          view_height: float) -> None:

@@ -26,6 +26,7 @@ Rectangle {
     property int avatarRadius: 20
     property bool notesEnabled: false
     property bool debugImages: false
+    property bool debugBottom: false
     property bool mentionSenders: false
     property int unseenCount: 0
     property int mentionCount: 0
@@ -64,6 +65,7 @@ Rectangle {
     property bool _programmatic: false
     property bool _pinning: false
     property bool _followPending: false
+    property bool _padChanging: false
     property real _lastContentY: 0
     property int _preserveToken: 0
     property int _jumpToken: 0
@@ -211,6 +213,7 @@ Rectangle {
         if (!root._stickBottom || !list || list.count <= 0) {
             root._pinning = false
             root._followPending = false
+            root._padChanging = false
             return
         }
         list.forceLayout()
@@ -227,6 +230,7 @@ Rectangle {
                 })
             } else {
                 root._pinning = false
+                root._padChanging = false
                 if (root._followPending && root._stickBottom) {
                     root._followPending = false
                     Qt.callLater(root._pinBottom)
@@ -235,8 +239,15 @@ Rectangle {
             return
         }
         var needed = item.y + item.height
-        var extra = Math.max(0, needed - list.contentHeight)
+        var base = Math.max(0, list.contentHeight - root._bottomPad)
+        var extra = Math.max(0, needed - base)
         if (Math.abs(root._bottomPad - extra) > 0.5) {
+            if (root.debugBottom)
+                chatBridge.settleLog("pad token=" + token
+                    + " attempt=" + attempt + " h=" + list.contentHeight
+                    + " pad=" + root._bottomPad + " base=" + base
+                    + " needed=" + needed + " extra=" + extra)
+            root._padChanging = true
             root._bottomPad = extra
             list.forceLayout()
             item = root._lastDelegate() || item
@@ -256,7 +267,13 @@ Rectangle {
             return
         }
         root._pinning = false
+        root._padChanging = false
         root._updateScrollMetrics()
+        if (root.debugBottom)
+            chatBridge.settleLog("end token=" + token
+                + " attempt=" + attempt + " h=" + list.contentHeight
+                + " pad=" + root._bottomPad + " needed=" + needed
+                + " y=" + list.contentY + " atEnd=" + atEnd)
         root.reportBottomIfAtEnd()
         if (root._followPending && root._stickBottom) {
             root._followPending = false
@@ -270,6 +287,7 @@ Rectangle {
         root._bottomSettleToken += 1
         var token = root._bottomSettleToken
         root._pinning = true
+        root._padChanging = false
         list.forceLayout()
         list.positionViewAtEnd()
         root._settleBottom(token, 0)
@@ -284,6 +302,10 @@ Rectangle {
         if (root.anchorRestorePending || root.scrollSuspended
                 || root.bottomLocked) {
             root._followPending = false
+            return
+        }
+        if (root._padChanging) {
+            root._followPending = true
             return
         }
         if (root._pinning) {
@@ -1767,7 +1789,7 @@ Rectangle {
 
         onContentHeightChanged: {
             root._updateScrollMetrics()
-            if (root._stickBottom)
+            if (root._stickBottom && !root._pinning && !root._padChanging)
                 Qt.callLater(root._pinBottom)
             if (root.selectionActive)
                 root.applyVisibleSelection()
