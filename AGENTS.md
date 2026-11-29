@@ -1652,7 +1652,12 @@ resolve the edge; Python then falls back to `_visible_refs`/`firstVisibleIndex`
 instead of treating the whole history as visible. Content growth does not clear
 `_stickBottom` (only an upward user scroll does), and `_followPending` retries a
 pin after an active `_settleBottom`, so a live message in a focused tab keeps
-following the bottom. A 250 ms `visiblePoll` timer sends the visible refs while
+following the bottom. A wheel or scrollbar held at the real bottom reports it
+once: a repeated tick does not reset `_bottomHit` or re-run the bottom/read
+work. The view defers `bottom_reached` by one event-loop turn and coalesces it,
+so the last-message frame paints before the MainWindow read-state/digest/tray/
+MDS work; `_reset_unread` returns early when the counters are already zero and
+the read anchor is unchanged. A 250 ms `visiblePoll` timer sends the visible refs while
 the QML view is shown, so a missed `onContentYChanged` (programmatic/pinning)
 cannot stop last-seen updates. A boundary re-render without an anchor restore
 restores the scroll fraction and resumes scroll reports after 80 ms; an anchor

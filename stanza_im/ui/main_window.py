@@ -8892,20 +8892,40 @@ class MainWindow(QtWidgets.QMainWindow):
                     if self._chat_window is not None else None)
             anchor = chat.read_anchor() if chat is not None else None
         entry = self._unread_chats.get(jid) or unread_state.blank()
+        if anchor:
+            target = {
+                "read_ref": str(anchor.get("ref") or ""),
+                "read_ts": str(anchor.get("ts") or ""),
+                "read_sid": (str(anchor.get("sid") or "")
+                             if anchor.get("sid")
+                             else str(entry.get("read_sid") or "")),
+                "seen_ref": str(anchor.get("ref") or ""),
+                "seen_ts": str(anchor.get("ts") or ""),
+                "seen_sid": (str(anchor.get("sid") or "")
+                             if anchor.get("sid")
+                             else str(entry.get("seen_sid") or "")),
+            }
+        else:
+            target = {
+                "read_ref": str(entry.get("read_ref") or ""),
+                "read_ts": str(entry.get("read_ts") or ""),
+                "read_sid": str(entry.get("read_sid") or ""),
+                "seen_ref": str(entry.get("seen_ref") or ""),
+                "seen_ts": str(entry.get("seen_ts") or ""),
+                "seen_sid": str(entry.get("seen_sid") or ""),
+            }
+        counters_zero = not any(int(entry.get(field) or 0) for field in
+                                ("unread", "mentions", "important"))
+        if counters_zero and all(
+                str(entry.get(field) or "") == value
+                for field, value in target.items()):
+            # Reaching the same bottom again and again (a held wheel) must
+            # not re-run the digest, tray, badge and unread-state writes.
+            return
         entry["unread"] = 0
         entry["mentions"] = 0
         entry["important"] = 0
-        if anchor:
-            entry["read_ref"] = str(anchor.get("ref") or "")
-            entry["read_ts"] = str(anchor.get("ts") or "")
-            if anchor.get("sid"):
-                entry["read_sid"] = str(anchor["sid"])
-            # Reaching the bottom means everything seen is read, so the
-            # partial-progress point collapses onto the read anchor.
-            entry["seen_ref"] = str(anchor.get("ref") or "")
-            entry["seen_ts"] = str(anchor.get("ts") or "")
-            if anchor.get("sid"):
-                entry["seen_sid"] = str(anchor["sid"])
+        entry.update(target)
         self._store_read_state(jid, entry)
         self._refresh_unread_badge(jid)
         self._schedule_unread_save()
@@ -9233,7 +9253,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     "UNREAD[bottom] jid=%s ignored (anchor restore pending)",
                     jid)
                 return
+        started = time.monotonic()
         self._mark_chat_read(jid)
+        logger.debug("BOTTOM[read] jid=%s elapsed=%.1fms", jid,
+                     (time.monotonic() - started) * 1000)
 
     def _mark_chat_read(self, jid: str, *, whole: bool = False) -> None:
         """Mark *jid* read: clear its counters, divider and XEP-0490 state.
@@ -9258,13 +9281,18 @@ class MainWindow(QtWidgets.QMainWindow):
             # UTC stamp is a safe boundary even without an open tab; the
             # newest-id path below still publishes the MDS point when known.
             anchor = {"ref": "", "ts": _current_timestamp(), "sid": ""}
+        started = time.monotonic()
         self._reset_unread(jid, anchor)
+        reset_elapsed = (time.monotonic() - started) * 1000
         if chat is not None:
             # The unread divider has served its purpose: it must not survive
             # into the next re-render now that the counters are gone.
             chat.mark_read()
         if self._client:
             self._client.mds_mark_displayed(jid)
+        logger.debug("READ[mark] jid=%s reset_ms=%.1f total_ms=%.1f",
+                     jid, reset_elapsed,
+                     (time.monotonic() - started) * 1000)
 
     def _mark_all_chats_read(self) -> None:
         """Mark every conversation with unread messages read."""

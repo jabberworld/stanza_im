@@ -868,8 +868,8 @@ Rectangle {
             onPositionChanged: {
                 if (pressed && root.atRealBottom()) {
                     root._bottomUserRequested = true
-                    root._bottomHit = false
-                    root.reportBottomIfAtEnd()
+                    if (!root._bottomHit && !root._pinning)
+                        Qt.callLater(root.reportBottomIfAtEnd)
                 }
             }
         }
@@ -888,10 +888,11 @@ Rectangle {
                 if (delta < 0
                         && (target >= maxY - 1 || root.atRealBottom())) {
                     root._bottomUserRequested = true
-                    root._bottomHit = false
-                    if (!root.lastItemReady || !root.atRealBottom())
-                        root._scrollToLastItem("wheel")
-                    Qt.callLater(root.reportBottomIfAtEnd)
+                    if (!root._bottomHit && !root._pinning) {
+                        if (!root.lastItemReady || !root.atRealBottom())
+                            root._scrollToLastItem("wheel")
+                        Qt.callLater(root.reportBottomIfAtEnd)
+                    }
                 }
                 event.accepted = true
             }

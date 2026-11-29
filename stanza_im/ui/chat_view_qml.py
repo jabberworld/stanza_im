@@ -104,6 +104,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._unread_count = 0
         self._unseen_target = ""
         self._unseen_anchor = ""
+        self._bottom_emit_pending = False
         self._mention_count = 0
         self._reaction_count = 0
         self.highlight_nick = ""
@@ -804,10 +805,29 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return False
 
     def _on_bottom_reached(self) -> None:
-        """The QML list confirmed the actual last delegate is visible."""
+        """The QML list confirmed the actual last delegate is visible.
+
+        The bottom signal is deferred by one event-loop turn and coalesced:
+        the frame with the last message is allowed to paint before the
+        MainWindow read-state/digest/tray/MDS work runs.  A wheel held at the
+        bottom can therefore raise many QML events with only one Python
+        bottom report.
+        """
         self._unseen_target = ""
         self._unseen_anchor = ""
+        if self._bottom_emit_pending:
+            return
+        self._bottom_emit_pending = True
         logger.debug("QMLBOTTOM[confirmed]")
+        QtCore.QTimer.singleShot(0, self._flush_bottom_reached)
+
+    def _flush_bottom_reached(self) -> None:
+        if not self._bottom_emit_pending:
+            return
+        self._bottom_emit_pending = False
+        if self._root is None or not self.at_bottom():
+            return
+        logger.debug("QMLBOTTOM[emit]")
         self.bottom_reached.emit()
 
     def _on_settle_debug(self, text: str) -> None:
@@ -1142,6 +1162,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._call("pauseMedia")
 
     def shutdown(self) -> None:
+        self._bottom_emit_pending = False
         self._call("pauseMedia")
 
     def load_theme(self, variant: str = "") -> None:
