@@ -12,6 +12,7 @@ import hashlib
 import json
 import tempfile
 import time
+import traceback
 import webbrowser
 import logging
 import os
@@ -565,6 +566,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._render_cache_fragments: list[str] = []
         self._render_cache_refs: list[str] = []
         self._render_cache_settings = ""
+        self._render_seq = 0
         self._status_lines: list[tuple[str, str]] = []
         self._messages: list[dict] = []
         # Session-only delivery/read marks.  They must survive a re-render
@@ -2376,7 +2378,7 @@ class ChatWidget(QtWidgets.QWidget):
             logger.debug("ORDER[late] jid=%s ref=%s position=%d/%d",
                          self.jid, self._reply_target_id(entry), position,
                          len(ordered))
-            self._render_all()
+            self._render_all("late-message")
         else:
             self._render_entry(entry)
             self._mark_rendered([entry])
@@ -2684,7 +2686,7 @@ class ChatWidget(QtWidgets.QWidget):
         the local window instead of leaving a blank chat."""
         self._preserve_fraction = None
         self._anchor_bottom = True
-        self._render_all()
+        self._render_all("document-lost")
 
     def _render_after_resume(self) -> None:
         pending = bool(self.__dict__.get("_pending_jump")
@@ -2701,7 +2703,7 @@ class ChatWidget(QtWidgets.QWidget):
             # a stale suspended fraction used to leave it around the middle.
             self._preserve_fraction = 1.0
             self._anchor_bottom = True
-        self._render_all()
+        self._render_all("resume")
         if pending:
             QtCore.QTimer.singleShot(0, self._apply_pending_navigation)
         elif self._restore_anchor:
@@ -2711,19 +2713,46 @@ class ChatWidget(QtWidgets.QWidget):
             force = bool(self.__dict__.pop("_tail_refresh_force", False))
             self._start_task(self.refresh_tail_if_newer(force=force))
 
-    def _render_all(self) -> list[dict]:
+    def _render_all(self, reason: str = "unspecified") -> list[dict]:
         """Clear the view and re-render everything, restoring scroll.
 
         Returns the ordered, de-duplicated window that was drawn, so callers
         that seed the jump button (:meth:`_seed_unseen`) measure the very same
         set the separator was placed in.
         """
+        render_id = int(self.__dict__.get("_render_seq", 0)) + 1
+        self.__dict__["_render_seq"] = render_id
+        render_start = time.monotonic()
+        if logger.isEnabledFor(logging.DEBUG):
+            stack = traceback.extract_stack(limit=6)[:-1]
+            chain = " <- ".join(
+                f"{os.path.basename(frame.filename)}:{frame.lineno}"
+                f":{frame.name}" for frame in reversed(stack))
+            logger.debug(
+                "RENDER[caller] id=%d reason=%s jid=%s stack=%s",
+                render_id, reason, self.jid, chain)
+            logger.debug(
+                "RENDER[start] id=%d reason=%s jid=%s history=%d messages=%d "
+                "boundary=%s restore=%s anchor_bottom=%s user=%s "
+                "suspended=%s", render_id, reason, self.jid,
+                len(self._history), len(self._messages),
+                bool(self._unread_boundary), bool(self._restore_anchor),
+                bool(self._anchor_bottom), bool(self._bottom_user_requested),
+                bool(getattr(self._view, "_scroll_suspended", False)))
         timer = self.__dict__.get("_resume_render_timer")
         if timer is not None:
             timer.stop()
         keep = self._preserve_fraction if self._preserve_fraction is not None \
             else self._view.scroll_fraction()
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "RENDER[state] id=%d reason=%s keep=%.4f preserve=%r "
+                "visible=%r", render_id, reason, float(keep or 0.0),
+                self._preserve_fraction, self._view.visible_refs()[:2])
         self._view.clear()
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug("RENDER[clear] id=%d elapsed_ms=%.1f",
+                         render_id, (time.monotonic() - render_start) * 1000)
         if not self._unread_boundary:
             release = getattr(self._view, "release_bottom_lock", None)
             if callable(release):
@@ -2824,7 +2853,8 @@ class ChatWidget(QtWidgets.QWidget):
             # The separator/read anchor is in this render.  A transient
             # at-bottom position (empty page, preserved fraction, or the
             # anchor scroll still in flight) must not mark the block read.
-            logger.debug("RENDER[suspend] jid=%s anchor=True", self.jid)
+            logger.debug("RENDER[suspend] id=%d reason=%s jid=%s anchor=True",
+                         render_id, reason, self.jid)
             try:
                 view.suspend_scroll_reports()
             except (AttributeError, RuntimeError):
@@ -2832,8 +2862,14 @@ class ChatWidget(QtWidgets.QWidget):
         elif self._unread_boundary:
             # A re-render after the anchor settled must not leave the view
             # suspended forever: the counter would stop updating on scroll.
-            logger.debug("RENDER[resume] jid=%s", self.jid)
+            logger.debug("RENDER[resume] id=%d reason=%s jid=%s",
+                         render_id, reason, self.jid)
             QtCore.QTimer.singleShot(80, self._resume_render_scroll_reports)
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "RENDER[end] id=%d reason=%s jid=%s rows=%d elapsed_ms=%.1f",
+                render_id, reason, self.jid, len(entries),
+                (time.monotonic() - render_start) * 1000)
         return entries
 
     def _resume_render_scroll_reports(self) -> None:
@@ -3242,6 +3278,16 @@ class ChatWidget(QtWidgets.QWidget):
         reached by scrolling up (or the archive/jump menus); there is no
         forward pager.  Without an anchor the window carries no separator.
         """
+        if logger.isEnabledFor(logging.DEBUG):
+            stack = traceback.extract_stack(limit=5)[:-1]
+            chain = " <- ".join(
+                f"{os.path.basename(frame.filename)}:{frame.lineno}"
+                f":{frame.name}" for frame in reversed(stack))
+            logger.debug(
+                "SETHISTORY[start] jid=%s rows=%d anchor=%s seen=%s "
+                "restore=%s stack=%s", self.jid, len(entries or []),
+                bool(anchor), bool(seen_anchor), bool(self._restore_anchor),
+                chain)
         self._history = list(entries or [])
         self._ordered_cache = None
         self._ordered_cache_sig = None
@@ -3292,7 +3338,7 @@ class ChatWidget(QtWidgets.QWidget):
                         or self.__dict__.get("_pending_bottom", False))
         if pending:
             self._cancel_anchor_restore()
-        entries = self._render_all()
+        entries = self._render_all("set-history")
         self._seed_unseen(entries)
         self.refresh_unread_mentions(entries)
         if pending:
@@ -3332,7 +3378,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._db_exhausted = True
         self._server_exhausted = False
         self._bottom_user_requested = True
-        self._render_all()
+        self._render_all("reset-history")
         self._view.scroll_to_bottom()
 
     # ── Unread separator ───────────────────────────────────────────
@@ -3482,6 +3528,7 @@ class ChatWidget(QtWidgets.QWidget):
 
     def _on_anchor_visible(self, _ref: str = "") -> None:
         """A restored anchor is now actually in the viewport."""
+        logger.debug("ANCHOR[visible] jid=%s ref=%r", self.jid, _ref)
         self._clear_anchor_restore()
         try:
             self.anchor_settled.emit(self.jid)
@@ -3491,6 +3538,7 @@ class ChatWidget(QtWidgets.QWidget):
 
     def _on_viewport_settled(self) -> None:
         """The viewport/DOM is ready for a visible-unread reconciliation."""
+        logger.debug("VIEWPORT[settled] jid=%s", self.jid)
         try:
             self.viewport_settled.emit(self.jid)
         except (AttributeError, RuntimeError):
@@ -3541,9 +3589,9 @@ class ChatWidget(QtWidgets.QWidget):
             release()
         try:
             if not self._view.clear_unread_separator():
-                self._render_all()
+                self._render_all("mark-read-fallback")
         except (AttributeError, RuntimeError):
-            self._render_all()
+            self._render_all("mark-read-fallback")
 
     def at_bottom(self) -> bool:
         """True while the view shows the newest message of the conversation.
@@ -4100,7 +4148,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._hist_loading = False
         self._server_fetching = False
         self._anchor_bottom = True
-        self._render_all()
+        self._render_all("history-cleared")
 
     def server_fetch_done(self, stored: int):
         """Add the newly fetched older messages to the current window."""
@@ -4141,7 +4189,7 @@ class ChatWidget(QtWidgets.QWidget):
             self._merge_live_history()
             self._db_exhausted = True
             self._anchor_bottom = True
-            self._render_all()
+            self._render_all("server-page")
 
     def _merge_live_history(self):
         """Fold messages received during MAM loading into the DB window."""
@@ -4188,6 +4236,7 @@ class ChatWidget(QtWidgets.QWidget):
     async def _refresh_history_async(self, size):
         if self._released:
             return
+        logger.debug("REFRESH_HISTORY[start] jid=%s size=%d", self.jid, size)
         from stanza_im.core import history
         entries = await history.load_history_async(self.jid, limit=size)
         if self._released:
@@ -4207,7 +4256,7 @@ class ChatWidget(QtWidgets.QWidget):
             history.older_available_timestamp_async(
                 self.jid, self.oldest_ts())
         self._hist_loading = False
-        self._render_all()
+        self._render_all("refresh-history")
 
     def first_loaded_id(self):
         if self._history:
@@ -4274,6 +4323,8 @@ class ChatWidget(QtWidgets.QWidget):
         """
         if self._released:
             return False
+        logger.debug("TAIL[check] jid=%s force=%s visible=%s scrolled_up=%s",
+                     self.jid, force, self.isVisible(), self._user_scrolled_up)
         if self._suspended:
             self._tail_refresh_on_resume = True
             return False
@@ -4330,7 +4381,7 @@ class ChatWidget(QtWidgets.QWidget):
     def _maybe_unblock_after_clear(self):
         if self._cleared and len(self._messages) >= self._fill_threshold():
             self._cleared = False
-            self._render_all()
+            self._render_all("unblock-after-clear")
 
     def _load_older_batch(self):
         if (not self._initial_load_done or self._hist_loading
@@ -4523,9 +4574,13 @@ class ChatWidget(QtWidgets.QWidget):
         message rather than leaving the view at the bottom (which would mark
         the whole block read).
         """
+        logger.debug(
+            "ANCHOR[finish-start] jid=%s fallback=%s entry=%s resolving=%s",
+            self.jid, fallback_unread,
+            bool(entry), bool(self._unread_resolving))
         if self._unread_resolving:
             self._unread_resolving = False
-            self._seed_unseen(self._render_all())
+            self._seed_unseen(self._render_all("finish-unread-resolve"))
             self.refresh_unread_mentions(self._ordered_entries())
         if entry is None and fallback_unread and self._unread_boundary:
             entry = self._first_unread_entry()
@@ -5470,7 +5525,7 @@ class ChatWidget(QtWidgets.QWidget):
         if self.is_muc:
             self._refresh_nick_colors()
             self._render_muc_users()
-            self._render_all()
+            self._render_all("colored-nicks")
 
     def _sender_color(self, entry: dict) -> str:
         """Return the color for the sender nick of a message (MUC only)."""
@@ -5504,7 +5559,7 @@ class ChatWidget(QtWidgets.QWidget):
             return
         self._show_muc_hats = visible
         if self.is_muc:
-            self._render_all()
+            self._render_all("muc-hats")
 
     def _color_key(self, nick: str, real_jid: str = "") -> str:
         key = normalize_nick(nick or "")
@@ -5738,7 +5793,7 @@ class ChatWidget(QtWidgets.QWidget):
 
     def reload_theme(self, variant: str = ""):
         self._view.load_theme(variant)
-        self._render_all()
+        self._render_all("reload-theme")
 
     def set_typing(self, name: str, is_typing: bool):
         if not self._show_status:
@@ -5758,7 +5813,7 @@ class ChatWidget(QtWidgets.QWidget):
         refresh = getattr(self._view, "refresh_theme", None)
         if callable(refresh):
             refresh()
-        self._render_all()
+        self._render_all("rerender-messages")
 
     def focus_input(self):
         self._input.setFocus()
