@@ -1107,6 +1107,20 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._notes_enabled = bool(enabled)
         self._apply_view_options()
 
+    def set_moderation_enabled(self, enabled: bool) -> None:
+        """Toggle the existing rows' XEP-0425 action without a re-render."""
+        enabled = bool(enabled)
+        for row in self._model.rows():
+            ref = str(row.get("ref") or "")
+            if not ref:
+                continue
+            eligible = bool(
+                enabled and not row.get("outgoing")
+                and not row.get("retracted")
+                and not row.get("retractMarker"))
+            if bool(row.get("moderatable")) != eligible:
+                self._model.update_ref(ref, {"moderatable": eligible})
+
     def set_avatar_radius(self, pct: int) -> None:
         self._avatar_radius = int(pct or 0)
         self._apply_view_options()

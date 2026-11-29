@@ -5249,6 +5249,16 @@ class ChatWidget(QtWidgets.QWidget):
         if enabled == self._moderation_enabled:
             return
         self._moderation_enabled = enabled
+        view = self._view
+        setter = getattr(view, "set_moderation_enabled", None)
+        if callable(setter):
+            try:
+                setter(enabled)
+                return
+            except (AttributeError, RuntimeError):
+                logger.debug("Could not update moderation in place",
+                             exc_info=True)
+        # Compatibility fallback for a view without the in-place API.
         self.rerender_messages()
 
     def set_muji_active(self, active: bool, video: bool = False) -> None:

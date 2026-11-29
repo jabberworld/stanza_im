@@ -698,6 +698,28 @@ prep_view.shutdown()
 prep_view.deleteLater()
 app.processEvents()
 
+mod_view = QmlChatView(ChatThemeFactory())
+mod_view.resize(320, 200)
+mod_view.add_message(
+    sender="Alice", body="incoming", timestamp="12:13",
+    direction="incoming", message_id="mod-in",
+    raw_timestamp="2026-11-22T12:13:00Z")
+mod_view.add_message(
+    sender="Me", body="outgoing", timestamp="12:14",
+    direction="outgoing", message_id="mod-out",
+    raw_timestamp="2026-11-22T12:14:00Z", outgoing=True)
+mod_view.set_moderation_enabled(True)
+check("QML moderation updates existing rows in place",
+      bool(mod_view._model.row(0)["moderatable"])
+      and not bool(mod_view._model.row(1)["moderatable"]))
+mod_view.set_moderation_enabled(False)
+check("QML moderation disabling clears existing rows",
+      not bool(mod_view._model.row(0)["moderatable"])
+      and not bool(mod_view._model.row(1)["moderatable"]))
+mod_view.shutdown()
+mod_view.deleteLater()
+app.processEvents()
+
 model = MessageListModel()
 model.append({"ref": "a", "message_id": "a", "body": "one"})
 model.append({"ref": "b", "message_id": "b", "body": "two"})

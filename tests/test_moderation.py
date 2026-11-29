@@ -274,6 +274,28 @@ w.is_muc = False
 check("1:1 chats are never moderatable",
       w._can_moderate_entry(incoming) is False)
 
+# ── toggling moderation must not re-render the whole chat ──────────
+class _ModView:
+    def __init__(self):
+        self.calls = []
+
+    def set_moderation_enabled(self, enabled):
+        self.calls.append(bool(enabled))
+
+
+w = ChatWidget.__new__(ChatWidget)
+w.is_muc = True
+w._moderation_enabled = False
+w._view = _ModView()
+rerendered = []
+w.rerender_messages = lambda: rerendered.append(True)
+w.set_moderation_enabled(True)
+check("moderation toggles the view in place", w._view.calls == [True])
+check("moderation toggle does not re-render", not rerendered)
+w.set_moderation_enabled(False)
+check("moderation disabling also updates in place",
+      w._view.calls == [True, False] and not rerendered)
+
 
 # ── i18n & static wiring ─────────────────────────────────────────
 check("moderate menu label translated",
@@ -292,6 +314,10 @@ def _read(*parts):
 cv = _read("stanza_im", "ui", "chat_view.py")
 check("menu exposes the moderation action",
       "data-moderatable" in cv and "stanza:moderate:" in cv)
+check("WebEngine moderation toggles rendered nodes in place",
+      "def set_moderation_enabled" in cv
+      and "data-moderatable', '1'" in cv
+      and "removeAttribute('data-moderatable')" in cv)
 check("moderation label placeholder wired", "%MODERATE_LABEL%" in cv)
 prefs = _read("stanza_im", "ui", "preferences.py")
 check("preferences expose allow_moderation",

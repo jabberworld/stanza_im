@@ -2794,7 +2794,10 @@ moderator (role `moderator` or affiliation owner/admin) can retract another
 participant's message. `MainWindow._apply_muc_admin` also calls
 `_apply_muc_moderation`, which resolves `client.room_supports_moderation`
 (disco#info, cached) and enables `ChatWidget.set_moderation_enabled` for the
-tab; the message menu then shows "Удалить (модерация)" on incoming messages with
+tab. That call updates the already rendered `moderatable` rows/`data-moderatable`
+nodes in place (`QmlChatView`/WebEngine `set_moderation_enabled`) and never
+re-renders the chat, so a late disco answer cannot move the scroll; a full
+render remains only as a fallback for a view without that API. The message menu then shows "Удалить (модерация)" on incoming messages with
 a server `stanza-id` (`data-moderatable="1"`, set by `_mark_message` when
 `ChatWidget._can_moderate_entry` allows it). The click is relayed in-page
 (`stanza:moderate:<id>` via `window.__stanzaModerateRef`, the same

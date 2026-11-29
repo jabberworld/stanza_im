@@ -2778,7 +2778,9 @@ Registers XEP plugins (conditionally where noted):
   another participant's message. `MainWindow._apply_muc_admin` also calls
   `_apply_muc_moderation`, which resolves `client.room_supports_moderation`
   (disco#info, cached, `urn:xmpp:message-moderate:1`) and enables
-  `ChatWidget.set_moderation_enabled` for the tab; the message menu then shows
+  `ChatWidget.set_moderation_enabled` for the tab; the view updates existing
+  rows/`data-moderatable` nodes in place and does not re-render, so a late disco
+  answer cannot move the scroll. The message menu then shows
   "Удалить (модерация)" on incoming messages that carry a server `stanza-id`
   (`data-moderatable="1"`).
 - The click is relayed in-page (`stanza:moderate:<id>` via the `_ACTION_JS`

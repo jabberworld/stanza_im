@@ -2107,6 +2107,31 @@ window.__stanzaMentionRef = '';
             except RuntimeError:
                 pass
 
+        def set_moderation_enabled(self, enabled: bool) -> None:
+            """Toggle the XEP-0425 menu entry on existing message nodes."""
+            safe = "true" if enabled else "false"
+            try:
+                self.page().runJavaScript(f"""
+                (function() {{
+                    var enabled = {safe};
+                    document.querySelectorAll(
+                        '#chat .stanza-message').forEach(function(wrap) {{
+                        var eligible = enabled
+                            && !wrap.hasAttribute('data-stanza-outgoing')
+                            && wrap.getAttribute('data-retracted') !== '1'
+                            && !wrap.querySelector('.stanza-retracted')
+                            && (wrap.getAttribute('data-stanza-id')
+                                || wrap.getAttribute('data-reply-id'));
+                        if (eligible)
+                            wrap.setAttribute('data-moderatable', '1');
+                        else
+                            wrap.removeAttribute('data-moderatable');
+                    }});
+                }})();
+                """)
+            except RuntimeError:
+                pass
+
         def _close_stanza_menu(self):
             """Close the in-page message menu (e.g. focus leaves the view)."""
             try:
@@ -3869,6 +3894,10 @@ else:
 
         def set_notes_enabled(self, enabled: bool) -> None:
             self._notes_enabled = bool(enabled)
+
+        def set_moderation_enabled(self, enabled: bool) -> None:
+            """The fallback has no per-message moderation menu."""
+            return
 
         def set_avatar_radius(self, pct: int) -> None:
             # The fallback clips the data URI itself; no CSS is available.
