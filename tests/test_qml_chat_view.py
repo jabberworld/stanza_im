@@ -262,6 +262,14 @@ check("QML content growth keeps the bottom-follow flag",
       "if (!realBottom)\n                root._stickBottom = false"
       not in chat_qml
       and "_followPending" in chat_qml)
+check("QML polls visible refs while active",
+      "id: visiblePoll" in chat_qml
+      and "root.visible && root.viewActive" in chat_qml)
+_widget_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_widget.py"),
+                   encoding="utf-8").read()
+check("a boundary re-render resumes scroll reports",
+      "RENDER[resume]" in _widget_src
+      and "_resume_render_scroll_reports" in _widget_src)
 check("selection auto-scroll compares the viewport, not content coordinates",
       "var viewPoint = area.mapToItem(" in chat_qml
       and "list, mouse.x, mouse.y" in chat_qml)
@@ -642,6 +650,52 @@ check("a live message keeps the focused QML chat at the bottom",
       and "follow-last" in follow_view.visible_refs())
 follow_view.shutdown()
 follow_view.deleteLater()
+app.processEvents()
+
+miss_view = QmlChatView(ChatThemeFactory())
+miss_view.resize(320, 200)
+miss_view.show()
+miss_failures = []
+miss_view.anchor_scroll_failed.connect(lambda: miss_failures.append(True))
+miss_view.prepare_anchor_restore()
+miss_view.scroll_to_message("missing-anchor", anchor_restore=True)
+check("a missing anchor target releases the suspended view",
+      miss_failures and not miss_view.anchor_restore_pending()
+      and not miss_view._scroll_suspended)
+miss_view.shutdown()
+miss_view.deleteLater()
+app.processEvents()
+
+prep_view = QmlChatView(ChatThemeFactory())
+prep_view.resize(500, 320)
+prep_view.show()
+for index in range(40):
+    prep_view.add_message(
+        sender="Alice", body="prep %d " % index + "text " * 6,
+        timestamp="12:12", direction="incoming",
+        message_id="prep-%d" % index,
+        raw_timestamp="2026-11-22T12:12:%02dZ" % (index % 60))
+app.processEvents()
+prep_view.scroll_to_message("prep-20", highlight=False)
+for _ in range(4):
+    app.processEvents()
+prep_root = prep_view.rootObject()
+prep_first = int(prep_root.property("firstVisibleIndex"))
+prep_anchor = prep_view._model.refAt(prep_first)
+prep_view.prepend_messages([{
+    "sender": "Bob", "body": "older %d" % index,
+    "timestamp": "11:00", "direction": "incoming",
+    "message_id": "older-%d" % index,
+    "raw_timestamp": "2026-11-22T11:00:%02dZ" % index,
+} for index in range(10)])
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+prep_new_first = int(prep_root.property("firstVisibleIndex"))
+check("prepending older rows keeps the first visible message",
+      prep_anchor and prep_view._model.refAt(prep_new_first) == prep_anchor)
+prep_view.shutdown()
+prep_view.deleteLater()
 app.processEvents()
 
 model = MessageListModel()

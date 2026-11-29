@@ -2798,6 +2798,13 @@ class ChatWidget(QtWidgets.QWidget):
         if callable(cleanup) and self._unread_boundary:
             cleanup()
         self._preserve_fraction = None
+        view = self._view
+        anchor_restore = bool(
+            self._restore_anchor
+            or getattr(view, "_anchor_restore_pending", False)
+            or getattr(view, "_anchor_scroll", None)
+            or getattr(view, "_pending_anchor_ref", "")
+            or getattr(view, "_deferred_scroll", None))
         if (self._anchor_bottom
                 and (not self._unread_boundary
                      or self._bottom_user_requested)):
@@ -2806,18 +2813,44 @@ class ChatWidget(QtWidgets.QWidget):
                     "RENDER[bottom] jid=%s boundary=%s user=%s",
                     self.jid, bool(self._unread_boundary),
                     bool(self._bottom_user_requested))
-            self._view.scroll_to_bottom()
-        elif not self._unread_boundary:
-            self._view.set_scroll_fraction(keep)
-        if self._unread_boundary:
+            view.scroll_to_bottom()
+        elif anchor_restore:
+            # The scheduled anchor scroll owns the viewport; keep the
+            # previous reading window until it lands.
+            pass
+        else:
+            view.set_scroll_fraction(keep)
+        if self._unread_boundary and anchor_restore:
             # The separator/read anchor is in this render.  A transient
             # at-bottom position (empty page, preserved fraction, or the
             # anchor scroll still in flight) must not mark the block read.
+            logger.debug("RENDER[suspend] jid=%s anchor=True", self.jid)
             try:
-                self._view.suspend_scroll_reports()
+                view.suspend_scroll_reports()
             except (AttributeError, RuntimeError):
                 pass
+        elif self._unread_boundary:
+            # A re-render after the anchor settled must not leave the view
+            # suspended forever: the counter would stop updating on scroll.
+            logger.debug("RENDER[resume] jid=%s", self.jid)
+            QtCore.QTimer.singleShot(80, self._resume_render_scroll_reports)
         return entries
+
+    def _resume_render_scroll_reports(self) -> None:
+        """Release a render suspension that has no anchor scroll to finish."""
+        if self._released:
+            return
+        view = self._view
+        if (self._restore_anchor
+                or getattr(view, "_anchor_restore_pending", False)
+                or getattr(view, "_anchor_scroll", None)
+                or getattr(view, "_pending_anchor_ref", "")
+                or getattr(view, "_deferred_scroll", None)):
+            return
+        resume = getattr(view, "resume_scroll_reports", None)
+        if callable(resume):
+            resume()
+        logger.debug("RENDER[resume-done] jid=%s", self.jid)
 
     def _render_ref(self, entry: dict) -> str:
         """Content-sensitive cache key for one rendered row."""

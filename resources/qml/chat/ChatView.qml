@@ -36,6 +36,7 @@ Rectangle {
     property bool scrollSuspended: false
     property bool anchorRestorePending: false
     property bool bottomLocked: false
+    property bool viewActive: true
     property real lastItemBottomPx: 0
     property bool lastItemReady: false
     property real scrollBarSize: 1
@@ -325,14 +326,27 @@ Rectangle {
         root._updateScrollMetrics()
     }
 
-    function preserveAfterPrepend(count, firstIndex) {
-        var target = Math.max(0, Number(firstIndex) + Number(count))
+    function preserveAtIndex(index) {
+        var target = Number(index)
+        if (isNaN(target) || target < 0)
+            return
         var token = ++root._preserveToken
+        root._programmatic = true
+        list.forceLayout()
+        list.positionViewAtIndex(target, ListView.Beginning)
         Qt.callLater(function() {
             if (token !== root._preserveToken)
                 return
+            list.forceLayout()
             list.positionViewAtIndex(target, ListView.Beginning)
+            root._programmatic = false
+            root._updateScrollMetrics()
+            root.sendVisibleRefsNow()
         })
+    }
+
+    function preserveAfterPrepend(count, firstIndex) {
+        root.preserveAtIndex(Math.max(0, Number(firstIndex) + Number(count)))
     }
 
     function scrollToIndex(index, center) {
@@ -779,6 +793,14 @@ Rectangle {
         id: visibleTimer
         interval: 80
         repeat: false
+        onTriggered: root.sendVisibleRefsNow()
+    }
+
+    Timer {
+        id: visiblePoll
+        interval: 250
+        repeat: true
+        running: root.visible && root.viewActive
         onTriggered: root.sendVisibleRefsNow()
     }
 

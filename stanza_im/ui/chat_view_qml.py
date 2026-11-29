@@ -124,11 +124,26 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             raise RuntimeError("QML chat view failed to load: %s" % _QML_FILE)
         self._apply_theme()
         self._apply_view_options()
+        self._root.setProperty("viewActive", bool(self.isVisible()))
         logger.debug("QML[view] created root=%r", self._root)
         self.destroyed.connect(
             lambda *_: logger.debug("QML[view] destroyed"))
 
     # ── setup ────────────────────────────────────────────────────
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        root = getattr(self, "_root", None)
+        if root is not None:
+            root.setProperty("viewActive", True)
+            QtCore.QTimer.singleShot(
+                0, lambda: self._call("sendVisibleRefsNow"))
+
+    def hideEvent(self, event) -> None:
+        root = getattr(self, "_root", None)
+        if root is not None:
+            root.setProperty("viewActive", False)
+        super().hideEvent(event)
 
     def _connect_bridge(self) -> None:
         b = self._bridge
@@ -499,16 +514,28 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                          keep_position: bool = True) -> None:
         rows = [self._row(entry) for entry in (messages or [])]
         first = 0
-        if keep_position and self._root is not None:
-            try:
-                first = int(self._root.property("firstVisibleIndex") or 0)
-            except (TypeError, ValueError):
+        anchor_ref = ""
+        if keep_position:
+            if self._root is not None:
+                try:
+                    first = int(self._root.property("firstVisibleIndex") or 0)
+                except (TypeError, ValueError):
+                    first = 0
+            if first < 0:
                 first = 0
+            row_count = self._model.rowCount()
+            if row_count:
+                anchor_ref = self._model.refAt(
+                    min(first, row_count - 1))
         self._model.prepend(rows)
         if keep_position:
+            index = self._model.find_index(anchor_ref) if anchor_ref else -1
+            if index < 0:
+                index = min(first + len(rows),
+                            max(0, self._model.rowCount() - 1))
             QtCore.QTimer.singleShot(
-                0, lambda: self._call("preserveAfterPrepend",
-                                      len(rows), max(0, first)))
+                0, lambda target=index: self._call("preserveAtIndex",
+                                                    max(0, target)))
 
     def add_status(self, text: str, timestamp: str = "") -> None:
         self._model.append(self._row(
@@ -612,6 +639,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if index < 0 and timestamp:
             index = self._index_for_time(timestamp)
         if index < 0:
+            if anchor_restore:
+                logger.debug("QMLANCHOR[miss] ref=%r ts=%r",
+                             message_id, timestamp)
+                self._cancel_anchor_state()
+                self.anchor_scroll_failed.emit()
+                self.viewport_settled.emit()
             return
         row = self._model.row(index) or {}
         target = str(row.get("ref") or message_id or "")
@@ -633,12 +666,18 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                        anchor_restore: bool = False) -> None:
         stamp = str(timestamp or "")
         index = self._index_for_time(stamp)
-        row = self._model.row(index) if index >= 0 else {}
+        if index < 0:
+            if anchor_restore:
+                logger.debug("QMLANCHOR[miss-time] ts=%r", stamp)
+                self._cancel_anchor_state()
+                self.anchor_scroll_failed.emit()
+                self.viewport_settled.emit()
+            return
+        row = self._model.row(index) or {}
         target = str((row or {}).get("ref") or "")
-        if index >= 0:
-            self._call("scrollToIndex", int(index), True)
-            if not anchor_restore:
-                self._flash_message(target)
+        self._call("scrollToIndex", int(index), True)
+        if not anchor_restore:
+            self._flash_message(target)
         if anchor_restore:
             self._pending_anchor_ref = target
             self._pending_anchor_ts = stamp
@@ -726,6 +765,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._anchor_restore_pending = True
         self._bottom_locked = True
         self._apply_view_options()
+        self._arm_anchor_watchdog()
 
     def cancel_anchor_restore(self) -> None:
         self._cancel_anchor_state()
@@ -769,6 +809,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def _on_scroll_state(self, content_y: float, content_height: float,
                          view_height: float) -> None:
+        if self._scroll_suspended or self._anchor_restore_pending:
+            logger.debug(
+                "QMLSCROLL[blocked] y=%.1f h=%.1f view=%.1f suspended=%s "
+                "pending=%s", content_y, content_height, view_height,
+                self._scroll_suspended, self._anchor_restore_pending)
         try:
             self._last_scroll_fraction = (
                 1.0 if content_height <= view_height
@@ -789,9 +834,15 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             self._finish_anchor_visible()
             return
         if self._scroll_suspended or self._anchor_restore_pending:
+            logger.debug(
+                "QMLSEEN[skip] suspended=%s pending=%s refs=%d",
+                self._scroll_suspended, self._anchor_restore_pending,
+                len(self._visible_refs))
             return
         row = self._last_visible_row(values)
         if not row:
+            logger.debug("QMLSEEN[skip] no-row refs=%r",
+                         self._visible_refs[:3])
             return
         ref = str(row.get("ref") or "")
         ts = str(row.get("rawTime") or "")

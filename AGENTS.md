@@ -1642,7 +1642,15 @@ resolve the edge; Python then falls back to `_visible_refs`/`firstVisibleIndex`
 instead of treating the whole history as visible. Content growth does not clear
 `_stickBottom` (only an upward user scroll does), and `_followPending` retries a
 pin after an active `_settleBottom`, so a live message in a focused tab keeps
-following the bottom.
+following the bottom. A 250 ms `visiblePoll` timer sends the visible refs while
+the QML view is shown, so a missed `onContentYChanged` (programmatic/pinning)
+cannot stop last-seen updates. A boundary re-render without an anchor restore
+restores the scroll fraction and resumes scroll reports after 80 ms; an anchor
+render keeps the reports suspended until the anchor watchdog/scroll confirms it.
+`QmlChatView.prepare_anchor_restore()` arms the anchor watchdog, and a missing
+anchor target cancels the suspended state and emits `anchor_scroll_failed`.
+Older-history prepends preserve the first visible **ref** (not a stale index)
+through `preserveAtIndex`, so the reading position does not jump upward.
 Incoming messages no longer force a scroll to the bottom (only the
 user's own outgoing messages do); an incoming message appended while a just
 requested bottom scroll is still pending keeps following it (`_follow_bottom`

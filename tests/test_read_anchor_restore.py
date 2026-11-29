@@ -822,7 +822,11 @@ _render_all = method_source(_cw_src, "_render_all")
 check("an unread render prepares the anchor restore before rendering",
       '"prepare_anchor_restore"' in _render_all
       and "prepare()" in _render_all
-      and "elif not self._unread_boundary:" in _render_all)
+      and "elif anchor_restore:" in _render_all
+      and "view.set_scroll_fraction(keep)" in _render_all)
+check("a boundary re-render without an anchor resumes scroll reports",
+      "RENDER[resume]" in _render_all
+      and "_resume_render_scroll_reports" in _render_all)
 _time_scroll = method_source(_cv_src, "_run_scroll_to_time")
 check("a missing timestamp anchor falls back to the first message",
       "nodes[0]" in _time_scroll
