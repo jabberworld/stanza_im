@@ -1428,9 +1428,13 @@ Single conversation tab. Layout:
   (`scroll_to_message(..., highlight=False)`, target refreshed from the local
   block by `ChatWidget._sync_jump_target_from_block`), the second click — or
   reaching the bottom — scrolls to the end and clears the counter, which lives
-  until the actual bottom. The QML backend mirrors the same `_jumped_once`
-  step: a re-armed target cannot make a later click jump to the next unseen
-  again, and only a confirmed real bottom resets the step. WebEngine renders the button as
+  until the actual bottom. The QML backend instead keeps a **stable**
+  `_unseen_anchor` (the first unread message captured by `seed_unseen`); the
+  moving `_unseen_target` refreshed from the seen block never replaces it. A
+  click compares `anchor_index` with the visible `lastVisibleIndex`: while the
+  viewport is above the anchor it returns to that anchor, while at/below the
+  anchor it scrolls to the bottom. This makes scrolling back up re-arm the
+  anchor jump without a `_jumped_once` step. WebEngine renders the button as
   the in-page `#stanza-jump` div (its click sets `window.__stanzaJumpPress` and
   is relayed by the scroll poll to `_on_jump_clicked`; `bridge.on_jump_clicked`
   is only an optional fast path); the QTextBrowser fallback uses a `QToolButton`

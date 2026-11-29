@@ -103,7 +103,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._bottom_locked = False
         self._unread_count = 0
         self._unseen_target = ""
-        self._jumped_once = False
+        self._unseen_anchor = ""
         self._mention_count = 0
         self._reaction_count = 0
         self.highlight_nick = ""
@@ -763,7 +763,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def _on_bottom_reached(self) -> None:
         """The QML list confirmed the actual last delegate is visible."""
         self._unseen_target = ""
-        self._jumped_once = False
+        self._unseen_anchor = ""
         logger.debug("QMLBOTTOM[confirmed]")
         self.bottom_reached.emit()
 
@@ -930,41 +930,72 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def set_unseen_count(self, count: int,
                          target_id: str | None = None) -> None:
         self._unread_count = max(0, int(count or 0))
-        if target_id is not None:
-            self._unseen_target = str(target_id or "")
-        elif self._unread_count == 0:
+        if self._unread_count == 0:
             self._unseen_target = ""
+            self._unseen_anchor = ""
+        elif target_id is not None:
+            target = str(target_id or "")
+            self._unseen_target = target
+            if target and not self._unseen_anchor:
+                self._unseen_anchor = target
         self._set_property("unseenCount", self._unread_count)
 
     def set_unseen_target(self, target_id: str) -> None:
-        self._unseen_target = str(target_id or "")
+        target = str(target_id or "")
+        self._unseen_target = target
+        if target and self._unread_count > 0 and not self._unseen_anchor:
+            self._unseen_anchor = target
 
     def seed_unseen(self, count: int, target_id: str = "") -> None:
         self._unread_count = max(0, int(count or 0))
-        self.set_unseen_target(target_id)
-        self._jumped_once = False
+        self._unseen_anchor = str(target_id or "")
+        self._unseen_target = self._unseen_anchor
         self._set_property("unseenCount", self._unread_count)
+
+    def _visible_index_bounds(self) -> tuple[int, int] | None:
+        first = last = -1
+        root = self._root
+        if root is not None:
+            try:
+                first = int(root.property("firstVisibleIndex"))
+                last = int(root.property("lastVisibleIndex"))
+            except (TypeError, ValueError):
+                first = last = -1
+        if first < 0 or last < first:
+            indices = []
+            for ref in self._visible_refs:
+                index = self._model.find_index(ref)
+                if index >= 0:
+                    indices.append(index)
+            if not indices:
+                return None
+            first, last = min(indices), max(indices)
+        return first, last
 
     def _jump_to_unseen_or_bottom(self) -> None:
         self._cancel_anchor_state()
-        target = str(self._unseen_target or "")
-        index = self._model.find_index(target) if target else -1
-        if (self._unread_count > 0 and target and not self._jumped_once
-                and index >= 0):
-            self._jumped_once = True
+        anchor = str(self._unseen_anchor or self._unseen_target or "")
+        anchor_index = self._model.find_index(anchor) if anchor else -1
+        bounds = self._visible_index_bounds()
+        above_anchor = bool(anchor_index >= 0 and bounds
+                            and anchor_index > bounds[1])
+        if self._unread_count > 0 and above_anchor:
+            first_visible, last_visible = bounds
+            logger.debug(
+                "QMLJUMP[anchor] ref=%r index=%d first_visible=%d "
+                "last_visible=%d count=%d",
+                anchor, anchor_index, first_visible, last_visible,
+                self._unread_count)
             self._unseen_target = ""
-            logger.debug("QMLJUMP[target] ref=%r index=%d count=%d",
-                         target, index, self._unread_count)
-            self._call("scrollToIndex", int(index), True)
-            row = self._model.row(index) or {}
-            self._flash_message(str(row.get("ref") or target))
+            self._call("scrollToIndex", int(anchor_index), True)
+            row = self._model.row(anchor_index) or {}
+            self._flash_message(str(row.get("ref") or anchor))
             QtCore.QTimer.singleShot(
                 0, lambda: self._call("sendVisibleRefsNow"))
             return
         self._unseen_target = ""
-        self._jumped_once = False
-        logger.debug("QMLJUMP[bottom] target=%r index=%d count=%d",
-                     target, index, self._unread_count)
+        logger.debug("QMLJUMP[bottom] anchor=%r index=%d count=%d",
+                     anchor, anchor_index, self._unread_count)
         self.scroll_to_bottom()
 
     def note_new_message(self, message_id: str = "") -> None:

@@ -1632,7 +1632,12 @@ messages while `ChatView.is_scrolled_up()` (`note_new_message`), showing
 `▼ N` (capped `99+`). The first click jumps to the first such message
 (`scroll_to_message(..., highlight=False)`), the second click (or reaching the
 bottom) scrolls to the end and clears the counter, which lives until the actual
-bottom. Incoming messages no longer force a scroll to the bottom (only the
+bottom. The QML backend uses a **stable** `_unseen_anchor` instead of the
+two-step `_jumped_once`: it is captured by `seed_unseen` and never replaced by
+the moving `_unseen_target`. A click compares the anchor index with the visible
+`lastVisibleIndex`; above the anchor it returns to the anchor (so scrolling back
+up re-arms the jump), at/below the anchor it goes to the bottom.
+Incoming messages no longer force a scroll to the bottom (only the
 user's own outgoing messages do); an incoming message appended while a just
 requested bottom scroll is still pending keeps following it (`_follow_bottom`
 lets `_sticks_to_bottom()` override the short `_scroll_suspended` window,

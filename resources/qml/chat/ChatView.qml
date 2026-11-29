@@ -46,6 +46,14 @@ Rectangle {
     property bool atBottom: root._atBottom()
     property bool scrolledUp: !atBottom
     property int firstVisibleIndex: list.indexAt(1, list.contentY)
+    property int lastVisibleIndex: {
+        if (!list || list.count <= 0)
+            return -1
+        var y = Math.max(0, Math.min(list.contentHeight - 1,
+            list.contentY + list.height - 1))
+        var index = list.indexAt(1, y)
+        return index >= 0 ? index : list.count - 1
+    }
 
     property bool _nearTopHit: false
     property bool _bottomHit: false

@@ -187,23 +187,36 @@ for index in range(20):
 view2.resize(320, 200)
 app.processEvents()
 
-view2.set_unseen_count(3, "me1")
+view2.seed_unseen(3, "qf-10")
+view2.scroll_to_message("qf-2", highlight=False)
+app.processEvents()
+app.processEvents()
 view2._jump_to_unseen_or_bottom()
 app.processEvents()
-check("the floating jump uses the first unseen target",
-      view2._model.find_index("me1") >= 0
+app.processEvents()
+check("above the anchor the floating jump returns to it",
+      view2._unseen_anchor == "qf-10"
+      and "qf-10" in view2.visible_refs()
       and root2.property("atBottom") is False)
-view2.set_unseen_target("qf-10")
 view2._jump_to_unseen_or_bottom()
 app.processEvents()
 app.processEvents()
-check("a later floating jump goes to the bottom",
-      view2._unseen_target == "" and not view2._jumped_once
+check("at the anchor the floating jump goes to the bottom",
+      view2._unseen_target == "" and view2._unseen_anchor == ""
       and root2.property("atBottom") is True)
-view2._jumped_once = True
-view2.seed_unseen(2, "me1")
-check("seeding a new unread block re-arms the first jump",
-      not view2._jumped_once and view2._unseen_target == "me1")
+view2.seed_unseen(3, "qf-10")
+view2.scroll_to_message("qf-2", highlight=False)
+app.processEvents()
+app.processEvents()
+view2.set_unseen_target("qf-15")
+check("the stable anchor is not moved by a seen target",
+      view2._unseen_anchor == "qf-10")
+view2._jump_to_unseen_or_bottom()
+app.processEvents()
+app.processEvents()
+check("a later upward scroll returns to the same anchor",
+      "qf-10" in view2.visible_refs()
+      and "qf-15" not in view2.visible_refs())
 view2.scroll_to_time("2026-11-22T12:03:05Z")
 check("a timestamp scroll does not raise",
       view2._model.rowCount() == 22)
@@ -369,13 +382,16 @@ app.processEvents()
 check("reply quotes are clickable jump blocks",
       "stanza:jump:" in chat_qml and "quoteBox" in chat_qml
       and "replyTarget" in chat_qml)
-sel_view._unseen_target = "old"
-sel_view._jumped_once = True
+sel_view._unseen_target = "old-target"
+sel_view._unseen_anchor = "old-anchor"
 sel_view.set_unseen_count(0)
-check("a zero unseen count only drops its stale target",
-      sel_view._unseen_target == "" and sel_view._jumped_once)
+check("a zero unseen count drops the target and anchor",
+      sel_view._unseen_target == "" and sel_view._unseen_anchor == "")
+sel_view._unseen_target = "old-target"
+sel_view._unseen_anchor = "old-anchor"
 sel_view._on_bottom_reached()
-check("a confirmed bottom resets the jump step", not sel_view._jumped_once)
+check("a confirmed bottom drops the target and anchor",
+      sel_view._unseen_target == "" and sel_view._unseen_anchor == "")
 sel_view.shutdown()
 sel_view.deleteLater()
 app.processEvents()
