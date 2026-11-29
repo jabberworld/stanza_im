@@ -268,6 +268,12 @@ check("QML polls visible refs while active",
 check("the QML footer pad is based on contentHeight minus the pad",
       "list.contentHeight - root._bottomPad" in chat_qml
       and "_padChanging" in chat_qml)
+check("QML skips a self-triggered settle at the real bottom",
+      "var atBottom = root.atRealBottom()" in chat_qml
+      and 'root._pinBottom("content-height")' in chat_qml
+      and "pin-skip at-bottom" in chat_qml)
+check("QML wheel at the real bottom does not force another layout",
+      "if (!root.lastItemReady || !root.atRealBottom())" in chat_qml)
 _widget_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_widget.py"),
                    encoding="utf-8").read()
 check("a boundary re-render resumes scroll reports",
@@ -631,11 +637,14 @@ for _ in range(8):
     deep_refs.append(tuple(deep_view.visible_refs()[-2:]))
     deep_positions.append(round(float(deep_list.property("contentY")), 1))
     deep_pads.append(round(float(deep_root.property("lastItemBottomPx")), 1))
+deep_settle_token = int(deep_root.property("_bottomSettleToken"))
 check("the deep bottom stays stable across polls",
       len(set(deep_refs)) == 1
       and max(deep_positions) - min(deep_positions) <= 2
       and max(deep_pads) - min(deep_pads) <= 2
       and len(deep_bottom_states) <= 1)
+check("a settled bottom does not start another settle on its own",
+      int(deep_root.property("_bottomSettleToken")) == deep_settle_token)
 deep_view.shutdown()
 deep_view.deleteLater()
 app.processEvents()

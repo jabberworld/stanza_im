@@ -70,6 +70,7 @@ Rectangle {
     property int _preserveToken: 0
     property int _jumpToken: 0
     property int _bottomSettleToken: 0
+    property string _settleTrigger: "auto"
     property string _lastVisibleJson: ""
     property bool selectionActive: false
     property var selectionSegments: ["sender", "time", "quote", "body"]
@@ -181,7 +182,7 @@ Rectangle {
         if (!item) {
             root._bottomHit = false
             if (root._stickBottom)
-                Qt.callLater(root._pinBottom)
+                Qt.callLater(function() { root._pinBottom("follow") })
             return
         }
         root._updateScrollMetrics()
@@ -233,7 +234,7 @@ Rectangle {
                 root._padChanging = false
                 if (root._followPending && root._stickBottom) {
                     root._followPending = false
-                    Qt.callLater(root._pinBottom)
+                    Qt.callLater(function() { root._pinBottom("follow") })
                 }
             }
             return
@@ -273,17 +274,19 @@ Rectangle {
             chatBridge.settleLog("end token=" + token
                 + " attempt=" + attempt + " h=" + list.contentHeight
                 + " pad=" + root._bottomPad + " needed=" + needed
-                + " y=" + list.contentY + " atEnd=" + atEnd)
+                + " y=" + list.contentY + " atEnd=" + atEnd
+                + " trigger=" + root._settleTrigger)
         root.reportBottomIfAtEnd()
         if (root._followPending && root._stickBottom) {
             root._followPending = false
-            Qt.callLater(root._pinBottom)
+            Qt.callLater(function() { root._pinBottom("follow") })
         }
     }
 
-    function _scrollToLastItem() {
+    function _scrollToLastItem(trigger) {
         if (!list || list.count <= 0)
             return 0
+        root._settleTrigger = trigger || "auto"
         root._bottomSettleToken += 1
         var token = root._bottomSettleToken
         root._pinning = true
@@ -294,7 +297,7 @@ Rectangle {
         return token
     }
 
-    function _pinBottom() {
+    function _pinBottom(trigger) {
         if (!root._stickBottom || list.count === 0) {
             root._followPending = false
             return
@@ -313,7 +316,12 @@ Rectangle {
             return
         }
         root._followPending = false
-        root._scrollToLastItem()
+        var reason = trigger || "auto"
+        if (reason === "content-height" && root.atRealBottom()) {
+            root.reportBottomIfAtEnd()
+            return
+        }
+        root._scrollToLastItem(reason)
     }
 
     function scrollToBottom() {
@@ -329,7 +337,7 @@ Rectangle {
         root._bottomHit = false
         root._followPending = false
         root._programmatic = true
-        var token = root._scrollToLastItem()
+        var token = root._scrollToLastItem("explicit")
         Qt.callLater(function() {
             if (token === root._bottomSettleToken)
                 root.reportBottomIfAtEnd()
@@ -878,7 +886,8 @@ Rectangle {
                         && (target >= maxY - 1 || root.atRealBottom())) {
                     root._bottomUserRequested = true
                     root._bottomHit = false
-                    root._scrollToLastItem()
+                    if (!root.lastItemReady || !root.atRealBottom())
+                        root._scrollToLastItem("wheel")
                     Qt.callLater(root.reportBottomIfAtEnd)
                 }
                 event.accepted = true
@@ -1789,8 +1798,19 @@ Rectangle {
 
         onContentHeightChanged: {
             root._updateScrollMetrics()
-            if (root._stickBottom && !root._pinning && !root._padChanging)
-                Qt.callLater(root._pinBottom)
+            var atBottom = root.atRealBottom()
+            if (root._stickBottom && !root._pinning && !root._padChanging) {
+                if (atBottom) {
+                    if (root.debugBottom)
+                        chatBridge.settleLog("pin-skip at-bottom h="
+                            + list.contentHeight + " y=" + list.contentY
+                            + " last=" + root.lastItemBottomPx)
+                } else {
+                    Qt.callLater(function() {
+                        root._pinBottom("content-height")
+                    })
+                }
+            }
             if (root.selectionActive)
                 root.applyVisibleSelection()
             root.sendVisibleRefs()
@@ -1798,7 +1818,7 @@ Rectangle {
         onCountChanged: {
             root._updateScrollMetrics()
             if (root._stickBottom)
-                Qt.callLater(root._pinBottom)
+                Qt.callLater(function() { root._pinBottom("count") })
             if (root.selectionActive)
                 root.applyVisibleSelection()
             root.sendVisibleRefs()
