@@ -255,6 +255,13 @@ check("the QML media card still carries the thumbnail file",
       and bool(pic_media.get("thumbnailFile")))
 chat_qml = open(os.path.join(_ROOT, "resources/qml/chat/ChatView.qml"),
                 encoding="utf-8").read()
+check("the QML last visible index never falls back to the model tail",
+      "return index >= 0 ? index : list.count - 1" not in chat_qml
+      and "if (index < 0 && y > 0)" in chat_qml)
+check("QML content growth keeps the bottom-follow flag",
+      "if (!realBottom)\n                root._stickBottom = false"
+      not in chat_qml
+      and "_followPending" in chat_qml)
 check("selection auto-scroll compares the viewport, not content coordinates",
       "var viewPoint = area.mapToItem(" in chat_qml
       and "list, mouse.x, mouse.y" in chat_qml)
@@ -606,6 +613,35 @@ check("the deep bottom uses the last delegate, not contentHeight",
              + float(deep_list.property("height")))) <= 2)
 deep_view.shutdown()
 deep_view.deleteLater()
+app.processEvents()
+
+follow_view = QmlChatView(ChatThemeFactory())
+follow_view.resize(500, 320)
+follow_view.show()
+for index in range(120):
+    follow_view.add_message(
+        sender="Alice", body="follow %d " % index + "text " * 8,
+        timestamp="12:10", direction="incoming",
+        message_id="follow-%d" % index,
+        raw_timestamp="2026-11-22T12:10:%02dZ" % (index % 60))
+app.processEvents()
+follow_view.scroll_to_bottom()
+QtTest.QTest.qWait(120)
+app.processEvents()
+follow_root = follow_view.rootObject()
+follow_view.add_message(
+    sender="Alice", body="follow last", timestamp="12:11",
+    direction="incoming", message_id="follow-last",
+    raw_timestamp="2026-11-22T12:11:00Z")
+for _ in range(20):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("a live message keeps the focused QML chat at the bottom",
+      bool(follow_root.property("atBottom"))
+      and not bool(follow_root.property("scrolledUp"))
+      and "follow-last" in follow_view.visible_refs())
+follow_view.shutdown()
+follow_view.deleteLater()
 app.processEvents()
 
 model = MessageListModel()

@@ -1637,6 +1637,12 @@ two-step `_jumped_once`: it is captured by `seed_unseen` and never replaced by
 the moving `_unseen_target`. A click compares the anchor index with the visible
 `lastVisibleIndex`; above the anchor it returns to the anchor (so scrolling back
 up re-arms the jump), at/below the anchor it goes to the bottom.
+`lastVisibleIndex` returns -1 rather than the model tail when `indexAt` cannot
+resolve the edge; Python then falls back to `_visible_refs`/`firstVisibleIndex`
+instead of treating the whole history as visible. Content growth does not clear
+`_stickBottom` (only an upward user scroll does), and `_followPending` retries a
+pin after an active `_settleBottom`, so a live message in a focused tab keeps
+following the bottom.
 Incoming messages no longer force a scroll to the bottom (only the
 user's own outgoing messages do); an incoming message appended while a just
 requested bottom scroll is still pending keeps following it (`_follow_bottom`

@@ -961,16 +961,20 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 last = int(root.property("lastVisibleIndex"))
             except (TypeError, ValueError):
                 first = last = -1
-        if first < 0 or last < first:
-            indices = []
-            for ref in self._visible_refs:
-                index = self._model.find_index(ref)
-                if index >= 0:
-                    indices.append(index)
-            if not indices:
-                return None
-            first, last = min(indices), max(indices)
-        return first, last
+        if first >= 0 or last >= 0:
+            if first < 0:
+                first = last
+            if last < first:
+                last = first
+            return first, last
+        indices = []
+        for ref in self._visible_refs:
+            index = self._model.find_index(ref)
+            if index >= 0:
+                indices.append(index)
+        if not indices:
+            return None
+        return min(indices), max(indices)
 
     def _jump_to_unseen_or_bottom(self) -> None:
         self._cancel_anchor_state()
@@ -994,8 +998,13 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 0, lambda: self._call("sendVisibleRefsNow"))
             return
         self._unseen_target = ""
-        logger.debug("QMLJUMP[bottom] anchor=%r index=%d count=%d",
-                     anchor, anchor_index, self._unread_count)
+        first_visible = bounds[0] if bounds else -1
+        last_visible = bounds[1] if bounds else -1
+        logger.debug(
+            "QMLJUMP[bottom] anchor=%r index=%d first_visible=%d "
+            "last_visible=%d count=%d",
+            anchor, anchor_index, first_visible, last_visible,
+            self._unread_count)
         self.scroll_to_bottom()
 
     def note_new_message(self, message_id: str = "") -> None:

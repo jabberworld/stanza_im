@@ -52,7 +52,9 @@ Rectangle {
         var y = Math.max(0, Math.min(list.contentHeight - 1,
             list.contentY + list.height - 1))
         var index = list.indexAt(1, y)
-        return index >= 0 ? index : list.count - 1
+        if (index < 0 && y > 0)
+            index = list.indexAt(1, y - 1)
+        return index
     }
 
     property bool _nearTopHit: false
@@ -60,6 +62,7 @@ Rectangle {
     property bool _bottomUserRequested: false
     property bool _programmatic: false
     property bool _pinning: false
+    property bool _followPending: false
     property real _lastContentY: 0
     property int _preserveToken: 0
     property int _jumpToken: 0
@@ -206,6 +209,7 @@ Rectangle {
             return
         if (!root._stickBottom || !list || list.count <= 0) {
             root._pinning = false
+            root._followPending = false
             return
         }
         list.forceLayout()
@@ -222,6 +226,10 @@ Rectangle {
                 })
             } else {
                 root._pinning = false
+                if (root._followPending && root._stickBottom) {
+                    root._followPending = false
+                    Qt.callLater(root._pinBottom)
+                }
             }
             return
         }
@@ -249,6 +257,10 @@ Rectangle {
         root._pinning = false
         root._updateScrollMetrics()
         root.reportBottomIfAtEnd()
+        if (root._followPending && root._stickBottom) {
+            root._followPending = false
+            Qt.callLater(root._pinBottom)
+        }
     }
 
     function _scrollToLastItem() {
@@ -264,11 +276,20 @@ Rectangle {
     }
 
     function _pinBottom() {
-        if (!root._stickBottom || list.count === 0 || root._pinning)
+        if (!root._stickBottom || list.count === 0) {
+            root._followPending = false
             return
+        }
         if (root.anchorRestorePending || root.scrollSuspended
-                || root.bottomLocked)
+                || root.bottomLocked) {
+            root._followPending = false
             return
+        }
+        if (root._pinning) {
+            root._followPending = true
+            return
+        }
+        root._followPending = false
         root._scrollToLastItem()
     }
 
@@ -283,6 +304,7 @@ Rectangle {
         root._stickBottom = true
         root._bottomUserRequested = true
         root._bottomHit = false
+        root._followPending = false
         root._programmatic = true
         var token = root._scrollToLastItem()
         Qt.callLater(function() {
@@ -296,6 +318,7 @@ Rectangle {
     function scrollToFraction(fraction) {
         root._preserveToken += 1
         root._stickBottom = false
+        root._followPending = false
         var f = Math.max(0, Math.min(1, Number(fraction) || 0))
         var bottom = root.lastItemBottomPx || list.contentHeight
         list.contentY = f * Math.max(0, bottom - list.height)
@@ -1745,8 +1768,6 @@ Rectangle {
                 ? contentY + list.height >= root.lastItemBottomPx - 2
                 : list.contentHeight <= list.height
             if (contentY < root._lastContentY)
-                root._stickBottom = false
-            if (!realBottom)
                 root._stickBottom = false
             root._lastContentY = contentY
             if (root.selectionActive)
