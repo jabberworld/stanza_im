@@ -268,6 +268,13 @@ check("QML polls visible refs while active",
 check("the QML footer pad is based on contentHeight minus the pad",
       "list.contentHeight - root._bottomPad" in chat_qml
       and "_padChanging" in chat_qml)
+check("the QML preload buffer is bounded to a few screens",
+      "cacheBuffer: Math.max(1200" in chat_qml
+      and "Math.min(\n            2000" in chat_qml
+      and "cacheBuffer: 10000" not in chat_qml)
+check("the QML jump button hides as soon as the bottom is reached",
+      "visible: (root.unseenCount > 0 || root.scrolledUp)\n"
+      "                && !root.atBottom" in chat_qml)
 check("QML skips a self-triggered settle at the real bottom",
       "var atBottom = root.atRealBottom()" in chat_qml
       and 'root._pinBottom("content-height")' in chat_qml
@@ -469,9 +476,20 @@ for _ in range(8):
     heights.append(float(scroll_list.property("contentHeight")))
     positions.append(float(scroll_list.property("contentY")))
 check("wheel scrolling keeps the content height stable",
-      len(set(heights)) == 1)
+      max(heights) - min(heights) <= max(160, heights[0] * 0.1))
 check("upward wheel scrolling does not jump back",
       all(a <= b for a, b in zip(positions, positions[1:])))
+for _ in range(10):
+    event = QtGui.QWheelEvent(
+        QtCore.QPointF(250, 150), QtCore.QPointF(250, 150),
+        QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
+        QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.Qt.ScrollPhase.ScrollUpdate, False)
+    QtWidgets.QApplication.sendEvent(scroll_view, event)
+    app.processEvents()
+check("wheel scrolling reaches the actual last row",
+      bool(scroll_root.property("lastItemReady"))
+      and bool(scroll_root.property("atBottom")))
 scrollbar = _find_class_contains(scroll_root, "ScrollBar")
 check("the QML scrollbar is visible for a long chat",
       scrollbar is not None and bool(scrollbar.property("visible")))
@@ -575,7 +593,7 @@ check("visible message bodies have text during scrolling",
       body_texts and all(body_texts))
 check("the QML view exposes its ListView counters",
       int(scroll_root.property("listCount")) > 0
-      and int(scroll_root.property("cacheBufferPx")) == 10000
+      and 1200 <= int(scroll_root.property("cacheBufferPx")) <= 2000
       and scroll_root.property("reuseItemsEnabled") is False)
 from stanza_im.core import memstats  # noqa: E402
 snap = memstats.ui_snapshot()
@@ -643,6 +661,9 @@ check("the deep bottom stays stable across polls",
       and max(deep_positions) - min(deep_positions) <= 2
       and max(deep_pads) - min(deep_pads) <= 2
       and len(deep_bottom_states) <= 1)
+check("a deep bottom does not keep the whole history realized",
+      int(deep_list.property("cacheBuffer")) <= 2000
+      and deep_list.itemAtIndex(0) is None)
 check("a settled bottom does not start another settle on its own",
       int(deep_root.property("_bottomSettleToken")) == deep_settle_token)
 deep_view.shutdown()

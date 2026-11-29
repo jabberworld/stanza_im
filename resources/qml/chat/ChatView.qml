@@ -70,6 +70,7 @@ Rectangle {
     property int _preserveToken: 0
     property int _jumpToken: 0
     property int _bottomSettleToken: 0
+    property real _settleStarted: 0
     property string _settleTrigger: "auto"
     property string _lastVisibleJson: ""
     property bool selectionActive: false
@@ -275,7 +276,8 @@ Rectangle {
                 + " attempt=" + attempt + " h=" + list.contentHeight
                 + " pad=" + root._bottomPad + " needed=" + needed
                 + " y=" + list.contentY + " atEnd=" + atEnd
-                + " trigger=" + root._settleTrigger)
+                + " elapsed=" + Math.round(Date.now() - root._settleStarted)
+                + "ms trigger=" + root._settleTrigger)
         root.reportBottomIfAtEnd()
         if (root._followPending && root._stickBottom) {
             root._followPending = false
@@ -287,11 +289,11 @@ Rectangle {
         if (!list || list.count <= 0)
             return 0
         root._settleTrigger = trigger || "auto"
+        root._settleStarted = Date.now()
         root._bottomSettleToken += 1
         var token = root._bottomSettleToken
         root._pinning = true
         root._padChanging = false
-        list.forceLayout()
         list.positionViewAtEnd()
         root._settleBottom(token, 0)
         return token
@@ -840,7 +842,8 @@ Rectangle {
         anchors.margins: 2
         anchors.rightMargin: 14
         clip: true
-        cacheBuffer: 10000
+        cacheBuffer: Math.max(1200, Math.min(
+            2000, Math.round(list.height * 1.5)))
         reuseItems: false
         interactive: false
         model: chatModel
@@ -1899,7 +1902,8 @@ Rectangle {
         }
 
         Rectangle {
-            visible: root.unseenCount > 0 || root.scrolledUp
+            visible: (root.unseenCount > 0 || root.scrolledUp)
+                && !root.atBottom
             width: Math.max(root.fabSize, jumpText.implicitWidth + 12)
             height: root.fabSize
             radius: root.fabSize / 2
