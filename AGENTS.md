@@ -1859,8 +1859,12 @@ messages, only mentions, or both count for the tray blink and that cycle; 1:1
 and private chats always count by their unread total. Conference keys are
 recognised through `_conference_chat_keys` (`_conference_roster`,
 `_muc_self_nicks`, `_known_conferences`, `_bookmarks` and `_is_conference_jid`'s
-configured-service/`conference.`/`muc.`/`rooms.` domain rules). A
-non-conference unread key with no visible roster row is excluded from
+configured-service/`conference.`/`muc.`/`rooms.` domain rules). The
+classification inputs are built once per recount and the resulting set is
+passed into every notification-count call, so a large unread set stays O(N)
+instead of rebuilding it per chat; `_reset_unread` also relies on the single
+`_store_read_state`→`_recount_unread` pass instead of emitting a second time.
+A non-conference unread key with no visible roster row is excluded from
 `_notification_unread_total` (the stored counter is kept), so an old one-off
 chat or a removed contact cannot keep the tray blinking forever. The tray
 **tooltip** (`TrayIcon.set_tooltip`, `MainWindow._update_tray_tooltip`) shows

@@ -8789,13 +8789,25 @@ class MainWindow(QtWidgets.QMainWindow):
         visible-message reconciliation, MDS, read actions) goes through here;
         a stale total must never leave the blink timer running.
         """
+        started = time.monotonic()
         self._unread_jids = {key for key, entry in self._unread_chats.items()
                              if entry["unread"]}
         self._unread_total = sum(entry["unread"] for entry in
                                  self._unread_chats.values())
+        tray_started = time.monotonic()
         self._sync_tray_blink()
+        tray_ms = (time.monotonic() - tray_started) * 1000
+        emit_started = time.monotonic()
         self.unread_changed.emit()
+        emit_ms = (time.monotonic() - emit_started) * 1000
+        tooltip_started = time.monotonic()
         MainWindow._update_tray_tooltip(self)
+        tooltip_ms = (time.monotonic() - tooltip_started) * 1000
+        logger.debug(
+            "RECOUNT[unread] total=%d tray_ms=%.1f emit_ms=%.1f "
+            "tooltip_ms=%.1f total_ms=%.1f",
+            self._unread_total, tray_ms, emit_ms, tooltip_ms,
+            (time.monotonic() - started) * 1000)
 
     def _refresh_unread_badge(self, jid: str) -> None:
         """Repaint the roster badge of *jid* from its stored counters."""
@@ -8926,16 +8938,27 @@ class MainWindow(QtWidgets.QMainWindow):
         entry["mentions"] = 0
         entry["important"] = 0
         entry.update(target)
+        started = time.monotonic()
         self._store_read_state(jid, entry)
+        store_ms = (time.monotonic() - started) * 1000
+        badge_started = time.monotonic()
         self._refresh_unread_badge(jid)
+        badge_ms = (time.monotonic() - badge_started) * 1000
         self._schedule_unread_save()
-        self._sync_tray_blink()
+        push_started = time.monotonic()
         self._push_unread_to_chat(jid)
-        self.unread_changed.emit()
+        push_ms = (time.monotonic() - push_started) * 1000
         chat = (self._chat_window.get_chat(jid)
                 if self._chat_window is not None else None)
+        mentions_started = time.monotonic()
         if chat is not None:
             chat.mark_mentions_read()
+        mentions_ms = (time.monotonic() - mentions_started) * 1000
+        logger.debug(
+            "READ[reset] jid=%s store_ms=%.1f badge_ms=%.1f push_ms=%.1f "
+            "mentions_ms=%.1f total_ms=%.1f",
+            jid, store_ms, badge_ms, push_ms, mentions_ms,
+            (time.monotonic() - started) * 1000)
 
     def _note_unread_mention(self, jid: str, ref_id: str) -> None:
         """Hand an unread mention to the tab so its ``@`` button can jump."""
@@ -8993,10 +9016,39 @@ class MainWindow(QtWidgets.QMainWindow):
         keys |= set(self.__dict__.get("_muc_self_nicks") or {})
         keys |= set(self.__dict__.get("_known_conferences") or ())
         keys |= set(self.__dict__.get("_bookmarks") or ())
-        for key in (self.__dict__.get("_unread_chats") or {}):
-            if MainWindow._is_conference_jid(self, key):
+        chats = self.__dict__.get("_unread_chats") or {}
+        if not chats:
+            return keys
+        # Build the classification inputs once.  Calling _is_conference_jid
+        # per chat rebuilt these sets for every key and made a read-state
+        # recount quadratic on an account with many unread conversations.
+        known = set(self.__dict__.get("_conference_roster") or ())
+        known |= set(self.__dict__.get("_muc_self_nicks") or {})
+        known |= set(self.__dict__.get("_muc_joined") or ())
+        known |= set(self.__dict__.get("_known_conferences") or ())
+        known |= set(self.__dict__.get("_bookmarks") or ())
+        config = self.__dict__.get("_config")
+        connection = getattr(config, "connection", None)
+        servers = {str(server).lower() for server in
+                   (getattr(connection, "conference_servers", None) or ())}
+        for key in chats:
+            if not key or "/" in key:
+                continue
+            if key in known:
+                keys.add(key)
+                continue
+            if "@" not in key:
+                continue
+            domain = key.rsplit("@", 1)[-1].lower()
+            if domain in servers or domain.startswith(
+                    ("conference.", "muc.", "rooms.")):
                 keys.add(key)
         return keys
+
+    def _roster_jid_set(self) -> set[str]:
+        roster = self.__dict__.get("_roster")
+        return {user.jid for user in
+                (getattr(roster, "_users", None) or ())}
 
     def _unread_stats(self) -> tuple[int, int, int, int, int]:
         """``(messages, contacts, mentions, conferences, events)``.
@@ -9053,14 +9105,18 @@ class MainWindow(QtWidgets.QMainWindow):
             lines.append(tr("digest_events", n=events))
         setter("\n".join(lines))
 
-    def _notification_unread_count(self, jid: str) -> int:
+    def _notification_unread_count(self, jid: str,
+                                   conferences: set[str] | None = None,
+                                   roster_jids: set[str] | None = None) -> int:
         """Unread count that is allowed to notify through the tray."""
         chats = self.__dict__.get("_unread_chats") or {}
         entry = chats.get(jid)
-        if entry is not None and not MainWindow._is_conference_jid(self, jid):
-            roster = self.__dict__.get("_roster")
-            roster_jids = {user.jid for user in
-                           (getattr(roster, "_users", None) or [])}
+        if conferences is None:
+            conferences = MainWindow._conference_chat_keys(self)
+        is_conference = jid in conferences
+        if entry is not None and not is_conference:
+            if roster_jids is None:
+                roster_jids = MainWindow._roster_jid_set(self)
             if roster_jids and jid not in roster_jids:
                 # A key with no visible roster row (an old one-off chat or a
                 # removed contact) must not keep the tray blinking forever:
@@ -9073,13 +9129,13 @@ class MainWindow(QtWidgets.QMainWindow):
             # The roster is normally mirrored from ``_unread_chats``; keep a
             # fallback for tests and for the brief window while a restored row
             # has not been reconciled yet.
+            roster = self.__dict__.get("_roster")
             fallback = next((user for user in
-                             (self.__dict__.get("_roster")._users
-                              if self.__dict__.get("_roster") else [])
+                             (getattr(roster, "_users", None) or ())
                              if user.jid == jid), None)
             if fallback is None:
                 return 0
-        if jid in MainWindow._conference_chat_keys(self):
+        if is_conference:
             config = self.__dict__.get("_config")
             notifications = getattr(config, "notifications", None)
             mode = str(getattr(notifications, "tray_conference",
@@ -9096,7 +9152,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _notification_unread_total(self) -> int:
         chats = self.__dict__.get("_unread_chats") or {}
-        return sum(self._notification_unread_count(jid) for jid in chats)
+        if not chats:
+            return 0
+        conferences = MainWindow._conference_chat_keys(self)
+        roster_jids = MainWindow._roster_jid_set(self)
+        return sum(self._notification_unread_count(
+            jid, conferences, roster_jids) for jid in chats)
 
     def _sync_tray_blink(self):
         """Blink the tray only while logged in and notifying messages exist."""

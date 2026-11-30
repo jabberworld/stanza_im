@@ -2096,9 +2096,13 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
 - Blinking: a smooth 1 s fade when notification unread messages exist (same
   policy as middle-click; ordinary conference messages still show a badge but
   do not blink under the default `mention`). Conference keys use
-  `_conference_chat_keys`; a non-conference unread key with no visible roster
-  row is excluded from `_notification_unread_total` (the counter is kept), so
-  an old one-off chat or removed contact cannot blink forever. It is active **only
+  `_conference_chat_keys`; its inputs are built once per recount and the set
+  is passed into every `_notification_unread_count` call (O(N), not a rebuild
+  per chat), and `_reset_unread` relies on the single
+  `_store_read_state`→`_recount_unread` pass. A non-conference unread key with
+  no visible roster row is excluded from `_notification_unread_total` (the
+  counter is kept), so an old one-off chat or removed contact cannot blink
+  forever. It is active **only
   while logged in** (`MainWindow._sync_tray_blink`, driven by the derived
   `_recount_unread` total, started on `session_started`/`stream_resumed` and on
   new unread, stopped on `disconnected`/`sm_failed` and whenever the total

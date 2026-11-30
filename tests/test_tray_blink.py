@@ -221,3 +221,42 @@ if FAILURES:
     print("FAILURES:", FAILURES)
     sys.exit(1)
 print("All tests passed")
+
+# 8. a large unread set is classified once, not once per chat ----------------
+p = _probe()
+p._unread_chats = {
+    "user%d@example.com" % index: {"unread": 1, "mentions": 0}
+    for index in range(120)
+}
+_calls = []
+_original_conference_keys = MainWindow._conference_chat_keys
+MainWindow._conference_chat_keys = (
+    lambda _self: _calls.append(1) or set())
+try:
+    total = MainWindow._notification_unread_total(p)
+finally:
+    MainWindow._conference_chat_keys = _original_conference_keys
+check("tray total classifies conferences once", len(_calls) == 1)
+check("tray total still sums every visible chat", total == 120)
+
+# 9. resetting a read state recounts exactly once -----------------------------
+p = _probe()
+p._unread_chats = {"a@example.com": {"unread": 3, "mentions": 1}}
+p._chat_window = None
+p._roster = SimpleNamespace(update_user=lambda *_a, **_k: None)
+p._recount_calls = []
+p._recount_unread = MethodType(
+    lambda self: self._recount_calls.append(1), p)
+p._store_read_state = MethodType(
+    lambda self, _jid, _entry: self._recount_unread(), p)
+p._refresh_unread_badge = MethodType(MainWindow._refresh_unread_badge, p)
+p._schedule_unread_save = MethodType(
+    lambda self: None, p)
+p._push_unread_to_chat = MethodType(lambda self, _jid: None, p)
+MainWindow._reset_unread(
+    p, "a@example.com", anchor={"ref": "m1", "ts": "2026-10-27T19:00:00Z",
+                                "sid": "sid-1"})
+check("resetting a read state recounts exactly once",
+      p._recount_calls == [1])
+check("resetting a read state does not emit a second unread signal",
+      p.unread_changed.count == 0)
