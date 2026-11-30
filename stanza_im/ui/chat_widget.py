@@ -4124,7 +4124,14 @@ class ChatWidget(QtWidgets.QWidget):
             unique.append(entry)
         if not unique:
             self._hist_loading = False
-            self._db_exhausted = bool(exhausted)
+            self._db_exhausted = bool(exhausted or entries)
+            logger.info(
+                "PAGE[older] jid=%s empty rows=%d exhausted=%s "
+                "db_exhausted=%s local=%d",
+                self.jid, len(entries or []), bool(exhausted),
+                self._db_exhausted, len(self._history))
+            if self._db_exhausted and self._server_archive_available:
+                QtCore.QTimer.singleShot(0, self.load_more_from_server)
             return
         self._preserve_fraction = self._view.scroll_fraction()
         self._history = unique + self._history
@@ -4415,7 +4422,11 @@ class ChatWidget(QtWidgets.QWidget):
             if self._released:
                 return
             if self.anchor_restore_pending():
+                logger.debug(
+                    "PAGE[older] jid=%s before=%s dropped=anchor-pending",
+                    self.jid, before_ts)
                 self._hist_loading = False
+                self._near_top_pending = True
                 return
             exhausted = not rows
             if rows:
@@ -4423,6 +4434,10 @@ class ChatWidget(QtWidgets.QWidget):
                 exhausted = not (next_before and
                                  await history.older_available_timestamp_async(
                                      self.jid, next_before))
+            logger.debug(
+                "PAGE[older] jid=%s before=%s rows=%d exhausted=%s "
+                "local=%d", self.jid, before_ts, len(rows), exhausted,
+                len(self._history))
             self.prepend_history(rows, exhausted)
         else:
             self._db_exhausted = True

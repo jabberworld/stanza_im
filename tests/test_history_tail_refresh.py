@@ -246,8 +246,26 @@ check("a MAM backfill schedules a tail refresh",
       "schedule_tail_refresh(" in inspect.getsource(
           MainWindow._fetch_server_history))
 
+# A duplicate/empty older page must not leave paging half-open.
+w4 = chat_widget_mod.ChatWidget(
+    "empty-page@conf.example", "Room", chat_themes.ChatThemeFactory(), is_muc=True)
+w4._view = _StubView()
+w4._history = [{"sender": "A", "body": "already loaded",
+                "direction": "incoming",
+                "timestamp": "2026-10-22T10:00:00.000000Z",
+                "message_id": "dup-1", "origin_id": "dup-1",
+                "archive_id": "dup-1"}]
+w4._hist_loading = True
+w4._db_exhausted = False
+w4._server_archive_available = False
+w4.prepend_history([dict(w4._history[0])], exhausted=False)
+check("an empty older page closes local paging",
+      w4._db_exhausted and not w4._hist_loading)
+w4.detach()
+
 cw.detach()
 if FAILURES:
     print("FAILURES:", FAILURES)
     sys.exit(1)
 print("All history tail-refresh tests passed.")
+

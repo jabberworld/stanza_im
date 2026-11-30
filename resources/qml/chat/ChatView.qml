@@ -1830,8 +1830,21 @@ Rectangle {
 
         onContentYChanged: {
             root._updateScrollMetrics()
-            if (root._programmatic || root._pinning)
+            var near = contentY <= 24
+            if (!near) {
+                if (root._nearTopHit && root.debugBottom)
+                    chatBridge.nearLog("reset y=" + contentY
+                        + " programmatic=" + root._programmatic
+                        + " pinning=" + root._pinning)
+                root._nearTopHit = false
+            }
+            if (root._programmatic || root._pinning) {
+                root._lastContentY = contentY
+                if (root.selectionActive)
+                    root.applyVisibleSelection()
+                root.sendVisibleRefs()
                 return
+            }
             var realBottom = root.lastItemReady && root.lastItemBottomPx > 0
                 ? contentY + list.height >= root.lastItemBottomPx - 2
                 : list.contentHeight <= list.height
@@ -1840,12 +1853,13 @@ Rectangle {
             root._lastContentY = contentY
             if (root.selectionActive)
                 root.applyVisibleSelection()
-            var near = contentY <= 24
             if (near && !root._nearTopHit && !root.scrollSuspended) {
+                if (root.debugBottom)
+                    chatBridge.nearLog("fire y=" + contentY
+                        + " programmatic=" + root._programmatic
+                        + " pinning=" + root._pinning)
                 root._nearTopHit = true
                 chatBridge.nearTopReached()
-            } else if (!near) {
-                root._nearTopHit = false
             }
             if (!root.scrollSuspended && !root.anchorRestorePending) {
                 if (realBottom) {

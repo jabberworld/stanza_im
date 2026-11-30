@@ -30,6 +30,7 @@ class ChatQmlBridge(QtCore.QObject):
     anchorVisible = QtCore.pyqtSignal(str)
     viewportSettled = QtCore.pyqtSignal()
     settleDebug = QtCore.pyqtSignal(str)
+    nearDebug = QtCore.pyqtSignal(str)
 
     @QtCore.pyqtSlot(str)
     def openLink(self, url: str) -> None:
@@ -122,6 +123,10 @@ class ChatQmlBridge(QtCore.QObject):
     @QtCore.pyqtSlot(str)
     def settleLog(self, text: str) -> None:
         self.settleDebug.emit(str(text or ""))
+
+    @QtCore.pyqtSlot(str)
+    def nearLog(self, text: str) -> None:
+        self.nearDebug.emit(str(text or ""))
 
     @QtCore.pyqtSlot()
     def settled(self) -> None:

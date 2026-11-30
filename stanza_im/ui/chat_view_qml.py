@@ -105,6 +105,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._unseen_target = ""
         self._unseen_anchor = ""
         self._bottom_emit_pending = False
+        self._frame_probe_armed = False
         self._mention_count = 0
         self._reaction_count = 0
         self.highlight_nick = ""
@@ -116,7 +117,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
         self.setResizeMode(
             QtQuickWidgets.QQuickWidget.ResizeMode.SizeRootObjectToView)
-        self.setClearColor(QtGui.QColor(QtCore.Qt.GlobalColor.transparent))
+        # Never leave the widget transparent over an unpainted (black) backing
+        # store: the QML scene paints its own background, but a failed first
+        # frame must still show the chat surface.
+        self.setClearColor(QtGui.QColor("#ffffff"))
+        try:
+            self.sceneGraphError.connect(self._on_scene_graph_error)
+        except (AttributeError, TypeError):
+            pass
         self.rootContext().setContextProperty("chatModel", self._model)
         self.rootContext().setContextProperty("chatBridge", self._bridge)
         self.setSource(QtCore.QUrl.fromLocalFile(_QML_FILE))
@@ -126,7 +134,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._apply_theme()
         self._apply_view_options()
         self._root.setProperty("viewActive", bool(self.isVisible()))
-        logger.debug("QML[view] created root=%r", self._root)
+        logger.debug(
+            "QML[view] created root=%r platform=%s quick=%s rhi=%s",
+            self._root, os.environ.get("QT_QPA_PLATFORM", ""),
+            os.environ.get("QT_QUICK_BACKEND", ""),
+            os.environ.get("QSG_RHI_BACKEND", ""))
         self.destroyed.connect(
             lambda *_: logger.debug("QML[view] destroyed"))
 
@@ -139,6 +151,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             root.setProperty("viewActive", True)
             QtCore.QTimer.singleShot(
                 0, lambda: self._call("sendVisibleRefsNow"))
+        self._arm_frame_probe()
 
     def hideEvent(self, event) -> None:
         root = getattr(self, "_root", None)
@@ -170,6 +183,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.anchorVisible.connect(self.anchor_visible)
         b.viewportSettled.connect(self.viewport_settled)
         b.settleDebug.connect(self._on_settle_debug)
+        b.nearDebug.connect(self._on_near_debug)
 
     def _apply_theme(self) -> None:
         if self._root is None:
@@ -207,6 +221,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         action_hover = palette.mid().color().name()
         action_fg = palette.text().color().name()
         self._root.setProperty("backgroundColor", bg)
+        self.setClearColor(QtGui.QColor(bg))
         self._root.setProperty("textColor", text)
         self._root.setProperty("mutedColor", muted)
         self._root.setProperty("actionBgColor", action_bg)
@@ -245,6 +260,67 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._root.setProperty("actionDeleteLabel", tr("chat_delete"))
         self._root.setProperty("actionModerateLabel", tr("chat_moderate"))
         self._root.setProperty("actionMenuLabel", tr("chat_menu"))
+
+    def _on_scene_graph_error(self, *args) -> None:
+        message = " ".join(str(arg) for arg in args)
+        logger.warning("QMLSCENE[error] %s", message)
+
+    def _arm_frame_probe(self) -> None:
+        if self._frame_probe_armed or self._root is None:
+            return
+        self._frame_probe_armed = True
+        QtCore.QTimer.singleShot(0, self._prime_frame)
+        QtCore.QTimer.singleShot(450, self._check_first_frame)
+
+    def _prime_frame(self) -> None:
+        """Force the first QQuickWidget frame after the tab becomes visible."""
+        if self._root is None:
+            return
+        try:
+            self.update()
+            self._root.update()
+            # A grab forces the render-control path to produce a frame even
+            # when the initial expose was missed after a long idle period.
+            self.grabFramebuffer()
+        except (AttributeError, RuntimeError):
+            pass
+
+    def _check_first_frame(self) -> None:
+        if (self._root is None or not self.isVisible()
+                or not logger.isEnabledFor(logging.DEBUG)):
+            return
+        try:
+            bg = self._root.property("backgroundColor")
+            bg_color = (bg if isinstance(bg, QtGui.QColor)
+                        else QtGui.QColor(str(bg or "")))
+            image = self.grabFramebuffer()
+        except (AttributeError, RuntimeError, TypeError):
+            return
+        if image is None or image.isNull() or image.width() < 2:
+            logger.warning("QMLPAINT[empty] bg=%r", bg)
+            return
+        points = [
+            (1, 1), (image.width() - 2, 1),
+            (1, image.height() - 2),
+            (image.width() - 2, image.height() - 2),
+            (image.width() // 2, image.height() // 2),
+        ]
+        lightness = [image.pixelColor(x, y).lightness()
+                     for x, y in points if 0 <= x < image.width()
+                     and 0 <= y < image.height()]
+        black = bool(lightness) and max(lightness) <= 2
+        if black and bg_color.lightness() > 30 and self._model.rowCount() > 0:
+            logger.warning(
+                "QMLPAINT[black] bg=%s size=%dx%d rows=%d status=%s "
+                "quick=%s rhi=%s", bg, image.width(), image.height(),
+                self._model.rowCount(), self.status(),
+                os.environ.get("QT_QUICK_BACKEND", ""),
+                os.environ.get("QSG_RHI_BACKEND", ""))
+        else:
+            logger.debug(
+                "QMLPAINT[frame] bg=%s size=%dx%d rows=%d black=%s",
+                bg, image.width(), image.height(),
+                self._model.rowCount(), black)
 
     def _px(self, points: float) -> int:
         """Convert a CSS ``pt`` value to QML pixels, honouring chat zoom."""
@@ -833,6 +909,9 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def _on_settle_debug(self, text: str) -> None:
         logger.debug("QMLSETTLE %s", text)
 
+    def _on_near_debug(self, text: str) -> None:
+        logger.debug("QMLNEAR %s", text)
+
     def _on_scroll_state(self, content_y: float, content_height: float,
                          view_height: float) -> None:
         if self._scroll_suspended or self._anchor_restore_pending:
@@ -1163,6 +1242,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def shutdown(self) -> None:
         self._bottom_emit_pending = False
+        self._frame_probe_armed = False
         self._call("pauseMedia")
 
     def load_theme(self, variant: str = "") -> None:

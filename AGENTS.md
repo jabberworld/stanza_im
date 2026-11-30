@@ -1665,7 +1665,13 @@ render keeps the reports suspended until the anchor watchdog/scroll confirms it.
 `QmlChatView.prepare_anchor_restore()` arms the anchor watchdog, and a missing
 anchor target cancels the suspended state and emits `anchor_scroll_failed`.
 Older-history prepends preserve the first visible **ref** (not a stale index)
-through `preserveAtIndex`, so the reading position does not jump upward.
+through `preserveAtIndex`, so the reading position does not jump upward; the
+near-top gate is re-evaluated even during that programmatic scroll, and a
+duplicate/empty older page marks the local range exhausted instead of leaving
+paging half-open. The QML first frame is primed once after `showEvent` and the
+clear color follows the chat background (never transparent over a black
+backing store); `sceneGraphError`/`QMLPAINT` diagnostics report a failed or
+fully black frame without changing normal rendering.
 Incoming messages no longer force a scroll to the bottom (only the
 user's own outgoing messages do); an incoming message appended while a just
 requested bottom scroll is still pending keeps following it (`_follow_bottom`

@@ -275,6 +275,17 @@ check("the QML preload buffer is bounded to a few screens",
 check("the QML jump button hides as soon as the bottom is reached",
       "visible: (root.unseenCount > 0 || root.scrolledUp)\n"
       "                && !root.atBottom" in chat_qml)
+check("QML near-top rearms after a programmatic scroll",
+      "if (!near) {\n" in chat_qml
+      and "root._nearTopHit = false" in chat_qml
+      and "chatBridge.nearLog" in chat_qml)
+_qml_view_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_view_qml.py"),
+                     encoding="utf-8").read()
+check("the QML view primes and diagnoses its first frame",
+      "QMLPAINT[black]" in _qml_view_src
+      and "sceneGraphError" in _qml_view_src
+      and "_prime_frame" in _qml_view_src
+      and "setClearColor(QtGui.QColor(bg))" in _qml_view_src)
 check("QML skips a self-triggered settle at the real bottom",
       "var atBottom = root.atRealBottom()" in chat_qml
       and 'root._pinBottom("content-height")' in chat_qml
@@ -763,6 +774,28 @@ for _ in range(4):
 prep_new_first = int(prep_root.property("firstVisibleIndex"))
 check("prepending older rows keeps the first visible message",
       prep_anchor and prep_view._model.refAt(prep_new_first) == prep_anchor)
+prep_near = []
+prep_view.near_top.connect(lambda: prep_near.append(True))
+prep_view._call("scrollToIndex", 0, False)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+first_near_count = len(prep_near)
+prep_view.prepend_messages([{
+    "sender": "Bob", "body": "older again %d" % index,
+    "timestamp": "10:00", "direction": "incoming",
+    "message_id": "older-again-%d" % index,
+    "raw_timestamp": "2026-11-22T10:00:%02dZ" % index,
+} for index in range(10)])
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+prep_view._call("scrollToIndex", 0, False)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("near-top fires again after a prepend/preserve",
+      first_near_count >= 1 and len(prep_near) > first_near_count)
 prep_view.shutdown()
 prep_view.deleteLater()
 app.processEvents()
