@@ -279,15 +279,16 @@ check("QML near-top rearms after a programmatic scroll",
       "if (!near) {\n" in chat_qml
       and "root._nearTopHit = false" in chat_qml
       and "chatBridge.nearLog" in chat_qml)
-check("QML wheel up uses the whole ListView range",
+check("QML wheel and scrollbar use the contentHeight range",
       "var contentMaxY" in chat_qml
-      and "? Math.min(contentMaxY, bottomMaxY)" in chat_qml
-      and ": contentMaxY" in chat_qml)
-check("QML wheel ignores a stale last delegate bottom",
-      "var lastReady = root.lastItemReady" in chat_qml
-      and "? root.lastItemBottomPx\n                    : list.contentHeight"
+      and "Math.min(\n                    contentMaxY, oldY - delta)"
       in chat_qml
+      and "bottomMaxY" not in chat_qml.split("WheelHandler", 1)[-1])
+check("QML wheel leaves lastItemBottomPx to bottom detection",
+      "lastItemBottomPx is for atRealBottom" in chat_qml
       and "root.lastItemBottomPx = bottom > 0 ? bottom : 0" in chat_qml)
+check("QML preserve clamps a negative content position",
+      "list.contentY = Math.max(0, list.contentY)" in chat_qml)
 _qml_view_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_view_qml.py"),
                      encoding="utf-8").read()
 check("the QML view primes and diagnoses its first frame",
@@ -793,6 +794,9 @@ for _ in range(4):
 prep_new_first = int(prep_root.property("firstVisibleIndex"))
 check("prepending older rows keeps the first visible message",
       prep_anchor and prep_view._model.refAt(prep_new_first) == prep_anchor)
+prep_list = _find_class(prep_root, "QQuickListView")
+check("prepending does not leave a negative content position",
+      float(prep_list.property("contentY")) >= 0)
 prep_near = []
 prep_view.near_top.connect(lambda: prep_near.append(True))
 prep_view._call("scrollToIndex", 0, False)

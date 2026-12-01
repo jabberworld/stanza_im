@@ -145,11 +145,11 @@ Rectangle {
     function _updateScrollMetrics() {
         var bottom = root._lastItemBottom()
         root.lastItemReady = bottom > 0
-        // Do not carry a stale delegate bottom across a prepend/clear.  The
-        // wheel and the scrollbar must both see "unknown" until the real last
-        // delegate is realised again.
+        // lastItemBottomPx is bottom/read-state information only.  The
+        // scrollbar and the wheel must both follow ListView.contentHeight,
+        // otherwise a prepend can leave them disagreeing about the range.
         root.lastItemBottomPx = bottom > 0 ? bottom : 0
-        var rangeBottom = bottom > 0 ? bottom : list.contentHeight
+        var rangeBottom = list.contentHeight
         var view = Math.max(1, list.height)
         if (rangeBottom > view) {
             root.scrollBarSize = Math.max(0.04,
@@ -364,7 +364,7 @@ Rectangle {
         root._stickBottom = false
         root._followPending = false
         var f = Math.max(0, Math.min(1, Number(fraction) || 0))
-        var bottom = root.lastItemBottomPx || list.contentHeight
+        var bottom = list.contentHeight
         list.contentY = f * Math.max(0, bottom - list.height)
         root._updateScrollMetrics()
     }
@@ -377,13 +377,18 @@ Rectangle {
         root._programmatic = true
         list.forceLayout()
         list.positionViewAtIndex(target, ListView.Beginning)
+        list.contentY = Math.max(0, list.contentY)
         Qt.callLater(function() {
             if (token !== root._preserveToken)
                 return
             list.forceLayout()
             list.positionViewAtIndex(target, ListView.Beginning)
+            list.contentY = Math.max(0, list.contentY)
             root._programmatic = false
             root._updateScrollMetrics()
+            if (root.debugBottom)
+                chatBridge.nearLog("preserve target=" + target
+                    + " y=" + list.contentY + " h=" + list.contentHeight)
             if (root._nearTopHit) {
                 if (root.debugBottom)
                     chatBridge.nearLog("rearm y=" + list.contentY
@@ -412,12 +417,14 @@ Rectangle {
         var token = root._jumpToken
         list.forceLayout()
         list.positionViewAtIndex(i, center ? ListView.Center : ListView.Beginning)
+        list.contentY = Math.max(0, list.contentY)
         Qt.callLater(function() {
             if (token !== root._jumpToken)
                 return
             list.forceLayout()
             list.positionViewAtIndex(
                 i, center ? ListView.Center : ListView.Beginning)
+            list.contentY = Math.max(0, list.contentY)
             root.sendVisibleRefsNow()
         })
     }
@@ -900,22 +907,12 @@ Rectangle {
                     return
                 var delta = event.angleDelta.y * 2.0
                 var contentMaxY = Math.max(0, list.contentHeight - list.height)
-                var lastReady = root.lastItemReady
-                    && root.lastItemBottomPx > 0
-                var bottom = lastReady
-                    ? root.lastItemBottomPx
-                    : list.contentHeight
-                var bottomMaxY = Math.max(0, bottom - list.height)
-                // Upward movement is limited by the whole ListView range, not
-                // by the last delegate.  Those differ after prepends/padding;
-                // using lastItemBottomPx here left the wheel stuck below the
-                // top while the scrollbar could still move.
-                var limit = delta < 0
-                    ? Math.min(contentMaxY, bottomMaxY)
-                    : contentMaxY
                 var oldY = list.contentY
+                // One range for both directions, matching the attached
+                // ScrollBar.  lastItemBottomPx is for atRealBottom/read-state,
+                // never for clamping the wheel.
                 var target = Math.max(0, Math.min(
-                    limit, oldY - delta))
+                    contentMaxY, oldY - delta))
                 list.contentY = target
                 if (delta > 0 && list.contentY <= 1
                         && !root.scrollSuspended && !root._nearTopHit) {
@@ -929,19 +926,18 @@ Rectangle {
                 if (root.debugBottom && delta > 0
                         && Math.abs(target - oldY) < 0.5)
                     chatBridge.wheelLog("stuck-up contentY=" + oldY
-                        + " target=" + target + " limit=" + limit
+                        + " target=" + target + " limit=" + contentMaxY
                         + " contentH=" + list.contentHeight
                         + " lastBottom=" + root.lastItemBottomPx)
                 if (root.debugBottom && delta < 0
                         && Math.abs(target - oldY) < 0.5)
                     chatBridge.wheelLog("stuck-down contentY=" + oldY
-                        + " target=" + target + " limit=" + limit
-                        + " bottomMaxY=" + bottomMaxY
-                        + " lastReady=" + lastReady
+                        + " target=" + target + " limit=" + contentMaxY
                         + " contentH=" + list.contentHeight
                         + " lastBottom=" + root.lastItemBottomPx)
                 if (delta < 0
-                        && (target >= bottomMaxY - 1 || root.atRealBottom())) {
+                        && (target >= contentMaxY - 1
+                            || root.atRealBottom())) {
                     root._bottomUserRequested = true
                     if (!root._bottomHit && !root._pinning) {
                         if (!root.lastItemReady || !root.atRealBottom())
