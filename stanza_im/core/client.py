@@ -1342,6 +1342,7 @@ class JabberClient:
         self._blocked: set[str] = set()
         # XEP-0431: room disco features, keyed by the bare room JID.
         self._muc_room_features: dict[str, set[str]] = {}
+        self._muc_info_fetching: set[str] = set()
         self._moderation_support: dict[str, bool] = {}
         self.send_typing_notifications = send_typing_notifications if send_chatstates else False
         self.send_activity_notifications = send_activity_notifications if send_chatstates else False
@@ -3508,6 +3509,9 @@ class JabberClient:
                     cached["features"] if fresh_features else None)
             if fresh_name and fresh_features:
                 return
+        if room in self._muc_info_fetching:
+            return
+        self._muc_info_fetching.add(room)
         asyncio.get_event_loop().create_task(self._fetch_muc_info(room))
 
     async def list_conference_rooms(self, server: str) -> list[dict]:
@@ -4348,6 +4352,8 @@ class JabberClient:
         except Exception:
             logger.debug("Could not retrieve MUC info for %s",
                          room, exc_info=True)
+        finally:
+            self._muc_info_fetching.discard(str(room).split("/", 1)[0])
 
     def probe_entity(self, jid: str) -> None:
         asyncio.get_event_loop().create_task(self._probe_entity(jid))
