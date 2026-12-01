@@ -718,6 +718,9 @@ class ChatWidget(QtWidgets.QWidget):
         view.divider_passed.connect(self._on_divider_passed)
         view.anchor_visible.connect(self._on_anchor_visible)
         view.viewport_settled.connect(self._on_viewport_settled)
+        preserve_settled = getattr(view, "preserve_settled", None)
+        if preserve_settled is not None:
+            preserve_settled.connect(self._on_history_preserve_settled)
         try:
             view.set_mention_count(self._mention_count)
             view.set_unseen_count(self._unread_count)
@@ -3947,6 +3950,8 @@ class ChatWidget(QtWidgets.QWidget):
         if (not self._initial_load_done or self._hist_loading
                 or self._server_fetching):
             return
+        if self._history_preserve_pending():
+            return
         if self._restore_anchor or self.anchor_restore_pending():
             return
         self._near_top_pending = False
@@ -4401,9 +4406,28 @@ class ChatWidget(QtWidgets.QWidget):
             self._cleared = False
             self._render_all("unblock-after-clear")
 
+    def _history_preserve_pending(self) -> bool:
+        pending = getattr(self._view, "preserve_pending", None)
+        try:
+            return bool(pending()) if callable(pending) else False
+        except (AttributeError, RuntimeError):
+            return False
+
+    def _on_history_preserve_settled(self) -> None:
+        logger.debug("PAGE[older] jid=%s preserve settled", self.jid)
+        if self._released:
+            return
+        QtCore.QTimer.singleShot(0, self.retry_pending_near_top)
+
     def _load_older_batch(self):
         if (not self._initial_load_done or self._hist_loading
                 or self._server_fetching):
+            return
+        if self._history_preserve_pending():
+            # The previous page is still being positioned.  Loading another
+            # page now would read a stale firstVisibleIndex and reset the view
+            # to the top (the floating wheel threshold).
+            self._near_top_pending = True
             return
         if (self.anchor_restore_pending()
                 or getattr(self._view, "_deferred_scroll", None) is not None):
@@ -4652,6 +4676,9 @@ class ChatWidget(QtWidgets.QWidget):
                 or self._server_fetching):
             if self._hist_loading or self._server_fetching:
                 self._near_top_pending = True
+            return
+        if self._history_preserve_pending():
+            self._near_top_pending = True
             return
         if self._restore_anchor or self.anchor_restore_pending():
             self._near_top_pending = True

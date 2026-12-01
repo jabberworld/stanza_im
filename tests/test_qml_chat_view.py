@@ -797,6 +797,8 @@ check("prepending older rows keeps the first visible message",
 prep_list = _find_class(prep_root, "QQuickListView")
 check("prepending does not leave a negative content position",
       float(prep_list.property("contentY")) >= 0)
+check("a prepend preserve reports that it settled",
+      not prep_view.preserve_pending())
 prep_near = []
 prep_view.near_top.connect(lambda: prep_near.append(True))
 prep_view._call("scrollToIndex", 0, False)

@@ -85,6 +85,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     divider_passed = QtCore.pyqtSignal()
     anchor_visible = QtCore.pyqtSignal(str)
     viewport_settled = QtCore.pyqtSignal()
+    preserve_settled = QtCore.pyqtSignal()
 
     def __init__(self, theme: ChatThemeFactory | None = None, parent=None):
         super().__init__(parent)
@@ -106,6 +107,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._unseen_anchor = ""
         self._bottom_emit_pending = False
         self._frame_probe_armed = False
+        self._preserve_pending = False
         self._mention_count = 0
         self._reaction_count = 0
         self.highlight_nick = ""
@@ -185,6 +187,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.settleDebug.connect(self._on_settle_debug)
         b.nearDebug.connect(self._on_near_debug)
         b.wheelDebug.connect(self._on_wheel_debug)
+        b.preserveSettled.connect(self._on_preserve_settled)
 
     def _apply_theme(self) -> None:
         if self._root is None:
@@ -597,6 +600,13 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         first = 0
         anchor_ref = ""
         if keep_position:
+            # Prefer the first ref the view actually reported.  A deferred
+            # preserve from a previous page can leave firstVisibleIndex stale;
+            # using that index here moved the next page back to the top.
+            for ref in self._visible_refs:
+                if ref and self._model.find_index(ref) >= 0:
+                    anchor_ref = ref
+                    break
             if self._root is not None:
                 try:
                     first = int(self._root.property("firstVisibleIndex") or 0)
@@ -604,10 +614,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                     first = 0
             if first < 0:
                 first = 0
-            row_count = self._model.rowCount()
-            if row_count:
-                anchor_ref = self._model.refAt(
-                    min(first, row_count - 1))
+            if not anchor_ref:
+                row_count = self._model.rowCount()
+                if row_count:
+                    anchor_ref = self._model.refAt(
+                        min(first, row_count - 1))
+            self._preserve_pending = True
         self._model.prepend(rows)
         if keep_position:
             index = self._model.find_index(anchor_ref) if anchor_ref else -1
@@ -915,6 +927,16 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def _on_wheel_debug(self, text: str) -> None:
         logger.debug("QMLWHEEL %s", text)
+
+    def _on_preserve_settled(self) -> None:
+        if not self._preserve_pending:
+            return
+        self._preserve_pending = False
+        logger.debug("QMLPRESERVE[settled]")
+        self.preserve_settled.emit()
+
+    def preserve_pending(self) -> bool:
+        return bool(self._preserve_pending)
 
     def _on_scroll_state(self, content_y: float, content_height: float,
                          view_height: float) -> None:
@@ -1247,6 +1269,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def shutdown(self) -> None:
         self._bottom_emit_pending = False
         self._frame_probe_armed = False
+        self._preserve_pending = False
         self._call("pauseMedia")
 
     def load_theme(self, variant: str = "") -> None:

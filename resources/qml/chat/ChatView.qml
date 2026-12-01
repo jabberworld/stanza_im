@@ -344,6 +344,7 @@ Rectangle {
                 || root.bottomLocked)
             return
         root._preserveToken += 1
+        chatBridge.preserveDone()
         root._jumpToken += 1
         root._stickBottom = true
         root._bottomUserRequested = true
@@ -361,6 +362,7 @@ Rectangle {
 
     function scrollToFraction(fraction) {
         root._preserveToken += 1
+        chatBridge.preserveDone()
         root._stickBottom = false
         root._followPending = false
         var f = Math.max(0, Math.min(1, Number(fraction) || 0))
@@ -396,6 +398,7 @@ Rectangle {
                 root._nearTopHit = false
             }
             root.sendVisibleRefsNow()
+            chatBridge.preserveDone()
         })
     }
 
@@ -405,6 +408,7 @@ Rectangle {
 
     function scrollToIndex(index, center) {
         root._preserveToken += 1
+        chatBridge.preserveDone()
         root._jumpToken += 1
         root._stickBottom = false
         var i = Number(index)
