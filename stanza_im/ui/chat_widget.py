@@ -631,6 +631,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._anchor_restore_queued = False
         self._anchor_page_running = False
         self._anchor_watchdog_ticks = 0
+        self._anchor_fallback_attempted = False
         self._near_top_pending = False
         self._unread_boundary: dict = {}
         self._unread_marker_shown = False
@@ -3298,6 +3299,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._tail_refresh_on_focus = False
         self._initial_load_done = True
         self._user_scrolled_up = False
+        self._anchor_fallback_attempted = False
         self._window_size = max(50, int(window_size))
         self._db_exhausted = bool(exhausted)
         self._server_exhausted = False
@@ -3529,6 +3531,7 @@ class ChatWidget(QtWidgets.QWidget):
     def _on_anchor_visible(self, _ref: str = "") -> None:
         """A restored anchor is now actually in the viewport."""
         logger.debug("ANCHOR[visible] jid=%s ref=%r", self.jid, _ref)
+        self._anchor_fallback_attempted = False
         self._clear_anchor_restore()
         try:
             self.anchor_settled.emit(self.jid)
@@ -3804,6 +3807,7 @@ class ChatWidget(QtWidgets.QWidget):
         conversation is resumed from the anchor.
         """
         anchor = dict(anchor or {})
+        self._anchor_fallback_attempted = False
         self._restore_anchor = (anchor if (anchor.get("ref")
                                            or anchor.get("ts")) else {})
 
@@ -3981,6 +3985,13 @@ class ChatWidget(QtWidgets.QWidget):
         """
         if self._released or not self._unread_boundary:
             return
+        if self._anchor_fallback_attempted:
+            logger.debug("ANCHOR[fallback-skip] jid=%s already attempted",
+                         self.jid)
+            self._clear_anchor_restore()
+            self._release_anchor_view()
+            return
+        self._anchor_fallback_attempted = True
         logger.info("ANCHOR[fallback] jid=%s first unread", self.jid)
         self._clear_anchor_restore()
         self._finish_unread_resolve(None, fallback_unread=True)
@@ -4607,8 +4618,11 @@ class ChatWidget(QtWidgets.QWidget):
             # An anchor restore must never flash a message: the animation
             # covers links inside the following message for 1.6 s.  Only an
             # explicit reply/jump (fallback_unread False) keeps its highlight.
+            # A fallback scroll is terminal: it must not emit the same
+            # anchor_scroll_failed again if its target is also unavailable
+            # (that used to recurse until RecursionError/abort).
             self._scroll_to_entry(entry, pin=pin,
-                                  anchor_restore=bool(fallback_unread),
+                                  anchor_restore=False,
                                   highlight=not fallback_unread)
         # The automatic read-anchor resume has finished (including its
         # fallback); let the owner reconcile the visible unread block now.

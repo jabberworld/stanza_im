@@ -801,6 +801,9 @@ check("a failed anchor restore opens at the first unread message",
       w._view.scrolled == ["m-4"])
 check("a failed anchor restore does not jump to the end",
       w._view.bottom_scrolls == 0)
+w._on_anchor_scroll_failed()
+check("a repeated anchor failure does not recurse into another fallback",
+      w._view.scrolled == ["m-4"])
 check("the anchor-failure fallback is wired to the widget",
       "view.anchor_scroll_failed.connect(self._on_anchor_scroll_failed)"
       in _create_view)

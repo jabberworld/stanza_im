@@ -241,12 +241,20 @@ Rectangle {
             return
         }
         var needed = item.y + item.height
-        var base = Math.max(0, list.contentHeight - root._bottomPad)
-        var extra = Math.max(0, needed - base)
-        if (Math.abs(root._bottomPad - extra) > 0.5) {
+        // The first pad estimate is based on the old contentHeight; changing
+        // it can make ListView re-estimate the unrendered rows.  Converge a
+        // few times instead of leaving a large blank footer below the last
+        // message (which also leaves the scrollbar in the middle).
+        var padPass = 0
+        while (padPass < 4) {
+            var base = Math.max(0, list.contentHeight - root._bottomPad)
+            var extra = Math.max(0, needed - base)
+            if (Math.abs(root._bottomPad - extra) <= 0.5)
+                break
             if (root.debugBottom)
                 chatBridge.settleLog("pad token=" + token
-                    + " attempt=" + attempt + " h=" + list.contentHeight
+                    + " attempt=" + attempt + " pass=" + padPass
+                    + " h=" + list.contentHeight
                     + " pad=" + root._bottomPad + " base=" + base
                     + " needed=" + needed + " extra=" + extra)
             root._padChanging = true
@@ -254,6 +262,7 @@ Rectangle {
             list.forceLayout()
             item = root._lastDelegate() || item
             needed = item.y + item.height
+            padPass++
         }
         var maxY = Math.max(0, list.contentHeight - list.height)
         var target = Math.max(0, Math.min(maxY, needed - list.height))
@@ -373,6 +382,12 @@ Rectangle {
             list.positionViewAtIndex(target, ListView.Beginning)
             root._programmatic = false
             root._updateScrollMetrics()
+            if (root._nearTopHit && list.contentY > 24) {
+                if (root.debugBottom)
+                    chatBridge.nearLog("rearm y=" + list.contentY
+                        + " after preserve")
+                root._nearTopHit = false
+            }
             root.sendVisibleRefsNow()
         })
     }
@@ -842,8 +857,10 @@ Rectangle {
         anchors.margins: 2
         anchors.rightMargin: 14
         clip: true
-        cacheBuffer: Math.max(1200, Math.min(
-            2000, Math.round(list.height * 1.5)))
+        cacheBuffer: list.count <= 120
+            ? 10000
+            : Math.max(1200, Math.min(
+                2000, Math.round(list.height * 1.5)))
         reuseItems: false
         interactive: false
         model: chatModel
@@ -1820,6 +1837,14 @@ Rectangle {
             root.sendVisibleRefs()
         }
         onCountChanged: {
+            if (list.count <= 0) {
+                root._bottomPad = 0
+                root._pinning = false
+                root._padChanging = false
+                root._followPending = false
+                root._lastContentY = 0
+                root._nearTopHit = false
+            }
             root._updateScrollMetrics()
             if (root._stickBottom)
                 Qt.callLater(function() { root._pinBottom("count") })
@@ -1830,21 +1855,8 @@ Rectangle {
 
         onContentYChanged: {
             root._updateScrollMetrics()
-            var near = contentY <= 24
-            if (!near) {
-                if (root._nearTopHit && root.debugBottom)
-                    chatBridge.nearLog("reset y=" + contentY
-                        + " programmatic=" + root._programmatic
-                        + " pinning=" + root._pinning)
-                root._nearTopHit = false
-            }
-            if (root._programmatic || root._pinning) {
-                root._lastContentY = contentY
-                if (root.selectionActive)
-                    root.applyVisibleSelection()
-                root.sendVisibleRefs()
+            if (root._programmatic || root._pinning)
                 return
-            }
             var realBottom = root.lastItemReady && root.lastItemBottomPx > 0
                 ? contentY + list.height >= root.lastItemBottomPx - 2
                 : list.contentHeight <= list.height
@@ -1853,6 +1865,7 @@ Rectangle {
             root._lastContentY = contentY
             if (root.selectionActive)
                 root.applyVisibleSelection()
+            var near = contentY <= 24
             if (near && !root._nearTopHit && !root.scrollSuspended) {
                 if (root.debugBottom)
                     chatBridge.nearLog("fire y=" + contentY
@@ -1860,6 +1873,12 @@ Rectangle {
                         + " pinning=" + root._pinning)
                 root._nearTopHit = true
                 chatBridge.nearTopReached()
+            } else if (!near) {
+                if (root._nearTopHit && root.debugBottom)
+                    chatBridge.nearLog("reset y=" + contentY
+                        + " programmatic=" + root._programmatic
+                        + " pinning=" + root._pinning)
+                root._nearTopHit = false
             }
             if (!root.scrollSuspended && !root.anchorRestorePending) {
                 if (realBottom) {

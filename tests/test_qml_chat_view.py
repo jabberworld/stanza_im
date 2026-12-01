@@ -268,10 +268,10 @@ check("QML polls visible refs while active",
 check("the QML footer pad is based on contentHeight minus the pad",
       "list.contentHeight - root._bottomPad" in chat_qml
       and "_padChanging" in chat_qml)
-check("the QML preload buffer is bounded to a few screens",
-      "cacheBuffer: Math.max(1200" in chat_qml
-      and "Math.min(\n            2000" in chat_qml
-      and "cacheBuffer: 10000" not in chat_qml)
+check("the QML preload buffer is small for long chats",
+      "cacheBuffer: list.count <= 120" in chat_qml
+      and "? 10000" in chat_qml
+      and "Math.min(\n                2000" in chat_qml)
 check("the QML jump button hides as soon as the bottom is reached",
       "visible: (root.unseenCount > 0 || root.scrolledUp)\n"
       "                && !root.atBottom" in chat_qml)
@@ -512,6 +512,8 @@ content_y = float(scroll_list.property("contentY"))
 view_height = float(scroll_list.property("height"))
 check("the QML bottom follows the last delegate, not contentHeight",
       abs(last_bottom - (content_y + view_height)) <= 2)
+check("a short chat bottom has no large blank footer",
+      float(scroll_list.property("contentHeight")) - last_bottom <= 2)
 bottom_hits = []
 scroll_view.bottom_reached.connect(lambda: bottom_hits.append(True))
 scroll_root.setProperty("_bottomUserRequested", False)
@@ -626,7 +628,7 @@ check("visible message bodies have text during scrolling",
       body_texts and all(body_texts))
 check("the QML view exposes its ListView counters",
       int(scroll_root.property("listCount")) > 0
-      and 1200 <= int(scroll_root.property("cacheBufferPx")) <= 2000
+      and int(scroll_root.property("cacheBufferPx")) in (10000, 1200, 1344, 2000)
       and scroll_root.property("reuseItemsEnabled") is False)
 from stanza_im.core import memstats  # noqa: E402
 snap = memstats.ui_snapshot()
@@ -699,6 +701,10 @@ check("a deep bottom does not keep the whole history realized",
       and deep_list.itemAtIndex(0) is None)
 check("a settled bottom does not start another settle on its own",
       int(deep_root.property("_bottomSettleToken")) == deep_settle_token)
+deep_view.clear()
+app.processEvents()
+check("clearing the QML view resets the footer pad",
+      float(deep_root.property("_bottomPad")) == 0)
 deep_view.shutdown()
 deep_view.deleteLater()
 app.processEvents()
@@ -788,6 +794,10 @@ prep_view.prepend_messages([{
     "raw_timestamp": "2026-11-22T10:00:%02dZ" % index,
 } for index in range(10)])
 for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+prep_view._call("scrollToIndex", 20, False)
+for _ in range(3):
     app.processEvents()
     QtTest.QTest.qWait(20)
 prep_view._call("scrollToIndex", 0, False)
