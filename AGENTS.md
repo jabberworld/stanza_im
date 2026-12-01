@@ -1657,9 +1657,10 @@ pin after an active `_settleBottom`, so a live message in a focused tab keeps
 following the bottom. A wheel or scrollbar held at the real bottom reports it
 once: a repeated tick does not reset `_bottomHit` or re-run the bottom/read
 work. Wheel-up is bounded by the whole ListView content range (not
-`lastItemBottomPx`), while wheel-down stops at the last delegate, so a long
-loaded history cannot leave the wheel stuck below the top while the scrollbar
-still moves. The view defers `bottom_reached` by one event-loop turn and coalesces it,
+`lastItemBottomPx`), while wheel-down uses the last delegate only when
+`lastItemReady` is true; otherwise it falls back to `contentHeight`. A stale
+delegate bottom cannot survive a prepend/clear, so the wheel and the scrollbar
+cannot disagree. The view defers `bottom_reached` by one event-loop turn and coalesces it,
 so the last-message frame paints before the MainWindow read-state/digest/tray/
 MDS work; `_reset_unread` returns early when the counters are already zero and
 the read anchor is unchanged. A 250 ms `visiblePoll` timer sends the visible refs while

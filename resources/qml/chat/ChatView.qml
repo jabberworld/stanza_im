@@ -145,8 +145,10 @@ Rectangle {
     function _updateScrollMetrics() {
         var bottom = root._lastItemBottom()
         root.lastItemReady = bottom > 0
-        if (bottom > 0)
-            root.lastItemBottomPx = bottom
+        // Do not carry a stale delegate bottom across a prepend/clear.  The
+        // wheel and the scrollbar must both see "unknown" until the real last
+        // delegate is realised again.
+        root.lastItemBottomPx = bottom > 0 ? bottom : 0
         var rangeBottom = bottom > 0 ? bottom : list.contentHeight
         var view = Math.max(1, list.height)
         if (rangeBottom > view) {
@@ -898,7 +900,11 @@ Rectangle {
                     return
                 var delta = event.angleDelta.y * 2.0
                 var contentMaxY = Math.max(0, list.contentHeight - list.height)
-                var bottom = root.lastItemBottomPx || list.contentHeight
+                var lastReady = root.lastItemReady
+                    && root.lastItemBottomPx > 0
+                var bottom = lastReady
+                    ? root.lastItemBottomPx
+                    : list.contentHeight
                 var bottomMaxY = Math.max(0, bottom - list.height)
                 // Upward movement is limited by the whole ListView range, not
                 // by the last delegate.  Those differ after prepends/padding;
@@ -922,8 +928,16 @@ Rectangle {
                 }
                 if (root.debugBottom && delta > 0
                         && Math.abs(target - oldY) < 0.5)
-                    chatBridge.wheelLog("stuck contentY=" + oldY
+                    chatBridge.wheelLog("stuck-up contentY=" + oldY
                         + " target=" + target + " limit=" + limit
+                        + " contentH=" + list.contentHeight
+                        + " lastBottom=" + root.lastItemBottomPx)
+                if (root.debugBottom && delta < 0
+                        && Math.abs(target - oldY) < 0.5)
+                    chatBridge.wheelLog("stuck-down contentY=" + oldY
+                        + " target=" + target + " limit=" + limit
+                        + " bottomMaxY=" + bottomMaxY
+                        + " lastReady=" + lastReady
                         + " contentH=" + list.contentHeight
                         + " lastBottom=" + root.lastItemBottomPx)
                 if (delta < 0

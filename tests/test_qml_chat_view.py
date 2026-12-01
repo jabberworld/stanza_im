@@ -283,6 +283,11 @@ check("QML wheel up uses the whole ListView range",
       "var contentMaxY" in chat_qml
       and "? Math.min(contentMaxY, bottomMaxY)" in chat_qml
       and ": contentMaxY" in chat_qml)
+check("QML wheel ignores a stale last delegate bottom",
+      "var lastReady = root.lastItemReady" in chat_qml
+      and "? root.lastItemBottomPx\n                    : list.contentHeight"
+      in chat_qml
+      and "root.lastItemBottomPx = bottom > 0 ? bottom : 0" in chat_qml)
 _qml_view_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_view_qml.py"),
                      encoding="utf-8").read()
 check("the QML view primes and diagnoses its first frame",
@@ -710,7 +715,9 @@ check("a settled bottom does not start another settle on its own",
 deep_view.clear()
 app.processEvents()
 check("clearing the QML view resets the footer pad",
-      float(deep_root.property("_bottomPad")) == 0)
+      float(deep_root.property("_bottomPad")) == 0
+      and float(deep_root.property("lastItemBottomPx")) == 0
+      and deep_root.property("lastItemReady") is False)
 deep_view.shutdown()
 deep_view.deleteLater()
 app.processEvents()
