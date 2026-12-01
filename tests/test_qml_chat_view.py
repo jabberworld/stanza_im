@@ -279,6 +279,10 @@ check("QML near-top rearms after a programmatic scroll",
       "if (!near) {\n" in chat_qml
       and "root._nearTopHit = false" in chat_qml
       and "chatBridge.nearLog" in chat_qml)
+check("QML wheel up uses the whole ListView range",
+      "var contentMaxY" in chat_qml
+      and "? Math.min(contentMaxY, bottomMaxY)" in chat_qml
+      and ": contentMaxY" in chat_qml)
 _qml_view_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_view_qml.py"),
                      encoding="utf-8").read()
 check("the QML view primes and diagnoses its first frame",
@@ -286,6 +290,8 @@ check("the QML view primes and diagnoses its first frame",
       and "sceneGraphError" in _qml_view_src
       and "_prime_frame" in _qml_view_src
       and "setClearColor(QtGui.QColor(bg))" in _qml_view_src)
+check("the QML view reports a stuck wheel move",
+      "QMLWHEEL" in _qml_view_src and "wheelDebug" in _qml_view_src)
 check("QML skips a self-triggered settle at the real bottom",
       "var atBottom = root.atRealBottom()" in chat_qml
       and 'root._pinBottom("content-height")' in chat_qml

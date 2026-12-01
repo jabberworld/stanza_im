@@ -184,6 +184,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.viewportSettled.connect(self.viewport_settled)
         b.settleDebug.connect(self._on_settle_debug)
         b.nearDebug.connect(self._on_near_debug)
+        b.wheelDebug.connect(self._on_wheel_debug)
 
     def _apply_theme(self) -> None:
         if self._root is None:
@@ -911,6 +912,9 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def _on_near_debug(self, text: str) -> None:
         logger.debug("QMLNEAR %s", text)
+
+    def _on_wheel_debug(self, text: str) -> None:
+        logger.debug("QMLWHEEL %s", text)
 
     def _on_scroll_state(self, content_y: float, content_height: float,
                          view_height: float) -> None:

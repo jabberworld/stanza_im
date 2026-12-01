@@ -382,7 +382,7 @@ Rectangle {
             list.positionViewAtIndex(target, ListView.Beginning)
             root._programmatic = false
             root._updateScrollMetrics()
-            if (root._nearTopHit && list.contentY > 24) {
+            if (root._nearTopHit) {
                 if (root.debugBottom)
                     chatBridge.nearLog("rearm y=" + list.contentY
                         + " after preserve")
@@ -897,13 +897,37 @@ Rectangle {
                 if (!event.angleDelta.y)
                     return
                 var delta = event.angleDelta.y * 2.0
+                var contentMaxY = Math.max(0, list.contentHeight - list.height)
                 var bottom = root.lastItemBottomPx || list.contentHeight
-                var maxY = Math.max(0, bottom - list.height)
+                var bottomMaxY = Math.max(0, bottom - list.height)
+                // Upward movement is limited by the whole ListView range, not
+                // by the last delegate.  Those differ after prepends/padding;
+                // using lastItemBottomPx here left the wheel stuck below the
+                // top while the scrollbar could still move.
+                var limit = delta < 0
+                    ? Math.min(contentMaxY, bottomMaxY)
+                    : contentMaxY
+                var oldY = list.contentY
                 var target = Math.max(0, Math.min(
-                    maxY, list.contentY - delta))
+                    limit, oldY - delta))
                 list.contentY = target
+                if (delta > 0 && list.contentY <= 1
+                        && !root.scrollSuspended && !root._nearTopHit) {
+                    if (root.debugBottom)
+                        chatBridge.wheelLog("near-at-top contentY="
+                            + list.contentY + " contentH="
+                            + list.contentHeight)
+                    root._nearTopHit = true
+                    chatBridge.nearTopReached()
+                }
+                if (root.debugBottom && delta > 0
+                        && Math.abs(target - oldY) < 0.5)
+                    chatBridge.wheelLog("stuck contentY=" + oldY
+                        + " target=" + target + " limit=" + limit
+                        + " contentH=" + list.contentHeight
+                        + " lastBottom=" + root.lastItemBottomPx)
                 if (delta < 0
-                        && (target >= maxY - 1 || root.atRealBottom())) {
+                        && (target >= bottomMaxY - 1 || root.atRealBottom())) {
                     root._bottomUserRequested = true
                     if (!root._bottomHit && !root._pinning) {
                         if (!root.lastItemReady || !root.atRealBottom())
