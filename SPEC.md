@@ -46,6 +46,7 @@ stanza_im/
 │   ├── history.py      — SQLite chat-history access (day/summary + async wrappers)
 │   ├── chat_render_cache.py — persistent prepared chat HTML (100 chats / 64 MiB)
 │   ├── known_contacts.py — persisted JID → name/groups/conference registry
+│   ├── muc_info.py     — cached MUC disco name (2 d) + features (1 d)
 │   ├── omemo_aliases.py — XEP-0384 device-name aliases (private PEP node)
 │   ├── notification_priorities.py — per-contact priority (private PEP node)
 │   ├── private_pep.py  — raw private-PEP publish helper (XML publish-options)
@@ -352,6 +353,7 @@ human-readable display name is set separately with `setApplicationDisplayName`.
 | Account MAM cursor | `$XDG_DATA_HOME/stanza-im/<jid>/sync_state.json` (0600) |
 | Roster cache | `$XDG_DATA_HOME/stanza-im/<jid>/roster/<account>.json` |
 | Known contacts | `$XDG_DATA_HOME/stanza-im/<jid>/known_contacts.json` |
+| MUC name/features | `$XDG_DATA_HOME/stanza-im/<jid>/muc_info.json` (name 2 days, features 1 day) |
 | Notification priorities | `$XDG_DATA_HOME/stanza-im/<jid>/notification_priorities.json` |
 | Classified transports | `$XDG_DATA_HOME/stanza-im/<jid>/transports.json` |
 | Explicitly added servers | `$XDG_DATA_HOME/stanza-im/<jid>/servers.json` |
@@ -1979,7 +1981,8 @@ name is set) is ignored, and `client.save_bookmark` omits that name element.
 `MainWindow._muc_display_name` resolves the name and
 `_apply_muc_name` updates the tab title and roster row; the setting and
 bookmark changes apply live (the Preferences combo has an info icon with this
-order).
+order). `core/muc_info.py` caches the disco name for 2 days and the feature set
+for 1 day, so a normal join does not query `disco#info` on every start.
 
 ### 11.7.1 Hats (XEP-0317, `include/hats.py` + `ui/hats_dialog.py`)
 
@@ -2508,6 +2511,9 @@ Registers XEP plugins (conditionally where noted):
   outgoing "Me" row.
 - Non-`chat`/`normal` forwards (e.g. groupchat) are ignored, and nothing is
   ever re-forwarded/acknowledged in response to a carbon.
+A conference private-message carbon keeps its `room/nick` key: received
+copies are emitted as `muc_private_message` and sent copies as
+`muc_private_carbon_sent`, so they never appear in the room's public chat.
 
 ### 14.3 Message Displayed Synchronization (XEP-0490)
 

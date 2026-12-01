@@ -192,8 +192,8 @@ def set_active(jid: str) -> None:
     another (the pool is keyed by the *contact* JID).
     """
     from stanza_im.core import (
-        history, known_contacts, notification_priorities, roster_cache,
-        servers, sync_state, transports, unread_state)
+        history, known_contacts, muc_info, notification_priorities,
+        roster_cache, servers, sync_state, transports, unread_state)
     history.set_profile(jid)
     roster_cache.set_profile(jid)
     unread_state.set_profile(jid)
@@ -201,5 +201,6 @@ def set_active(jid: str) -> None:
     notification_priorities.set_profile(jid)
     transports.set_profile(jid)
     servers.set_profile(jid)
+    muc_info.set_profile(jid)
     sync_state.set_profile(jid)
     history.close_all()

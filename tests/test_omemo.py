@@ -614,9 +614,12 @@ _mw_src = open(os.path.join(
 check("the OMEMO entry follows the subscription menu",
       _mw_src.index('self._menu_icon("shield.svg"), tr("omemo_manage")')
       > _mw_src.index("_build_subscription_menu(menu"))
-check("peer OMEMO support falls back to the device list",
+check("peer OMEMO support uses the cached device list",
       "def _check_peer_omemo" in _mw_src
-      and "refresh_device_lists([bare], force=True)" in _mw_src)
+      and "refresh_device_lists([bare], force=False)" in _mw_src)
+check("OMEMO device probes require an open chat",
+      "chat = self._chat_window.get_chat(bare)" in _mw_src
+      and "bare not in probed" in _mw_src)
 check("encrypted messages auto-enable OMEMO",
       "self._maybe_auto_enable_omemo(bare_jid)" in _mw_src)
 

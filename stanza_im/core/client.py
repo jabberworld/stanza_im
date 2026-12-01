@@ -3485,8 +3485,29 @@ class JabberClient:
             room, [("", subject or gi.subject)])
         self.emit("muc_subject_changed", room, list(subjects))
 
-    def get_muc_info(self, room: str) -> None:
-        """Request the advertised room name through XEP-0030."""
+    def get_muc_info(self, room: str, force: bool = False) -> None:
+        """Publish a cached room name/features, refreshing only when stale.
+
+        The name is reused for two days; the advertised features are refreshed
+        daily because they gate MAM, voice, OMEMO and moderation.
+        """
+        room = str(room or "").split("/", 1)[0].strip()
+        if not room:
+            return
+        from stanza_im.core import muc_info
+        cached = muc_info.get(room)
+        if cached and not force:
+            fresh_name = muc_info.name_fresh(cached)
+            fresh_features = muc_info.features_fresh(cached)
+            if fresh_features:
+                self._muc_room_features[room] = set(cached["features"])
+            if fresh_name or fresh_features:
+                self.emit(
+                    "muc_info_received", room,
+                    cached["name"] if fresh_name else "",
+                    cached["features"] if fresh_features else None)
+            if fresh_name and fresh_features:
+                return
         asyncio.get_event_loop().create_task(self._fetch_muc_info(room))
 
     async def list_conference_rooms(self, server: str) -> list[dict]:
@@ -4316,9 +4337,13 @@ class JabberClient:
             features = {str(el.get("var") or "")
                         for el in iq.xml.iter()
                         if str(el.tag).endswith("feature")}
-            self._muc_room_features[str(room).split("/", 1)[0]] = features
-            if name:
-                logger.info("MUC room name received for %s: %s", room, name)
+            room = str(room).split("/", 1)[0]
+            self._muc_room_features[room] = features
+            from stanza_im.core import muc_info
+            changed = muc_info.update(room, name=name, features=features)
+            if changed:
+                logger.debug("MUC room info updated for %s: name=%r features=%d",
+                             room, name, len(features))
             self.emit("muc_info_received", room, name, features)
         except Exception:
             logger.debug("Could not retrieve MUC info for %s",
@@ -7275,6 +7300,18 @@ class JabberClient:
             self._message_fields(inner)
         markup = message_markup(inner)
         server_sid = _stanza_id(inner, self.jid_str)
+        pm = self._muc_pm_target(frm, inner)
+        if pm is not None:
+            room, nick = pm
+            pm_key = f"{room}/{nick}"
+            if server_sid:
+                self._mds_track(pm_key, inner, server_sid)
+            self.emit("muc_private_message", room, nick, body, ts,
+                      unstyled, stable_id, frm, reply_to, reply_id,
+                      media=media, encrypted=self._omemo_flag(inner),
+                      markup=markup, urgency=_shim_urgency(inner),
+                      stanza_id=server_sid, quick_response=quick)
+            return
         if server_sid:
             self._mds_track(frm.split("/")[0], inner, server_sid)
         self.emit("message_received", frm, body, ts, unstyled,
@@ -7295,6 +7332,34 @@ class JabberClient:
             return
         body = str(inner["body"])
         target = str(inner["to"] or "")
+        pm = self._muc_pm_target(target, inner)
+        if pm is not None:
+            room, nick = pm
+            if not body and not message_media(inner):
+                return
+            retract_ref = _retract_reference(inner)
+            if retract_ref:
+                self.emit("message_retracted_own", f"{room}/{nick}",
+                          retract_ref)
+                return
+            unstyled, ts, reply_to, reply_id, stable_id = \
+                self._message_fields(inner)
+            replace_ref = _replace_reference(inner)
+            if replace_ref:
+                self.emit("message_corrected", f"{room}/{nick}", replace_ref,
+                          body, ts, unstyled, stable_id, reply_to, reply_id,
+                          media=message_media(inner),
+                          markup=message_markup(inner),
+                          direction="outgoing")
+                return
+            server_sid = _stanza_id(inner, self.jid_str)
+            if server_sid:
+                self._mds_track(f"{room}/{nick}", inner, server_sid)
+            self.emit("muc_private_carbon_sent", room, nick, body, ts,
+                      stable_id, reply_to, reply_id,
+                      media=message_media(inner),
+                      markup=message_markup(inner), stanza_id=server_sid)
+            return
         bare = target.split("/")[0] if "/" in target else target
         if not bare:
             return
@@ -7428,6 +7493,24 @@ class JabberClient:
                   media=media, encrypted=self._omemo_flag(msg), markup=markup,
                   urgency=_shim_urgency(msg), stanza_id=server_sid,
                   quick_response=quick, msg_id=msg_id)
+
+    def _muc_pm_target(self, jid: str, msg=None) -> tuple[str, str] | None:
+        """Return ``(room, nick)`` for a MUC private-message address.
+
+        A direct PM is addressed as ``room/nick``; a non-anonymous room may
+        relay it from the occupant's real JID, in which case the MUC user
+        extension is the fallback signal.
+        """
+        text = str(jid or "")
+        if "/" in text:
+            room, nick = text.split("/", 1)
+            if (nick and room
+                    and (room in self.groupchats
+                         or room in self._known_rooms)):
+                return room, nick
+        if msg is not None:
+            return self._room_pm_occupant(text, msg)
+        return None
 
     def _room_pm_occupant(self, frm: str, msg) -> tuple[str, str] | None:
         """Occupant ``(room, nick)`` of a room PM relayed from the real JID.

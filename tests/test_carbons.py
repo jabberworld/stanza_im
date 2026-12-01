@@ -49,17 +49,23 @@ c = JabberClient("me@example.com/res1", "pw", message_carbons=True)
 check("carbons toggle stored", c.message_carbons is True)
 got_received = []
 got_sent = []
+got_pm = []
+got_pm_sent = []
 c.on("message_received", lambda *a, **k: got_received.append(a))
 c.on("message_carbon_sent", lambda *a, **k: got_sent.append(a))
+c.on("muc_private_message", lambda *a, **k: got_pm.append(a))
+c.on("muc_private_carbon_sent", lambda *a, **k: got_pm_sent.append(a))
+c._known_rooms.add("room@conf.example")
 
 
-def make_received(body="hello", mid="in-1", mtype="chat"):
+def make_received(body="hello", mid="in-1", mtype="chat",
+                  from_jid="alice@example.com/res"):
     outer = Message()
     outer["from"] = "me@example.com/other"
     outer["to"] = "me@example.com/res1"
     outer["type"] = "chat"
     inner = Message()
-    inner["from"] = "alice@example.com/res"
+    inner["from"] = from_jid
     inner["to"] = "me@example.com/res1"
     inner["type"] = mtype
     inner["body"] = body
@@ -99,6 +105,24 @@ c._on_carbon_sent(make_sent())
 check("carbon sent emitted",
       len(got_sent) == 1 and got_sent[0][0] == "bob@example.com"
       and got_sent[0][1] == "out" and got_sent[0][3] == "out-1")
+
+# A MUC private-message carbon must stay on its room/nick conversation.
+pm_received = make_received(body="psst", mid="pm-in",
+                            from_jid="room@conf.example/alice")
+c._on_carbon_received(pm_received)
+check("a received MUC PM carbon stays private",
+      len(got_pm) == 1 and got_pm[0][0] == "room@conf.example"
+      and got_pm[0][1] == "alice"
+      and len(got_received) == 1)
+
+pm_sent = make_sent(body="reply", mid="pm-out",
+                    to="room@conf.example/alice")
+c._on_carbon_sent(pm_sent)
+check("a sent MUC PM carbon stays private",
+      len(got_pm_sent) == 1
+      and got_pm_sent[0][0] == "room@conf.example"
+      and got_pm_sent[0][1] == "alice"
+      and len(got_sent) == 1)
 
 c._on_carbon_sent(make_sent(body="", mid="receipt-1"))
 check("a bodyless sent carbon is ignored", len(got_sent) == 1)

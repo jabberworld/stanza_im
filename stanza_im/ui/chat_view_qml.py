@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html as html_mod
 import json
 import logging
 import os
@@ -38,6 +39,30 @@ _VARIANT_COLOR_RE = re.compile(
     r"\.(incoming|outgoing|status|greyed)\s*\{\s*color:\s*(#[0-9a-fA-F]{3,8})")
 _IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc\s*=\s*["\']([^"\']+)', re.I)
 _BLOCKQUOTE_TAG_RE = re.compile(r'<(/?)blockquote\b[^>]*>', re.I)
+_HTML_TAG_SPLIT_RE = re.compile(r"(<[^>]*>)")
+_EMOJI_BASE = r"\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF"
+_EMOJI_CLUSTER_RE = re.compile(
+    rf"(?:[{_EMOJI_BASE}](?:\uFE0F|\u200D[{_EMOJI_BASE}])*"
+    rf"|[\U0001F1E6-\U0001F1FF]{{2}})+")
+
+
+def wrap_emoji_html(html: str, family: str) -> str:
+    """Wrap Unicode emoji in a body fragment with a colour-emoji font.
+
+    QML's ``Text``/``TextEdit`` use a single ``font.family`` for the body, so
+    a chat font without emoji glyphs renders emoji monochrome or as tofu.  A
+    per-cluster ``<font face>`` keeps ordinary text on the chat font while the
+    emoji use the font that actually contains colour glyphs.
+    """
+    if not html or not family:
+        return html
+    safe = html_mod.escape(str(family), quote=True)
+    parts = _HTML_TAG_SPLIT_RE.split(str(html))
+    for index in range(0, len(parts), 2):
+        parts[index] = _EMOJI_CLUSTER_RE.sub(
+            lambda match: f'<font face="{safe}">{match.group(0)}</font>',
+            parts[index])
+    return "".join(parts)
 
 
 def _image_source_debug(src) -> str:
@@ -531,6 +556,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 allow_media=False)
         except Exception:
             html = body
+        try:
+            from stanza_im.ui.emoji_picker_dialog import emoji_font_family
+            html = wrap_emoji_html(html, emoji_font_family())
+        except Exception:  # noqa: BLE001 - font probing must never break chat
+            pass
         html = self._qml_quote_html(html)
         if logger.isEnabledFor(logging.DEBUG):
             ref = str(values.get("ref") or values.get("messageId")

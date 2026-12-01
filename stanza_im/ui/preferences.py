@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import textwrap
+import time
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
@@ -22,6 +24,8 @@ from stanza_im.ui.certificate_dialog import CertificateDialog, certificate_lines
 from stanza_im.ui.connection_info_dialog import connection_info_lines
 from stanza_im.include import emoticons
 from stanza_im.include.constants import find_icon, find_icon_sized
+
+logger = logging.getLogger(__name__)
 
 CONNECTION_FIELD_WIDTH = 300
 # Uniform widths so numeric selectors and combo boxes line up across pages.
@@ -2517,12 +2521,17 @@ class PreferencesDialog(QtWidgets.QDialog):
         self._apply_values(self._values_dict(Config.defaults()), keys=keys)
 
     def _on_ok(self):
+        started = time.perf_counter()
         self._apply_settings()
+        logger.debug("SETTINGS[ok] apply=%.1f ms",
+                     (time.perf_counter() - started) * 1000)
         self.accept()
 
     def _apply_settings(self):
+        started = time.perf_counter()
         # Every control must exist before reading values (lazy pages).
         self._ensure_all_pages()
+        pages_done = time.perf_counter()
         cfg = self._config
         cfg.ui.close_to_tray = self._value("close_to_tray")
         cfg.ui.language = self._value("language") or ""
@@ -2700,9 +2709,15 @@ class PreferencesDialog(QtWidgets.QDialog):
         if widget is not None:
             plugin_ids = widget.apply_checked()
         cfg.save()
+        saved = time.perf_counter()
         self.settings_applied.emit()
-        # The app-wide stylesheet is re-applied by the main window on the
-        # signal above; set the section navigator font after it.
+        finished = time.perf_counter()
+        logger.debug(
+            "SETTINGS[prefs] pages=%.1f ms save=%.1f ms emit=%.1f ms total=%.1f ms",
+            (pages_done - started) * 1000,
+            (saved - pages_done) * 1000,
+            (finished - saved) * 1000,
+            (finished - started) * 1000)
         self._apply_nav_font()
         if plugin_ids is not None:
             self.plugins_applied.emit(list(plugin_ids))

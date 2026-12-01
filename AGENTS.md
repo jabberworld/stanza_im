@@ -55,6 +55,7 @@ stanza_im/                      # Python package
 │   ├── history.py               # SQLite history; RLock + store_many + async wrappers
 │   ├── chat_render_cache.py     # Persistent prepared chat HTML (100 chats / 64 MiB)
 │   ├── known_contacts.py        # Persisted JID → name/groups/conference registry
+│   ├── muc_info.py              # Cached MUC disco name (2 d) + features (1 d)
 │   ├── omemo_aliases.py         # XEP-0384 device-name aliases (private PEP node)
 │   ├── notification_priorities.py # Per-contact priority (private PEP node)
 │   ├── private_pep.py           # Raw private-PEP publish helper (XML publish-options)
@@ -371,7 +372,10 @@ to the default set for it. With
 `include.emoticons.unicode_map()` — a `{code: emoji}` map derived from the
 `default` theme's image semantics (`_UNICODE_BY_FILE`, one emoji per image, so
 `: )`/`:-)` share 🙂). The substituted emoji are drawn with the platform font
-(no chat-font override is injected). A code is converted only when it is not
+(no chat-font override is injected). The QML body wraps Unicode emoji clusters
+with the detected colour-emoji font (`QmlChatView.wrap_emoji_html`), because a
+single `Text.font.family` otherwise renders body emoji monochrome or as tofu;
+the text-smiley substitution still applies only with the `unicode` skin. A code is converted only when it is not
 adjacent to a letter or digit (any script): `200:/bla` and `Привет:)` stay
 intact while `:):):)` and `:).` convert; the same boundary guards the image
 substitution in `smile_to_html` (`_boundary_ok`/`_sub_guarded`).
@@ -638,7 +642,10 @@ localpart; `from_vcard` resolves bookmark name → vCard `fn` → vCard `nicknam
 `client.save_bookmark` drops that name element instead of storing the JID.
 `MainWindow._muc_display_name` resolves it
 and `_apply_muc_name` refreshes the tab title and roster row; the setting and
-bookmark changes apply live (`_refresh_muc_names`). [`tests/test_muc_name.py`]
+bookmark changes apply live (`_refresh_muc_names`). Room names and features are
+cached per profile by `core/muc_info.py`: the name is reused for 2 days and the
+behavioural features for 1 day, so a join does not issue a `disco#info` request
+every start. [`tests/test_muc_name.py`, `tests/test_muc_info.py`]
 `ServiceBrowserDialog` groups XEP-0030 items into conferences, gateways,
 services, **management** and uncategorized items — an `item` carrying a `node`
 attribute (the server's administration nodes: config, users, s2s, …) goes to
@@ -1103,6 +1110,7 @@ Everything follows the XDG Base Directory spec:
 | Notification priorities (JSON) | `$XDG_DATA_HOME/stanza-im/<jid>/notification_priorities.json` (0600) |
 | Classified transports (JSON) | `$XDG_DATA_HOME/stanza-im/<jid>/transports.json` (0600) |
 | Explicitly added servers (JSON) | `$XDG_DATA_HOME/stanza-im/<jid>/servers.json` (0600) |
+| MUC name/features cache (JSON) | `$XDG_DATA_HOME/stanza-im/<jid>/muc_info.json` (0600; name 2 days, features 1 day) |
 | Client PARS invitation tokens (JSON) | `$XDG_DATA_HOME/stanza-im/<jid>/pars_tokens.json` (0600, one use/7 days) |
 
 `Config` has nested-table helpers, so `config.ui.auto_connect = True` works.
@@ -1118,11 +1126,11 @@ appended line-by-line as JSON, keyed by bare JID, one file per contact.
 **Per-profile data.** Every account (Jabber ID) keeps its own state under
 `$XDG_DATA_HOME/stanza-im/<jid>/`: `history/`, `roster/<account>.json`,
 `unread.json`, `sync_state.json`, `known_contacts.json`,
-`notification_priorities.json`, `transports.json` and `servers.json`
-(`core/profiles.py` `set_active`).
+`notification_priorities.json`, `transports.json`, `servers.json` and
+`muc_info.json` (`core/profiles.py` `set_active`).
 `include/constants.set_active_profile` selects the subdirectory; each store
 (`history`, `roster_cache`, `unread_state`, `sync_state`, `known_contacts`,
-`notification_priorities`, `transports`, `servers`) exposes
+`notification_priorities`, `transports`, `servers`, `muc_info`) exposes
 `set_profile(jid)` that re-bases its module-level path and the pooled history
 connections are closed, so a contact's history from one account is never served
 to another (the pool is keyed by the *contact* JID). With no profile selected
@@ -2560,6 +2568,9 @@ after initial presence; forwarded 1:1 copies from other of our resources are
 picked out of `<received>`/`<sent>` with `_carbon_inner` and emitted as
 `message_received(..., carbon=True)` / `message_carbon_sent(...)`, so the UI
 renders and stores multi-device activity like normal incoming/outgoing messages.
+A conference private-message carbon stays on its `room/nick` key: incoming
+copies become `muc_private_message`, outgoing copies
+`muc_private_carbon_sent`, and neither is collapsed onto the room's public chat.
 A bodyless carbon copy (a receipt, chat marker or other non-message payload) is
 ignored: it would otherwise render as an empty outgoing "Me" row.
 
@@ -3023,8 +3034,10 @@ roster «Управление OMEMO» entry (a shield icon, in the rename/group/
 subscription block). The chat lock button is always shown while OMEMO is
 available — only the «OMEMO» mode entry is gated on the peer's support, which
 is determined by the peer's caps **or** by a non-empty device list (many clients
-publish devices without advertising OMEMO in disco; `_check_peer_omemo`
-force-downloads the list when the caps are silent). An incoming encrypted
+publish devices without advertising OMEMO in disco; `_check_peer_omemo` reads
+the cached device list (`force=False`) only for an open 1:1 chat and remembers
+both the probe and a negative result for the session, so a roster-wide caps
+update never force-downloads a device list for transport contacts). An incoming encrypted
 message auto-enables OMEMO for that chat (`omemo.auto_enable`, default on). The
 device manager and the shield popup force-download the device lists
 (`refresh_device_lists(..., force=True)`), and our own device gets a readable

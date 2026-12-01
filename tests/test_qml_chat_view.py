@@ -60,6 +60,35 @@ check("the row keeps the sender and stable id",
 check("the body is prepared for QML rich text",
       "example.com" in row["bodyHtml"])
 
+from stanza_im.include.emoticons import UNICODE_SKIN
+from stanza_im.ui.chat_view_qml import wrap_emoji_html
+
+check("emoji are wrapped with the colour-emoji font",
+      '<font face="Noto Color Emoji">😀</font>' in
+      wrap_emoji_html('hi 😀 <a href="x">🙂</a>', "Noto Color Emoji"))
+check("emoji wrapping leaves ordinary text untouched",
+      "hi " in wrap_emoji_html("hi there", "Noto Color Emoji"))
+check("emoji wrapping ignores attributes",
+      'href="x"' in wrap_emoji_html('<a href="x">🙂</a>',
+                                    "Noto Color Emoji"))
+
+unicode_theme = ChatThemeFactory()
+unicode_theme.set_emoticon_skin(UNICODE_SKIN)
+unicode_theme.set_unicode_smiley_replace(True)
+unicode_view = QmlChatView(unicode_theme)
+unicode_view.resize(520, 360)
+unicode_view.show()
+app.processEvents()
+unicode_view.add_message(
+    sender="Alice", body="hello :)", timestamp="12:00",
+    direction="incoming", message_id="unicode-1",
+    raw_timestamp="2026-11-22T12:00:00Z")
+check("the QML renderer replaces text smileys in the Unicode theme",
+      "🙂" in unicode_view._model.row(0)["bodyHtml"])
+unicode_view.shutdown()
+unicode_view.deleteLater()
+app.processEvents()
+
 view.prepend_messages([{
     "sender": "Bob", "body": "older", "timestamp": "11:00",
     "direction": "incoming", "message_id": "m0",

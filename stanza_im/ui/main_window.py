@@ -477,6 +477,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._muc_self_nicks: dict[str, str] = {}
         self._muc_names: dict[str, str] = {}
         self._muc_vcard_names: dict[str, dict] = {}
+        # OMEMO peer probes are lazy and remembered for the session: a
+        # roster-wide caps update must not force-download a device list for
+        # every transport contact.
+        self._omemo_probed: set[str] = set()
+        self._omemo_probing: set[str] = set()
         self._muc_avatar_paths: dict[str, str] = {}
         self._muc_join_tries: dict[str, int] = {}
         self._muc_autojoin_tries: dict[str, int] = {}
@@ -3396,6 +3401,8 @@ class MainWindow(QtWidgets.QMainWindow):
         name = str(opts.get("name") or "").strip()
         if name:
             self._muc_names[room] = name
+            from stanza_im.core import muc_info
+            muc_info.update(room, name=name)
             self._apply_muc_name(room)
 
     def _on_muc_subject_changed(self, room: str, subjects):
@@ -4214,6 +4221,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_settings_applied(self):
         """Apply saved settings to live widgets."""
+        started = time.perf_counter()
+
+        def mark(label):
+            logger.debug("SETTINGS[main] %-20s %7.1f ms", label,
+                         (time.perf_counter() - started) * 1000)
+
         if self._client is not None:
             self._client.allow_incoming_edits = bool(
                 self._config.chat.allow_incoming_edits)
@@ -4246,6 +4259,7 @@ class MainWindow(QtWidgets.QMainWindow):
                         and not getattr(self._client.omemo, "_server_loaded",
                                         False)):
                     self._start_task(self._client.omemo.sync_aliases())
+        mark("client")
         self._tray.set_popups_mode(self._config.notifications.popups)
         # Toggling the blink preference takes effect without a new message.
         self._sync_tray_blink()
@@ -4262,7 +4276,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._apply_interface_mode()
         self._refresh_muc_names()
         self._apply_roster_font()
+        mark("roster/preamble")
         self._apply_widget_fonts()
+        mark("widget-fonts")
         self._apply_service_browser_fonts()
         if self._client is not None:
             self._client.set_tls_verification(not bool(getattr(
@@ -4370,9 +4386,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self._applied_osd_width = osd_width
         variant = self._config.appearance.chat_theme or self._config.chat.theme
         muc_variant = self._config.appearance.muc_theme
+        mark("colors/options")
         if (variant, muc_variant) != getattr(self, "_applied_chat_themes", ("", "")):
             self._chat_window.reload_themes(variant, muc_variant)
             self._applied_chat_themes = (variant, muc_variant)
+        mark("themes")
         emoticon_skin = self._config.appearance.emoticon_theme
         if emoticon_skin != getattr(self, "_applied_emoticon_skin", "default/smileys.cfg"):
             self._chat_window.reload_emoticons(emoticon_skin)
@@ -4444,6 +4462,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._chat_window.set_tab_title_length(
             self._config.chat.tab_title_length)
         self._set_tray_status_icon(self._config.last_status)
+        mark("done")
 
     def _apply_spellcheck_settings(self) -> None:
         """(Re)load the optional spell-check dictionaries in the background."""
@@ -4959,6 +4978,7 @@ class MainWindow(QtWidgets.QMainWindow):
         c.on("file_offer", self._on_file_offer)
         c.on("file_offer_cancelled", self._on_file_offer_cancelled)
         c.on("muc_private_message", self._on_muc_private_message)
+        c.on("muc_private_carbon_sent", self._on_muc_private_carbon_sent)
         c.on("groupchat_message", self._on_groupchat_message)
         c.on("groupchat_presence", self._on_groupchat_presence)
         c.on("groupchat_presence_details", self._on_groupchat_presence_details)
@@ -5078,6 +5098,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # a previous session (e.g. during a profile switch).
         self._presence_sound_seen.clear()
         self._osd_status_seen.clear()
+        self._omemo_probed.clear()
+        self._omemo_probing.clear()
         self._presence_osd_grace_until = time.monotonic() + _PRESENCE_OSD_GRACE_S
         self._set_tray_status_icon(self._config.last_status)
         self._set_status_combo(self._config.last_status)
@@ -6348,20 +6370,38 @@ class MainWindow(QtWidgets.QMainWindow):
                    or bare in self._conference_roster)
         if not peer_supported and not is_conf:
             # Many clients do not advertise OMEMO in their caps but publish a
-            # device list; check that in the background.
-            self._start_task(self._check_peer_omemo(jid, bare))
+            # device list.  Probe lazily for an open 1:1 chat only; a roster
+            # caps update must not start a force-download for every contact.
+            chat = self._chat_window.get_chat(bare)
+            probing = getattr(self, "_omemo_probing", set())
+            probed = getattr(self, "_omemo_probed", set())
+            if (chat is not None
+                    and bare not in probed
+                    and bare not in probing
+                    and bare not in getattr(self, "_transport_jids", ())):
+                probing.add(bare)
+                self._start_task(self._check_peer_omemo(jid, bare))
 
     async def _check_peer_omemo(self, jid: str, bare: str) -> None:
-        """Enable the OMEMO entry when *bare* has devices (caps may be silent)."""
+        """Enable the OMEMO entry when an open chat's peer has devices.
+
+        ``force=False`` reads the PEP cache/subscription state instead of
+        issuing a device-list request for every contact whose caps are silent.
+        Explicit device-manager/refresh actions still force-download.
+        """
         client = self._client
         if client is None or not getattr(client.omemo, "available", False):
+            getattr(self, "_omemo_probing", set()).discard(bare)
             return
         try:
-            await client.omemo.refresh_device_lists([bare], force=True)
+            await client.omemo.refresh_device_lists([bare], force=False)
             devices = await client.omemo.devices(bare)
         except Exception:  # noqa: BLE001
             logger.debug("OMEMO peer check failed for %s", bare, exc_info=True)
-            return
+            devices = []
+        finally:
+            getattr(self, "_omemo_probing", set()).discard(bare)
+            getattr(self, "_omemo_probed", set()).add(bare)
         if devices and self._client is not None:
             self._chat_window.set_omemo_support(jid, True, True)
 
@@ -10733,6 +10773,41 @@ class MainWindow(QtWidgets.QMainWindow):
         if active and self._client and self._chat_at_bottom(target):
             self._client.mds_mark_displayed(target)
 
+    def _on_muc_private_carbon_sent(self, room: str, nick: str, body: str,
+                                    ts, stable_id: str = "",
+                                    reply_to: str = "", reply_id: str = "",
+                                    media: dict | None = None,
+                                    markup: dict | None = None,
+                                    stanza_id: str = ""):
+        """A MUC private message sent from another of our resources.
+
+        XEP-0280 carbons address the recipient as ``room/nick``; before this
+        handler the resource was stripped and the message appeared in the
+        room's public chat instead of the private conversation.
+        """
+        target = f"{room}/{nick}"
+        if not room or not nick or not target.strip("/"):
+            return
+        stamp = ts or _current_timestamp()
+        self._remember_contact(target, name=nick, is_conference=True)
+        self._sync_pm_roster(target, room, nick)
+        chat = self._chat_window.get_chat(target)
+        if chat is not None:
+            chat.add_message(
+                sender="Me", body=body, timestamp=stamp,
+                direction="outgoing", message_id=stable_id,
+                reply_able_id=stable_id, reply_author=target,
+                reply_to=reply_to, reply_id=reply_id, media=media,
+                markup=markup, stanza_id=stanza_id, encrypted=False)
+        from stanza_im.core import history
+        self._start_task(history.store_message_async(
+            target, "outgoing", body, timestamp=stamp, sender="Me",
+            origin_id=stable_id, message_id=stable_id,
+            reply_to=reply_to, reply_id=reply_id, media=media,
+            markup=markup, stanza_id=stanza_id))
+        logger.debug("MUC PM[out] room=%s nick=%s chat=%s", room, nick,
+                     chat is not None)
+
     def _note_pm_message(self, target: str) -> None:
         """A PM was actually exchanged: show its row in the PM group."""
         room_nick = self._pm_targets.get(target)
@@ -14484,6 +14559,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._muc_vcard_names.clear()
         self._muc_avatar_paths.clear()
         self._muc_room_features.clear()
+        self._omemo_probed.clear()
+        self._omemo_probing.clear()
         self._muc_history_pending.clear()
         self._muc_replay_buffers.clear()
         self._muc_replay_timers.clear()
