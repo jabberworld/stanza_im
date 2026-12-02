@@ -43,6 +43,7 @@ Rectangle {
     property real scrollBarSize: 1
     property real scrollBarPosition: 0
     property real _scrollExtent: 0
+    property real _lastUserScrollAt: 0
     property real _bottomPad: 0
     property real scrollFraction: root._scrollFraction()
     property bool _stickBottom: false
@@ -144,7 +145,11 @@ Rectangle {
     }
 
     function _maxScrollY() {
-        return Math.max(0, list ? list.contentHeight - list.height : 0)
+        if (!list)
+            return 0
+        var extent = root._scrollExtent > 0
+            ? root._scrollExtent : list.contentHeight
+        return Math.max(0, extent - list.height)
     }
 
     function _scrollToY(target) {
@@ -166,7 +171,11 @@ Rectangle {
     function _acceptScrollExtent(force) {
         if (!list)
             return
-        var height = Math.max(0, list.contentHeight)
+        // The last realized delegate is the reliable end of a virtualized
+        // list; contentHeight is only an estimate while rows are unrendered.
+        var height = root._lastItemBottom()
+        if (height <= 0)
+            height = Math.max(0, list.contentHeight)
         var tolerance = Math.max(24, Math.abs(root._scrollExtent) * 0.01)
         if (force || root._scrollExtent <= 0
                 || Math.abs(height - root._scrollExtent) > tolerance) {
@@ -202,7 +211,7 @@ Rectangle {
         if (rangeBottom > view) {
             root.scrollBarSize = Math.max(0.04,
                 Math.min(1, view / rangeBottom))
-            var range = Math.max(1, list.contentHeight - view)
+            var range = Math.max(1, rangeBottom - view)
             root.scrollBarPosition = Math.max(0, Math.min(
                 1, list.contentY / range))
         } else {
@@ -327,7 +336,7 @@ Rectangle {
         }
         root._pinning = false
         root._padChanging = false
-        root._updateScrollMetrics()
+        root._acceptScrollExtent(true)
         if (root.debugBottom)
             chatBridge.settleLog("end token=" + token
                 + " attempt=" + attempt + " h=" + list.contentHeight
@@ -438,6 +447,8 @@ Rectangle {
         var token = ++root._preserveToken
         var beforeY = list.contentY
         var beforeHeight = list.contentHeight
+        root._stickBottom = false
+        root._followPending = false
         root._programmatic = true
         list.forceLayout()
         list.positionViewAtIndex(target, ListView.Beginning)
@@ -950,7 +961,13 @@ Rectangle {
         id: extentTimer
         interval: 180
         repeat: false
-        onTriggered: root._acceptScrollExtent(false)
+        onTriggered: {
+            if (Date.now() - root._lastUserScrollAt < 350) {
+                extentTimer.restart()
+                return
+            }
+            root._acceptScrollExtent(false)
+        }
     }
 
     ListView {
@@ -987,6 +1004,11 @@ Rectangle {
                 // read-state, never for clamping the wheel.
                 var target = Math.max(0, Math.min(
                     contentMaxY, oldY - delta))
+                root._lastUserScrollAt = Date.now()
+                if (delta > 0) {
+                    root._stickBottom = false
+                    root._followPending = false
+                }
                 root._scrollToY(target)
                 if (delta > 0 && list.contentY <= 1) {
                     if (root.debugBottom)
@@ -1930,7 +1952,8 @@ Rectangle {
             else
                 extentTimer.restart()
             var atBottom = root.atRealBottom()
-            if (root._stickBottom && !root._pinning && !root._padChanging) {
+            if (root._stickBottom && root.lastItemReady
+                    && !root._pinning && !root._padChanging) {
                 if (atBottom) {
                     if (root.debugBottom)
                         chatBridge.settleLog("pin-skip at-bottom h="
@@ -2042,6 +2065,7 @@ Rectangle {
             property real pressContentY: 0
             property bool dragging: false
             onPressed: function(mouse) {
+                root._lastUserScrollAt = Date.now()
                 if (mouse.y >= scrollThumb.y
                         && mouse.y <= scrollThumb.y + scrollThumb.height) {
                     dragging = true
@@ -2058,6 +2082,7 @@ Rectangle {
             onPositionChanged: function(mouse) {
                 if (!dragging || !pressed)
                     return
+                root._lastUserScrollAt = Date.now()
                 var available = scrollTrack.height - scrollThumb.height
                 if (available <= 0)
                     return
