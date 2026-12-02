@@ -4100,6 +4100,9 @@ Up (empty input) to reply to the last incoming message, further Up/Down to
 cycle reply targets while the quote is untouched, Down on the newest target to
 cancel, Ctrl+Up to edit the last own message, Ctrl+Down to cancel that edit,
 Ctrl+PgUp/Ctrl+PgDown, Ctrl+1..9 and Ctrl+W; Esc also closes the media viewer.
+In the main window Esc first clears the active tab's search field (roster,
+bookmarks, events, notes/plugin); only a second Esc, with the search empty,
+hides the window.
 Contact context menus provide
 checkable group assignment and creation of new groups. Appearance → «Разное»
 also selects the interface mode (`appearance.interface_mode`): `separate`

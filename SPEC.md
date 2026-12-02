@@ -173,6 +173,8 @@ Conference discovery uses XEP-0030; used
 conference servers are stored in `connection.conference_servers`. XEP-0048
 bookmark names are preserved and used in the Bookmarks tab with a localpart
 fallback.
+Esc first clears the active tab's search field (roster, bookmarks, events,
+notes/plugin); a second Esc hides the main window.
 The roster window is a tabbed host (`MainWindow._build_roster_tabs`): an
 icon-only `QTabBar` (tooltip = purpose) over a `QStackedWidget` — **Contacts**
 (existing roster content; icon `system-users.png`; active at startup), **Bookmarks**

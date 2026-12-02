@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
 from stanza_im.ui.chat_window import ChatWindow
 from stanza_im.ui.chat_themes import ChatThemeFactory
@@ -121,6 +121,50 @@ non_esc = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress,
                           QtCore.Qt.KeyboardModifier.NoModifier)
 QtWidgets.QApplication.sendEvent(win, non_esc)
 check("non-Esc: window still visible", win.isVisible())
+
+# ── Esc first clears the active search, then hides ─────────────────
+win.show()
+win.activateWindow()
+app.processEvents()
+win._roster_tabs.setCurrentIndex(win._tab_index("roster"))
+win._search_input.setText("alice")
+win._search_input.setFocus()
+app.processEvents()
+QtTest.QTest.keyClick(win._search_input, QtCore.Qt.Key.Key_Escape)
+check("Esc clears the roster search first",
+      win.isVisible() and win._search_input.text() == "")
+QtTest.QTest.keyClick(win._search_input, QtCore.Qt.Key.Key_Escape)
+check("a second Esc hides the main window", not win.isVisible())
+
+# bookmarks have their own search field
+win.show()
+win.activateWindow()
+app.processEvents()
+win._roster_tabs.setCurrentIndex(win._tab_index("bookmarks"))
+win._bookmarks_search.setText("room")
+win._bookmarks_search.setFocus()
+app.processEvents()
+QtTest.QTest.keyClick(win._bookmarks_search, QtCore.Qt.Key.Key_Escape)
+check("Esc clears the bookmarks search first",
+      win.isVisible() and win._bookmarks_search.text() == "")
+
+# events have their own search field
+win._roster_tabs.setCurrentIndex(win._tab_index("events"))
+win._events_search.setText("event")
+win._events_search.setFocus()
+app.processEvents()
+QtTest.QTest.keyClick(win._events_search, QtCore.Qt.Key.Key_Escape)
+check("Esc clears the events search first",
+      win.isVisible() and win._events_search.text() == "")
+
+# notes expose the same protocol
+from stanza_im.ui.notes_widget import NotesWidget  # noqa: E402
+notes = NotesWidget(lambda: None, lambda coro: None)
+notes._search.setText("note")
+check("NotesWidget reports and clears its search",
+      notes.search_text() == "note" and notes.clear_search()
+      and notes.search_text() == "" and not notes.clear_search())
+notes.deleteLater()
 
 win.close()
 cw.close()

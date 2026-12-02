@@ -14313,6 +14313,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._apply_status(self._status_combo.currentData() or "")
 
     def eventFilter(self, obj, event):
+        if event.type() in (QtCore.QEvent.Type.ShortcutOverride,
+                            QtCore.QEvent.Type.KeyPress):
+            if event.key() == QtCore.Qt.Key.Key_Escape \
+                    and self._search_escape_allowed(obj):
+                if event.type() == QtCore.QEvent.Type.ShortcutOverride:
+                    event.accept()
+                    return True
+                if self._clear_active_search():
+                    event.accept()
+                    return True
         if event.type() in (QtCore.QEvent.Type.MouseMove,
                             QtCore.QEvent.Type.MouseButtonPress,
                             QtCore.QEvent.Type.KeyPress,
@@ -14482,6 +14492,63 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_search(self, text: str):
         self._roster.set_search_filter(text.lower())
+
+    def _current_search_edit(self):
+        """Return the search field of the active roster/plugin tab."""
+        tabs = getattr(self, "_roster_tabs", None)
+        if tabs is None:
+            return None
+        key = self._tab_key(tabs.currentIndex())
+        builtins = {
+            "roster": "_search_input",
+            "bookmarks": "_bookmarks_search",
+            "events": "_events_search",
+        }
+        attr = builtins.get(key)
+        if attr:
+            widget = getattr(self, attr, None)
+            if isinstance(widget, QtWidgets.QLineEdit):
+                return widget
+        page = getattr(self, "_roster_tab_pages", {}).get(key)
+        if page is None:
+            return None
+        for name in ("search_edit", "_search"):
+            widget = getattr(page, name, None)
+            if isinstance(widget, QtWidgets.QLineEdit):
+                return widget
+        # A plugin can expose a search field under another attribute; only
+        # fields that advertise a clear button are treated as searches.
+        for widget in page.findChildren(QtWidgets.QLineEdit):
+            if widget.isVisible() and widget.isClearButtonEnabled():
+                return widget
+        return None
+
+    def _active_search_has_text(self) -> bool:
+        edit = self._current_search_edit()
+        return bool(edit is not None and edit.text())
+
+    def _clear_active_search(self) -> bool:
+        """Clear the active tab's search; return whether anything was cleared."""
+        edit = self._current_search_edit()
+        if edit is None or not edit.text():
+            return False
+        edit.clear()
+        return True
+
+    def _search_escape_allowed(self, obj) -> bool:
+        """Whether Esc should clear the active main-window search first."""
+        if not self.isActiveWindow() or not self._active_search_has_text():
+            return False
+        if QtWidgets.QApplication.activePopupWidget() is not None:
+            return False
+        chat = getattr(self, "_chat_window", None)
+        focus = QtWidgets.QApplication.focusWidget()
+        if chat is not None and focus is not None and chat.isAncestorOf(focus):
+            return False
+        if chat is not None and isinstance(obj, QtWidgets.QWidget):
+            if obj is chat or chat.isAncestorOf(obj):
+                return False
+        return True
 
     # ── Window management ─────────────────────────────────────────
 
@@ -14708,6 +14775,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def keyPressEvent(self, event):
         if event.key() == QtCore.Qt.Key.Key_Escape:
+            if self._clear_active_search():
+                event.accept()
+                return
             self._visible = False
             self.hide()
             self._update_csi()

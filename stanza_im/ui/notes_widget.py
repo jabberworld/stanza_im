@@ -246,6 +246,17 @@ class NotesWidget(QtWidgets.QWidget):
         self._tag_filter.setCurrentIndex(index if index >= 0 else 0)
         self._tag_filter.blockSignals(False)
 
+    def search_text(self) -> str:
+        """Current note-search text (used by the main-window Esc handler)."""
+        return self._search.text()
+
+    def clear_search(self) -> bool:
+        """Clear the note search; return whether it contained text."""
+        if not self._search.text():
+            return False
+        self._search.clear()
+        return True
+
     def _apply_filter(self) -> None:
         needle = self._search.text().strip().casefold()
         tag = self._tag_filter.currentData()
