@@ -1687,8 +1687,10 @@ only a genuinely negative/oversized `contentY` instead of overwriting the
 position with the pre-layout value; wheel and the custom thumb share
 `_scrollToY`, and near-top paging is triggered only by those user gestures,
 never by a programmatic preserve. The attached `ScrollBar` is replaced by a
-custom track/thumb with a debounced `_scrollExtent` instead of the volatile
-virtualized `contentHeight`, so the thumb no longer oscillates while scrolling.
+custom track/thumb with a debounced, `contentHeight`-based `_scrollExtent`, so
+the thumb no longer oscillates while scrolling. The last delegate is never used
+as the scroll range (it can be a stale cached item); it only feeds the
+bottom/read checks.
 A terminal/empty older page calls `rearmNearTop()` so the next wheel/thumb
 gesture can retry; a duplicate/empty page marks the local range exhausted
 instead of leaving paging half-open. The QML first frame is primed once after `showEvent` and the

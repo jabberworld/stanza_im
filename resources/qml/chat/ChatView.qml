@@ -126,8 +126,8 @@ Rectangle {
     function _scrollFraction() {
         if (!list)
             return 1
-        var bottom = root.lastItemReady ? root.lastItemBottomPx
-                                        : list.contentHeight
+        var bottom = root._scrollExtent > 0
+            ? root._scrollExtent : list.contentHeight
         if (bottom <= list.height)
             return 1
         return Math.max(0, Math.min(1,
@@ -139,9 +139,7 @@ Rectangle {
             return true
         if (root._stickBottom)
             return true
-        if (root.lastItemReady && root.lastItemBottomPx > 0)
-            return list.contentY + list.height >= root.lastItemBottomPx - 2
-        return list.contentHeight <= list.height
+        return root.atRealBottom()
     }
 
     function _maxScrollY() {
@@ -171,11 +169,10 @@ Rectangle {
     function _acceptScrollExtent(force) {
         if (!list)
             return
-        // The last realized delegate is the reliable end of a virtualized
-        // list; contentHeight is only an estimate while rows are unrendered.
-        var height = root._lastItemBottom()
-        if (height <= 0)
-            height = Math.max(0, list.contentHeight)
+        // The last delegate can be a stale cached item; contentHeight is the
+        // only value that covers every model row.  Keep it stable by accepting
+        // changes on page/layout points instead of every estimate update.
+        var height = Math.max(0, list.contentHeight)
         var tolerance = Math.max(24, Math.abs(root._scrollExtent) * 0.01)
         if (force || root._scrollExtent <= 0
                 || Math.abs(height - root._scrollExtent) > tolerance) {
@@ -223,9 +220,14 @@ Rectangle {
     function atRealBottom() {
         if (!list || list.count <= 0)
             return false
-        if (root.lastItemReady && root.lastItemBottomPx > 0)
+        if (root.lastItemReady && root.lastItemBottomPx > 0
+                && root.lastItemBottomPx >= list.contentY - 2)
             return list.contentY + list.height >= root.lastItemBottomPx - 2
-        return list.contentHeight <= list.height
+        var extent = root._scrollExtent > 0
+            ? root._scrollExtent : list.contentHeight
+        if (extent <= list.height)
+            return true
+        return list.contentY + list.height >= extent - 2
     }
 
     function reportBottomIfAtEnd() {
@@ -236,18 +238,8 @@ Rectangle {
             return
         if (!root._bottomUserRequested)
             return
-        var item = root._lastDelegate()
-        if (!item) {
-            root._bottomHit = false
-            if (root._stickBottom)
-                Qt.callLater(function() { root._pinBottom("follow") })
-            return
-        }
         root._updateScrollMetrics()
-        var bottom = Math.max(0, item.y + item.height)
-        if (bottom <= 0)
-            return
-        if (list.contentY + list.height < bottom - 2) {
+        if (!root.lastItemReady || !root.atRealBottom()) {
             root._bottomHit = false
             return
         }
@@ -1958,7 +1950,10 @@ Rectangle {
                     if (root.debugBottom)
                         chatBridge.settleLog("pin-skip at-bottom h="
                             + list.contentHeight + " y=" + list.contentY
-                            + " last=" + root.lastItemBottomPx)
+                            + " last=" + root.lastItemBottomPx
+                            + " pad=" + root._bottomPad
+                            + " count=" + list.count
+                            + " extent=" + root._scrollExtent)
                 } else {
                     Qt.callLater(function() {
                         root._pinBottom("content-height")
@@ -1994,9 +1989,7 @@ Rectangle {
             root._updateScrollMetrics()
             if (root._programmatic || root._pinning)
                 return
-            var realBottom = root.lastItemReady && root.lastItemBottomPx > 0
-                ? contentY + list.height >= root.lastItemBottomPx - 2
-                : list.contentHeight <= list.height
+            var realBottom = root.lastItemReady && root.atRealBottom()
             if (contentY < root._lastContentY)
                 root._stickBottom = false
             root._lastContentY = contentY

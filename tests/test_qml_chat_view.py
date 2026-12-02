@@ -312,6 +312,9 @@ check("the QML scrollbar size follows a stable extent",
       "_scrollExtent" in chat_qml
       and "extentTimer.restart()" in chat_qml
       and "var rangeBottom = root._scrollExtent" in chat_qml)
+check("a stale last delegate cannot poison the scroll range",
+      "var height = Math.max(0, list.contentHeight)" in chat_qml
+      and "var height = root._lastItemBottom()" not in chat_qml)
 check("QML wheel and scrollbar use the contentHeight range",
       "var contentMaxY" in chat_qml
       and "Math.min(\n                    contentMaxY, oldY - delta)"
