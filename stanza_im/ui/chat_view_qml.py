@@ -133,6 +133,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._bottom_emit_pending = False
         self._frame_probe_armed = False
         self._preserve_pending = False
+        self._preserve_seq = 0
         self._mention_count = 0
         self._reaction_count = 0
         self.highlight_nick = ""
@@ -650,6 +651,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                     anchor_ref = self._model.refAt(
                         min(first, row_count - 1))
             self._preserve_pending = True
+            self._preserve_seq += 1
+            seq = self._preserve_seq
+            QtCore.QTimer.singleShot(
+                1500, lambda: self._preserve_timeout(seq))
         self._model.prepend(rows)
         if keep_position:
             index = self._model.find_index(anchor_ref) if anchor_ref else -1
@@ -967,6 +972,17 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def preserve_pending(self) -> bool:
         return bool(self._preserve_pending)
+
+    def rearm_near_top(self) -> None:
+        """Let a terminal/empty page re-arm the user's near-top gate."""
+        self._call("rearmNearTop")
+
+    def _preserve_timeout(self, seq: int) -> None:
+        if seq != self._preserve_seq or not self._preserve_pending:
+            return
+        logger.debug("QMLPRESERVE[timeout]")
+        self._preserve_pending = False
+        self.preserve_settled.emit()
 
     def _on_scroll_state(self, content_y: float, content_height: float,
                          view_height: float) -> None:

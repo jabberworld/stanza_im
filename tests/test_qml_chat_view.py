@@ -306,7 +306,7 @@ check("the QML jump button hides as soon as the bottom is reached",
       "                && !root.atBottom" in chat_qml)
 check("QML near-top only fires from user scroll",
       "_triggerNearTop(\"wheel\")" in chat_qml
-      and "_triggerNearTop(\"scrollbar\")" in chat_qml
+      and "_triggerNearTop(\"thumb\")" in chat_qml
       and "nearTopReached()" in chat_qml)
 check("the QML scrollbar size follows a stable extent",
       "_scrollExtent" in chat_qml
@@ -370,8 +370,8 @@ check("QML rows draw a separator line",
       "color: root.separatorColor" in chat_qml
       and "height: 1" in chat_qml)
 check("QML scrollbar is shown only when the content overflows",
-      "ScrollBar.AlwaysOn" in chat_qml
-      and "ScrollBar.AlwaysOff" in chat_qml)
+      "id: scrollTrack" in chat_qml
+      and "visible: root.scrollBarSize < 0.999" in chat_qml)
 media_view.add_message(
     sender="Bob", body="https://example.com/video.mp4", timestamp="12:03",
     direction="incoming", message_id="vid1",
@@ -522,6 +522,7 @@ def _find_class_contains(item, token):
 scroll_list = _find_class(scroll_root, "QQuickListView")
 heights = []
 positions = []
+bar_sizes = []
 for _ in range(8):
     event = QtGui.QWheelEvent(
         QtCore.QPointF(250, 150), QtCore.QPointF(250, 150),
@@ -532,6 +533,9 @@ for _ in range(8):
     app.processEvents()
     heights.append(float(scroll_list.property("contentHeight")))
     positions.append(float(scroll_list.property("contentY")))
+    bar_sizes.append(float(scroll_root.property("scrollBarSize")))
+check("the scrollbar thumb does not breathe while scrolling",
+      max(bar_sizes) - min(bar_sizes) <= 0.01)
 check("wheel scrolling keeps the content height stable",
       max(heights) - min(heights) <= max(160, heights[0] * 0.1))
 check("upward wheel scrolling does not jump back",
@@ -547,9 +551,8 @@ for _ in range(10):
 check("wheel scrolling reaches the actual last row",
       bool(scroll_root.property("lastItemReady"))
       and bool(scroll_root.property("atBottom")))
-scrollbar = _find_class_contains(scroll_root, "ScrollBar")
 check("the QML scrollbar is visible for a long chat",
-      scrollbar is not None and bool(scrollbar.property("visible")))
+      0.0 < float(scroll_root.property("scrollBarSize")) < 0.999)
 scroll_view.scroll_to_bottom()
 QtTest.QTest.qWait(100)
 app.processEvents()
@@ -863,6 +866,9 @@ for _ in range(4):
 prep_view._call("_triggerNearTop", "test")
 check("near-top fires again after the user returns to the top",
       first_near_count >= 1 and len(prep_near) > first_near_count)
+prep_view._call("rearmNearTop")
+check("an empty/terminal page can rearm the near-top gate",
+      prep_root.property("_nearTopHit") is False)
 
 prep_view.shutdown()
 prep_view.deleteLater()

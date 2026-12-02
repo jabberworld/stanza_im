@@ -184,6 +184,10 @@ Rectangle {
         chatBridge.nearTopReached()
     }
 
+    function rearmNearTop() {
+        root._nearTopHit = false
+    }
+
     function _updateScrollMetrics() {
         var bottom = root._lastItemBottom()
         root.lastItemReady = bottom > 0
@@ -198,15 +202,13 @@ Rectangle {
         if (rangeBottom > view) {
             root.scrollBarSize = Math.max(0.04,
                 Math.min(1, view / rangeBottom))
-            var range = Math.max(1, rangeBottom - view)
+            var range = Math.max(1, list.contentHeight - view)
             root.scrollBarPosition = Math.max(0, Math.min(
-                1 - root.scrollBarSize, list.contentY / range))
+                1, list.contentY / range))
         } else {
             root.scrollBarSize = 1
             root.scrollBarPosition = 0
         }
-        if (verticalScrollBar)
-            verticalScrollBar.size = root.scrollBarSize
     }
 
     function atRealBottom() {
@@ -434,6 +436,8 @@ Rectangle {
         if (isNaN(target) || target < 0)
             return
         var token = ++root._preserveToken
+        var beforeY = list.contentY
+        var beforeHeight = list.contentHeight
         root._programmatic = true
         list.forceLayout()
         list.positionViewAtIndex(target, ListView.Beginning)
@@ -455,6 +459,12 @@ Rectangle {
                     list.forceLayout()
                     list.positionViewAtIndex(target, ListView.Beginning)
                     root._clampScrollY()
+                    if (list.contentY <= 0.5) {
+                        // Last-resort fallback for a virtualized list: keep the
+                        // old reading point displaced by the inserted height.
+                        root._scrollToY(beforeY + Math.max(
+                            0, list.contentHeight - beforeHeight))
+                    }
                     root._acceptedPreserve(token)
                 })
                 return
@@ -964,27 +974,6 @@ Rectangle {
             height: root._bottomPad
         }
 
-        ScrollBar.vertical: ScrollBar {
-            id: verticalScrollBar
-            orientation: Qt.Vertical
-            active: true
-            policy: (root.lastItemReady
-                     ? root.lastItemBottomPx > list.height
-                     : list.contentHeight > list.height)
-                ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-            width: 10
-            z: 5
-            onPositionChanged: {
-                if (pressed && position <= 0.001)
-                    root._triggerNearTop("scrollbar")
-                if (pressed && root.atRealBottom()) {
-                    root._bottomUserRequested = true
-                    if (!root._bottomHit && !root._pinning)
-                        Qt.callLater(root.reportBottomIfAtEnd)
-                }
-            }
-        }
-
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse
             onWheel: function(event) {
@@ -993,9 +982,9 @@ Rectangle {
                 var delta = event.angleDelta.y * 2.0
                 var contentMaxY = root._maxScrollY()
                 var oldY = list.contentY
-                // One range for both directions, matching the attached
-                // ScrollBar.  lastItemBottomPx is for atRealBottom/read-state,
-                // never for clamping the wheel.
+                // One range for both directions, matching the custom
+                // scrollbar thumb.  lastItemBottomPx is for atRealBottom/
+                // read-state, never for clamping the wheel.
                 var target = Math.max(0, Math.min(
                     contentMaxY, oldY - delta))
                 root._scrollToY(target)
@@ -2018,6 +2007,80 @@ Rectangle {
             root._acceptScrollExtent(true)
             root.sendVisibleRefsNow()
             chatBridge.settled()
+        }
+    }
+
+    Rectangle {
+        id: scrollTrack
+        objectName: "scrollTrack"
+        anchors.top: list.top
+        anchors.bottom: list.bottom
+        anchors.right: parent.right
+        anchors.rightMargin: 2
+        width: 10
+        color: "transparent"
+        visible: root.scrollBarSize < 0.999
+        z: 5
+
+        Rectangle {
+            id: scrollThumb
+            width: parent.width
+            radius: width / 2
+            color: root.mutedColor
+            opacity: scrollMouse.pressed ? 0.95 : 0.7
+            height: Math.max(20, Math.min(parent.height,
+                parent.height * root.scrollBarSize))
+            y: Math.max(0, Math.min(parent.height - height,
+                root.scrollBarPosition * (parent.height - height)))
+        }
+
+        MouseArea {
+            id: scrollMouse
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            property real pressY: 0
+            property real pressContentY: 0
+            property bool dragging: false
+            onPressed: function(mouse) {
+                if (mouse.y >= scrollThumb.y
+                        && mouse.y <= scrollThumb.y + scrollThumb.height) {
+                    dragging = true
+                    pressY = mouse.y
+                    pressContentY = list.contentY
+                } else {
+                    var direction = mouse.y < scrollThumb.y ? -1 : 1
+                    root._scrollToY(list.contentY
+                        + direction * list.height * 0.9)
+                    if (list.contentY <= 1)
+                        root._triggerNearTop("thumb")
+                }
+            }
+            onPositionChanged: function(mouse) {
+                if (!dragging || !pressed)
+                    return
+                var available = scrollTrack.height - scrollThumb.height
+                if (available <= 0)
+                    return
+                var fraction = (mouse.y - pressY) / available
+                root._scrollToY(pressContentY
+                    + fraction * root._maxScrollY())
+                if (list.contentY <= 1)
+                    root._triggerNearTop("thumb")
+                if (root.atRealBottom())
+                    root._bottomUserRequested = true
+            }
+            onReleased: {
+                if (!dragging)
+                    return
+                dragging = false
+                if (list.contentY <= 1)
+                    root._triggerNearTop("thumb")
+                if (root.atRealBottom()) {
+                    root._bottomUserRequested = true
+                    if (!root._bottomHit && !root._pinning)
+                        Qt.callLater(root.reportBottomIfAtEnd)
+                }
+            }
         }
     }
 

@@ -1684,12 +1684,14 @@ through `preserveAtIndex`, so the reading position does not jump upward. A
 until the previous prepend has finished positioning, so a stale
 `firstVisibleIndex` cannot reset the view to the top. `preserveAtIndex` clamps
 only a genuinely negative/oversized `contentY` instead of overwriting the
-position with the pre-layout value; wheel and scrollbar share `_scrollToY`, and
-near-top paging is triggered only by those user gestures, never by a
-programmatic preserve. The thumb size follows a debounced `_scrollExtent` rather
-than the volatile virtualized `contentHeight`, so it no longer oscillates while
-scrolling; a duplicate/empty older page marks the local range exhausted instead
-of leaving paging half-open. The QML first frame is primed once after `showEvent` and the
+position with the pre-layout value; wheel and the custom thumb share
+`_scrollToY`, and near-top paging is triggered only by those user gestures,
+never by a programmatic preserve. The attached `ScrollBar` is replaced by a
+custom track/thumb with a debounced `_scrollExtent` instead of the volatile
+virtualized `contentHeight`, so the thumb no longer oscillates while scrolling.
+A terminal/empty older page calls `rearmNearTop()` so the next wheel/thumb
+gesture can retry; a duplicate/empty page marks the local range exhausted
+instead of leaving paging half-open. The QML first frame is primed once after `showEvent` and the
 clear color follows the chat background (never transparent over a black
 backing store); `sceneGraphError`/`QMLPAINT` diagnostics report a failed or
 fully black frame without changing normal rendering.

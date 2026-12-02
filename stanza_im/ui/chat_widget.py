@@ -4146,6 +4146,7 @@ class ChatWidget(QtWidgets.QWidget):
                 "db_exhausted=%s local=%d",
                 self.jid, len(entries or []), bool(exhausted),
                 self._db_exhausted, len(self._history))
+            self._rearm_near_top()
             if self._db_exhausted and self._server_archive_available:
                 QtCore.QTimer.singleShot(0, self.load_more_from_server)
             return
@@ -4185,6 +4186,7 @@ class ChatWidget(QtWidgets.QWidget):
         else:
             self._hist_loading = False
             self._server_exhausted = True
+            self._rearm_near_top()
         QtCore.QTimer.singleShot(0, self.retry_pending_near_top)
 
     async def _apply_server_page(self):
@@ -4419,6 +4421,11 @@ class ChatWidget(QtWidgets.QWidget):
             return
         QtCore.QTimer.singleShot(0, self.retry_pending_near_top)
 
+    def _rearm_near_top(self) -> None:
+        rearm = getattr(self._view, "rearm_near_top", None)
+        if callable(rearm):
+            rearm()
+
     def _load_older_batch(self):
         if (not self._initial_load_done or self._hist_loading
                 or self._server_fetching):
@@ -4477,6 +4484,7 @@ class ChatWidget(QtWidgets.QWidget):
         else:
             self._db_exhausted = True
             self._hist_loading = False
+            self._rearm_near_top()
             if self._server_archive_available:
                 self.load_more_from_server()
 
