@@ -224,7 +224,13 @@ check("the MUC subject button font survives the re-polish",
       _qmuc._subject_btn.font().pointSize() == 15)
 check("the participant font survives the re-polish",
       _qmuc._users_list.font().pointSize() == 20)
-_qss_win._apply_widget_fonts()   # a later Ctrl+wheel over the menu/tab bar
+_reapply_calls = []
+_orig_reapply = _qcw.reapply_fonts
+_qcw.reapply_fonts = lambda: _reapply_calls.append(True)
+_qss_win._apply_widget_fonts()   # an unchanged settings apply must be a no-op
+check("an unchanged font apply skips the app-wide re-polish",
+      not _reapply_calls)
+_qcw.reapply_fonts = _orig_reapply
 check("the input font survives a later re-polish",
       _qmuc._input.font().pointSize() == 22)
 check("the participant font survives a later re-polish",

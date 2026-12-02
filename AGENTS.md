@@ -4212,7 +4212,10 @@ bar** or a **tab bar** changes `appearance.menu_font_size`/`tab_font_size`
 (`MainWindow._handle_widget_font_wheel`, in the app event filter; the event is
 consumed so the tabs do not switch). `MainWindow.__init__` ends with
 `_on_settings_applied()`, so all saved settings (fonts, colors, themes,
-interface mode) are in effect from the first frame. The MUC participant nick is
+interface mode) are in effect from the first frame. It skips unchanged font,
+roster, avatar and MUC-name work; in particular the app-wide stylesheet is only
+reapplied when its menu/tab/selector/tooltip signature actually changes, since
+re-setting it re-polishes every open widget. The MUC participant nick is
 drawn by `_FadeLabel.paintEvent`, which uses the label's stored
 `_effective_font` on the pixmap painter (a painter on a bare pixmap otherwise
 uses the application default, and the application stylesheet re-polish resets a

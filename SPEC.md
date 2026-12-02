@@ -1739,7 +1739,9 @@ calls `ChatWindow.set_input_font`/`set_participant_font`/`_apply_roster_font`
 so every open tab and every new tab picks it up, and calls
 `PreferencesDialog.sync_font_size` so the dialog spin box follows.
 `MainWindow.__init__` ends with `_on_settings_applied()`, so the saved fonts
-(and every other setting) are active from the first frame. The participant nick
+(and every other setting) are active from the first frame. The apply skips
+unchanged font/roster/avatar/MUC-name work; the app stylesheet is reset only
+when its menu/tab/selector/tooltip signature changes. The participant nick
 is drawn by `_FadeLabel.paintEvent`, which uses the label's stored
 `_effective_font` on the pixmap painter (immune to the application-stylesheet
 font reset) and the section headers use a bold copy of the list font, so

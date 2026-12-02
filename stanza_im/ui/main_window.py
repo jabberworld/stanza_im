@@ -2195,6 +2195,10 @@ class MainWindow(QtWidgets.QMainWindow):
                           "service_browser_font", "") or "")
         size = int(getattr(self._config.appearance,
                            "service_browser_font_size", 0) or 0)
+        signature = (family, size)
+        if signature == getattr(self, "_applied_service_browser_font", None):
+            return
+        self._applied_service_browser_font = signature
         for dialog in list(self._service_browsers):
             try:
                 dialog.set_browser_font(family, size)
@@ -4104,21 +4108,33 @@ class MainWindow(QtWidgets.QMainWindow):
                 decls.append(f"font-size: {size}pt;")
             if decls:
                 rules.append(f"{selectors} {{ {' '.join(decls)} }}")
-        app.setStyleSheet("\n".join(rules))
+        stylesheet = "\n".join(rules)
+        if (stylesheet == getattr(self, "_applied_widget_fonts", None)
+                and app.styleSheet() == stylesheet):
+            # Re-applying the same application stylesheet makes Qt re-polish
+            # every open widget, which took seconds with many chat tabs open.
+            return
+        app.setStyleSheet(stylesheet)
+        self._applied_widget_fonts = stylesheet
         # A non-empty stylesheet makes Qt re-polish every widget, dropping the
         # font of the chat widgets that carry no stylesheet of their own; put
         # the configured chat fonts back.
         chat_window = getattr(self, "_chat_window", None)
         if chat_window is not None:
             chat_window.reapply_fonts()
+        self._apply_roster_font(force=True)
 
-    def _apply_roster_font(self) -> None:
+    def _apply_roster_font(self, force: bool = False) -> None:
         """Apply the configured roster font (empty family = application font)."""
         roster = getattr(self, "_roster", None)
         if roster is None:
             return
         family = getattr(self._config.appearance, "roster_font", "") or ""
         size = int(getattr(self._config.appearance, "roster_font_size", 0) or 0)
+        signature = (family, size)
+        if not force and signature == getattr(
+                self, "_applied_roster_font", None):
+            return
 
         def _font(base: QtGui.QFont) -> QtGui.QFont:
             if not family and not size:
@@ -4139,6 +4155,7 @@ class MainWindow(QtWidgets.QMainWindow):
             widget = getattr(self, name, None)
             if widget is not None:
                 widget.setFont(_font(widget.font()))
+        self._applied_roster_font = signature
 
     def _apply_roster_options(self) -> None:
         """Apply the roster element toggles (avatars / activity / mood / clients)."""
@@ -4158,6 +4175,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _apply_avatar_radius(self) -> None:
         """Apply the avatar corner rounding to roster, MUC and Muji windows."""
         radius = int(getattr(self._config.appearance, "avatar_radius", 20) or 0)
+        if radius == getattr(self, "_applied_avatar_radius", None):
+            return
+        self._applied_avatar_radius = radius
         style = getattr(self, "_roster_style", None)
         if style is not None and hasattr(style, "set_avatar_radius"):
             style.set_avatar_radius(radius)
@@ -4274,7 +4294,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sounds.set_theme(
             getattr(self._config.notifications, "sound_theme", "default"))
         self._apply_interface_mode()
-        self._refresh_muc_names()
+        muc_name_source = getattr(
+            self._config.chat, "muc_name_source", "from_name")
+        if muc_name_source != getattr(
+                self, "_applied_muc_name_source", None):
+            self._refresh_muc_names()
+            self._applied_muc_name_source = muc_name_source
         self._apply_roster_font()
         mark("roster/preamble")
         self._apply_widget_fonts()
@@ -4284,8 +4309,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self._client.set_tls_verification(not bool(getattr(
                 self._config.connection, "allow_invalid_cert", False)))
         self._apply_avatar_radius()
-        self._chat_window.set_show_unread_in_tabs(bool(
-            getattr(self._config.appearance, "show_unread_in_tabs", True)))
+        show_unread = bool(getattr(
+            self._config.appearance, "show_unread_in_tabs", True))
+        if show_unread != getattr(self, "_applied_show_unread_tabs", None):
+            self._chat_window.set_show_unread_in_tabs(show_unread)
+            self._applied_show_unread_tabs = show_unread
         roster_opts = (
             bool(getattr(self._config.appearance, "roster_show_avatars", True)),
             bool(getattr(self._config.appearance, "roster_show_activity", True)),
@@ -4428,7 +4456,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self._config.appearance.media_cache_days,
             int(self._config.appearance.media_cache_mb) * 1024 * 1024)
         self._chat_window.set_chat_options(self._config.chat)
-        self._apply_spellcheck_settings()
+        spell_state = (
+            bool(getattr(self._config.chat, "spellcheck_enabled", True)),
+            tuple(getattr(self._config.chat, "spellcheck_languages", []) or []))
+        if spell_state != getattr(self, "_applied_spellcheck_state", None):
+            self._apply_spellcheck_settings()
+            self._applied_spellcheck_state = spell_state
         if self._client:
             self._client.send_typing_notifications = self._config.privacy.send_typing_notifications
             self._client.send_activity_notifications = self._config.privacy.send_activity_notifications
@@ -4459,8 +4492,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 else:
                     plugin.version = ""
                     plugin.os = ""
-        self._chat_window.set_tab_title_length(
-            self._config.chat.tab_title_length)
+        tab_title_length = int(self._config.chat.tab_title_length)
+        if tab_title_length != getattr(
+                self, "_applied_tab_title_length", None):
+            self._chat_window.set_tab_title_length(tab_title_length)
+            self._applied_tab_title_length = tab_title_length
         self._set_tray_status_icon(self._config.last_status)
         mark("done")
 
