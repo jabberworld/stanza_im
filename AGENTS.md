@@ -1682,9 +1682,14 @@ Older-history prepends preserve the first visible **ref** (not a stale index)
 through `preserveAtIndex`, so the reading position does not jump upward. A
 `preserveSettled` signal serialises paging: the next older page is not requested
 until the previous prepend has finished positioning, so a stale
-`firstVisibleIndex` cannot reset the view to the top; the near-top gate is
-re-evaluated after that programmatic scroll, and a duplicate/empty older page
-marks the local range exhausted instead of leaving paging half-open. The QML first frame is primed once after `showEvent` and the
+`firstVisibleIndex` cannot reset the view to the top. `preserveAtIndex` clamps
+only a genuinely negative/oversized `contentY` instead of overwriting the
+position with the pre-layout value; wheel and scrollbar share `_scrollToY`, and
+near-top paging is triggered only by those user gestures, never by a
+programmatic preserve. The thumb size follows a debounced `_scrollExtent` rather
+than the volatile virtualized `contentHeight`, so it no longer oscillates while
+scrolling; a duplicate/empty older page marks the local range exhausted instead
+of leaving paging half-open. The QML first frame is primed once after `showEvent` and the
 clear color follows the chat background (never transparent over a black
 backing store); `sceneGraphError`/`QMLPAINT` diagnostics report a failed or
 fully black frame without changing normal rendering.

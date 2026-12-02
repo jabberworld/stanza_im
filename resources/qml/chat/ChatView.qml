@@ -42,6 +42,7 @@ Rectangle {
     property bool lastItemReady: false
     property real scrollBarSize: 1
     property real scrollBarPosition: 0
+    property real _scrollExtent: 0
     property real _bottomPad: 0
     property real scrollFraction: root._scrollFraction()
     property bool _stickBottom: false
@@ -142,14 +143,57 @@ Rectangle {
         return list.contentHeight <= list.height
     }
 
+    function _maxScrollY() {
+        return Math.max(0, list ? list.contentHeight - list.height : 0)
+    }
+
+    function _scrollToY(target) {
+        if (!list)
+            return
+        list.contentY = Math.max(0, Math.min(
+            root._maxScrollY(), Number(target) || 0))
+    }
+
+    function _clampScrollY() {
+        if (!list)
+            return
+        if (list.contentY < 0)
+            list.contentY = 0
+        else if (list.contentY > root._maxScrollY())
+            list.contentY = root._maxScrollY()
+    }
+
+    function _acceptScrollExtent(force) {
+        if (!list)
+            return
+        var height = Math.max(0, list.contentHeight)
+        var tolerance = Math.max(24, Math.abs(root._scrollExtent) * 0.01)
+        if (force || root._scrollExtent <= 0
+                || Math.abs(height - root._scrollExtent) > tolerance) {
+            root._scrollExtent = height
+        }
+        root._updateScrollMetrics()
+    }
+
+    function _triggerNearTop(source) {
+        if (!list || root._nearTopHit || root.scrollSuspended)
+            return
+        if (root.debugBottom)
+            chatBridge.nearLog((source || "user") + " y=" + list.contentY)
+        root._nearTopHit = true
+        chatBridge.nearTopReached()
+    }
+
     function _updateScrollMetrics() {
         var bottom = root._lastItemBottom()
         root.lastItemReady = bottom > 0
         // lastItemBottomPx is bottom/read-state information only.  The
-        // scrollbar and the wheel must both follow ListView.contentHeight,
-        // otherwise a prepend can leave them disagreeing about the range.
+        // scrollbar and the wheel must both follow the same content range;
+        // _scrollExtent keeps the thumb stable while ListView re-estimates
+        // the heights of not-yet-realised delegates during scrolling.
         root.lastItemBottomPx = bottom > 0 ? bottom : 0
-        var rangeBottom = list.contentHeight
+        var rangeBottom = root._scrollExtent > 0
+            ? root._scrollExtent : list.contentHeight
         var view = Math.max(1, list.height)
         if (rangeBottom > view) {
             root.scrollBarSize = Math.max(0.04,
@@ -366,9 +410,23 @@ Rectangle {
         root._stickBottom = false
         root._followPending = false
         var f = Math.max(0, Math.min(1, Number(fraction) || 0))
-        var bottom = list.contentHeight
-        list.contentY = f * Math.max(0, bottom - list.height)
+        root._scrollToY(f * root._maxScrollY())
         root._updateScrollMetrics()
+    }
+
+    function _acceptedPreserve(token) {
+        if (token !== root._preserveToken)
+            return
+        root._programmatic = false
+        root._updateScrollMetrics()
+        if (root._nearTopHit) {
+            if (root.debugBottom)
+                chatBridge.nearLog("rearm y=" + list.contentY
+                    + " after preserve")
+            root._nearTopHit = false
+        }
+        root.sendVisibleRefsNow()
+        chatBridge.preserveDone()
     }
 
     function preserveAtIndex(index) {
@@ -379,13 +437,28 @@ Rectangle {
         root._programmatic = true
         list.forceLayout()
         list.positionViewAtIndex(target, ListView.Beginning)
-        list.contentY = Math.max(0, list.contentY)
+        root._clampScrollY()
         Qt.callLater(function() {
             if (token !== root._preserveToken)
                 return
             list.forceLayout()
             list.positionViewAtIndex(target, ListView.Beginning)
-            list.contentY = Math.max(0, list.contentY)
+            root._clampScrollY()
+            // If the requested anchor is not visible and we are still at the
+            // very top, the asynchronous layout has not applied the position
+            // yet.  Let the next turn try once more instead of accepting the
+            // stale contentY (which used to reset the whole history window).
+            if (target > 0 && list.contentY <= 0.5) {
+                Qt.callLater(function() {
+                    if (token !== root._preserveToken)
+                        return
+                    list.forceLayout()
+                    list.positionViewAtIndex(target, ListView.Beginning)
+                    root._clampScrollY()
+                    root._acceptedPreserve(token)
+                })
+                return
+            }
             root._programmatic = false
             root._updateScrollMetrics()
             if (root.debugBottom)
@@ -397,8 +470,7 @@ Rectangle {
                         + " after preserve")
                 root._nearTopHit = false
             }
-            root.sendVisibleRefsNow()
-            chatBridge.preserveDone()
+            root._acceptedPreserve(token)
         })
     }
 
@@ -421,14 +493,14 @@ Rectangle {
         var token = root._jumpToken
         list.forceLayout()
         list.positionViewAtIndex(i, center ? ListView.Center : ListView.Beginning)
-        list.contentY = Math.max(0, list.contentY)
+        root._clampScrollY()
         Qt.callLater(function() {
             if (token !== root._jumpToken)
                 return
             list.forceLayout()
             list.positionViewAtIndex(
                 i, center ? ListView.Center : ListView.Beginning)
-            list.contentY = Math.max(0, list.contentY)
+            root._clampScrollY()
             root.sendVisibleRefsNow()
         })
     }
@@ -864,6 +936,13 @@ Rectangle {
         onTriggered: root.sendVisibleRefsNow()
     }
 
+    Timer {
+        id: extentTimer
+        interval: 180
+        repeat: false
+        onTriggered: root._acceptScrollExtent(false)
+    }
+
     ListView {
         id: list
         anchors.fill: parent
@@ -896,6 +975,8 @@ Rectangle {
             width: 10
             z: 5
             onPositionChanged: {
+                if (pressed && position <= 0.001)
+                    root._triggerNearTop("scrollbar")
                 if (pressed && root.atRealBottom()) {
                     root._bottomUserRequested = true
                     if (!root._bottomHit && !root._pinning)
@@ -910,22 +991,20 @@ Rectangle {
                 if (!event.angleDelta.y)
                     return
                 var delta = event.angleDelta.y * 2.0
-                var contentMaxY = Math.max(0, list.contentHeight - list.height)
+                var contentMaxY = root._maxScrollY()
                 var oldY = list.contentY
                 // One range for both directions, matching the attached
                 // ScrollBar.  lastItemBottomPx is for atRealBottom/read-state,
                 // never for clamping the wheel.
                 var target = Math.max(0, Math.min(
                     contentMaxY, oldY - delta))
-                list.contentY = target
-                if (delta > 0 && list.contentY <= 1
-                        && !root.scrollSuspended && !root._nearTopHit) {
+                root._scrollToY(target)
+                if (delta > 0 && list.contentY <= 1) {
                     if (root.debugBottom)
                         chatBridge.wheelLog("near-at-top contentY="
                             + list.contentY + " contentH="
                             + list.contentHeight)
-                    root._nearTopHit = true
-                    chatBridge.nearTopReached()
+                    root._triggerNearTop("wheel")
                 }
                 if (root.debugBottom && delta > 0
                         && Math.abs(target - oldY) < 0.5)
@@ -1857,6 +1936,10 @@ Rectangle {
 
         onContentHeightChanged: {
             root._updateScrollMetrics()
+            if (root._scrollExtent <= 0 || root._programmatic)
+                root._acceptScrollExtent(root._programmatic)
+            else
+                extentTimer.restart()
             var atBottom = root.atRealBottom()
             if (root._stickBottom && !root._pinning && !root._padChanging) {
                 if (atBottom) {
@@ -1877,12 +1960,16 @@ Rectangle {
         onCountChanged: {
             if (list.count <= 0) {
                 root._bottomPad = 0
+                root._scrollExtent = 0
                 root._pinning = false
                 root._padChanging = false
                 root._followPending = false
                 root._lastContentY = 0
                 root._nearTopHit = false
             }
+            Qt.callLater(function() {
+                root._acceptScrollExtent(true)
+            })
             root._updateScrollMetrics()
             if (root._stickBottom)
                 Qt.callLater(function() { root._pinBottom("count") })
@@ -1904,15 +1991,8 @@ Rectangle {
             if (root.selectionActive)
                 root.applyVisibleSelection()
             var near = contentY <= 24
-            if (near && !root._nearTopHit && !root.scrollSuspended) {
+            if (!near && root._nearTopHit) {
                 if (root.debugBottom)
-                    chatBridge.nearLog("fire y=" + contentY
-                        + " programmatic=" + root._programmatic
-                        + " pinning=" + root._pinning)
-                root._nearTopHit = true
-                chatBridge.nearTopReached()
-            } else if (!near) {
-                if (root._nearTopHit && root.debugBottom)
                     chatBridge.nearLog("reset y=" + contentY
                         + " programmatic=" + root._programmatic
                         + " pinning=" + root._pinning)
@@ -1935,7 +2015,7 @@ Rectangle {
         }
 
         Component.onCompleted: {
-            root._updateScrollMetrics()
+            root._acceptScrollExtent(true)
             root.sendVisibleRefsNow()
             chatBridge.settled()
         }

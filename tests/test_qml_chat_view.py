@@ -304,10 +304,14 @@ check("the QML preload buffer is small for long chats",
 check("the QML jump button hides as soon as the bottom is reached",
       "visible: (root.unseenCount > 0 || root.scrolledUp)\n"
       "                && !root.atBottom" in chat_qml)
-check("QML near-top rearms after a programmatic scroll",
-      "if (!near) {\n" in chat_qml
-      and "root._nearTopHit = false" in chat_qml
-      and "chatBridge.nearLog" in chat_qml)
+check("QML near-top only fires from user scroll",
+      "_triggerNearTop(\"wheel\")" in chat_qml
+      and "_triggerNearTop(\"scrollbar\")" in chat_qml
+      and "nearTopReached()" in chat_qml)
+check("the QML scrollbar size follows a stable extent",
+      "_scrollExtent" in chat_qml
+      and "extentTimer.restart()" in chat_qml
+      and "var rangeBottom = root._scrollExtent" in chat_qml)
 check("QML wheel and scrollbar use the contentHeight range",
       "var contentMaxY" in chat_qml
       and "Math.min(\n                    contentMaxY, oldY - delta)"
@@ -316,8 +320,9 @@ check("QML wheel and scrollbar use the contentHeight range",
 check("QML wheel leaves lastItemBottomPx to bottom detection",
       "lastItemBottomPx is for atRealBottom" in chat_qml
       and "root.lastItemBottomPx = bottom > 0 ? bottom : 0" in chat_qml)
-check("QML preserve clamps a negative content position",
-      "list.contentY = Math.max(0, list.contentY)" in chat_qml)
+check("QML preserve clamps without overwriting contentY",
+      "function _clampScrollY()" in chat_qml
+      and "list.contentY = Math.max(0, list.contentY)" not in chat_qml)
 _qml_view_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_view_qml.py"),
                      encoding="utf-8").read()
 check("the QML view primes and diagnoses its first frame",
@@ -831,6 +836,7 @@ check("a prepend preserve reports that it settled",
 prep_near = []
 prep_view.near_top.connect(lambda: prep_near.append(True))
 prep_view._call("scrollToIndex", 0, False)
+prep_view._call("_triggerNearTop", "test")
 for _ in range(4):
     app.processEvents()
     QtTest.QTest.qWait(20)
@@ -844,6 +850,8 @@ prep_view.prepend_messages([{
 for _ in range(4):
     app.processEvents()
     QtTest.QTest.qWait(20)
+check("a programmatic preserve does not trigger near-top",
+      len(prep_near) == first_near_count)
 prep_view._call("scrollToIndex", 20, False)
 for _ in range(3):
     app.processEvents()
@@ -852,10 +860,43 @@ prep_view._call("scrollToIndex", 0, False)
 for _ in range(4):
     app.processEvents()
     QtTest.QTest.qWait(20)
-check("near-top fires again after a prepend/preserve",
+prep_view._call("_triggerNearTop", "test")
+check("near-top fires again after the user returns to the top",
       first_near_count >= 1 and len(prep_near) > first_near_count)
+
 prep_view.shutdown()
 prep_view.deleteLater()
+app.processEvents()
+
+edge_view = QmlChatView(ChatThemeFactory())
+edge_view.resize(500, 320)
+edge_view.show()
+for index in range(40):
+    edge_view.add_message(
+        sender="Alice", body="edge %d " % index + "text " * 6,
+        timestamp="12:12", direction="incoming",
+        message_id="edge-%d" % index,
+        raw_timestamp="2026-11-22T12:12:%02dZ" % (index % 60))
+app.processEvents()
+edge_view.scroll_to_message("edge-1", highlight=False)
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+edge_root = edge_view.rootObject()
+edge_list = _find_class(edge_root, "QQuickListView")
+edge_view.prepend_messages([{
+    "sender": "Bob", "body": "top edge %d" % index,
+    "timestamp": "09:00", "direction": "incoming",
+    "message_id": "top-edge-%d" % index,
+    "raw_timestamp": "2026-11-22T09:00:%02dZ" % index,
+} for index in range(10)])
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("a prepend near the top leaves a real scroll position",
+      float(edge_list.property("contentY")) > 0)
+edge_view.shutdown()
+edge_view.deleteLater()
 app.processEvents()
 
 mod_view = QmlChatView(ChatThemeFactory())
