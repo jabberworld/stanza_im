@@ -94,6 +94,8 @@ Rectangle {
     property real listContentHeight: list ? list.contentHeight : 0
     property int cacheBufferPx: list ? list.cacheBuffer : 0
     property bool reuseItemsEnabled: list ? list.reuseItems : false
+    property int materializeLimit: 2000
+    property int materializeBuffer: 1000000
     property color actionBgColor: "#ececec"
     property color actionHoverColor: "#d5d5d5"
     property color actionFgColor: "#555555"
@@ -169,16 +171,11 @@ Rectangle {
     function _acceptScrollExtent(force) {
         if (!list)
             return
-        var atLast = list.count > 0
-            && root.lastVisibleIndex >= list.count - 1
-        var actualBottom = atLast ? root._lastItemBottom() : 0
-        var height = actualBottom > 0
-            ? actualBottom : Math.max(0, list.contentHeight)
-        if (actualBottom > 0 && actualBottom < root._scrollExtent) {
-            // At the real last row the delegate reports the actual end; the
-            // virtualized contentHeight may be much larger than the history.
-            root._scrollExtent = actualBottom
-        } else if (force || root._scrollExtent <= 0) {
+        // A virtualized contentHeight estimate must never shrink the range;
+        // older pages only add data.  When all delegates are materialized
+        // (count <= materializeLimit) contentHeight is exact.
+        var height = Math.max(0, list.contentHeight)
+        if (force || root._scrollExtent <= 0) {
             root._scrollExtent = height
         } else if (height > root._scrollExtent + 24) {
             root._scrollExtent = height
@@ -225,10 +222,6 @@ Rectangle {
     function atRealBottom() {
         if (!list || list.count <= 0)
             return false
-        // The visible last model row is a reliable bottom signal even when
-        // contentHeight/lastItemBottom are stale virtualized estimates.
-        if (root.lastVisibleIndex >= list.count - 1)
-            return true
         var extent = root._scrollExtent > 0
             ? root._scrollExtent : list.contentHeight
         if (extent <= list.height)
@@ -980,8 +973,8 @@ Rectangle {
         anchors.margins: 2
         anchors.rightMargin: 14
         clip: true
-        cacheBuffer: list.count <= 120
-            ? 10000
+        cacheBuffer: list.count <= root.materializeLimit
+            ? root.materializeBuffer
             : Math.max(1200, Math.min(
                 2000, Math.round(list.height * 1.5)))
         reuseItems: false
@@ -1953,8 +1946,8 @@ Rectangle {
 
         onContentHeightChanged: {
             root._updateScrollMetrics()
-            if (root._scrollExtent <= 0 || root._programmatic)
-                root._acceptScrollExtent(root._programmatic)
+            if (root._scrollExtent <= 0)
+                root._acceptScrollExtent(true)
             else
                 extentTimer.restart()
             var atBottom = root.atRealBottom()
@@ -2004,10 +1997,6 @@ Rectangle {
 
         onContentYChanged: {
             root._updateScrollMetrics()
-            if (!root._programmatic && !root._pinning
-                    && list.count > 0
-                    && root.lastVisibleIndex >= list.count - 1)
-                root._acceptScrollExtent(false)
             if (root._programmatic || root._pinning)
                 return
             var realBottom = root.atRealBottom()

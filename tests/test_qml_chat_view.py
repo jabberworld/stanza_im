@@ -297,9 +297,9 @@ check("QML polls visible refs while active",
 check("the QML footer pad is based on contentHeight minus the pad",
       "list.contentHeight - root._bottomPad" in chat_qml
       and "_padChanging" in chat_qml)
-check("the QML preload buffer is small for long chats",
-      "cacheBuffer: list.count <= 120" in chat_qml
-      and "? 10000" in chat_qml
+check("the QML materializes short histories and virtualizes long ones",
+      "cacheBuffer: list.count <= root.materializeLimit" in chat_qml
+      and "? root.materializeBuffer" in chat_qml
       and "Math.min(\n                2000" in chat_qml)
 check("the QML jump button hides as soon as the bottom is reached",
       "visible: (root.unseenCount > 0 || root.scrolledUp)\n"
@@ -313,9 +313,10 @@ check("the QML scrollbar size follows a stable extent",
       and "extentTimer.restart()" in chat_qml
       and "var rangeBottom = root._scrollExtent" in chat_qml)
 check("a stale last delegate cannot poison the scroll range",
-      "var actualBottom = atLast ? root._lastItemBottom() : 0" in chat_qml
-      and "root.lastVisibleIndex >= list.count - 1" in chat_qml
-      and "root._scrollExtent = actualBottom" in chat_qml)
+      "var height = Math.max(0, list.contentHeight)" in chat_qml
+      and "root._scrollExtent = actualBottom" not in chat_qml
+      and "root.lastVisibleIndex >= list.count - 1" not in
+      chat_qml.split("function atRealBottom", 1)[-1].split("}", 1)[0])
 check("QML wheel and scrollbar use the contentHeight range",
       "var contentMaxY" in chat_qml
       and "Math.min(\n                    contentMaxY, oldY - delta)"
@@ -681,7 +682,8 @@ check("visible message bodies have text during scrolling",
       body_texts and all(body_texts))
 check("the QML view exposes its ListView counters",
       int(scroll_root.property("listCount")) > 0
-      and int(scroll_root.property("cacheBufferPx")) in (10000, 1200, 1344, 2000)
+      and int(scroll_root.property("cacheBufferPx")) in (
+          1000000, 1200, 1344, 2000)
       and scroll_root.property("reuseItemsEnabled") is False)
 from stanza_im.core import memstats  # noqa: E402
 snap = memstats.ui_snapshot()
@@ -749,9 +751,9 @@ check("the deep bottom stays stable across polls",
       and max(deep_positions) - min(deep_positions) <= 2
       and max(deep_pads) - min(deep_pads) <= 2
       and len(deep_bottom_states) <= 1)
-check("a deep bottom does not keep the whole history realized",
-      int(deep_list.property("cacheBuffer")) <= 2000
-      and deep_list.itemAtIndex(0) is None)
+check("a deep materialized history keeps its rows available",
+      int(deep_list.property("cacheBuffer")) == 1000000
+      and deep_list.itemAtIndex(0) is not None)
 check("a settled bottom does not start another settle on its own",
       int(deep_root.property("_bottomSettleToken")) == deep_settle_token)
 deep_view.clear()

@@ -1442,12 +1442,11 @@ keeps the current and previous tab views alive
 `QQuickWidget` or rebuild a frozen chat. Delegate height comes from the body
 `Text.implicitHeight` (never volatile
 `TextEdit.contentHeight`), so no hidden measurement copy is needed, and the list
-keeps a bounded `cacheBuffer` of about 1.5 viewport heights (1200–2000 px)
-for long chats; a window of at most 120 rows uses the full 10 000 px cache so
-the variable-height estimate stays exact and the bottom scrollbar does not sit
-on a stale blank footer. A long chat therefore no longer materialises every
-row and the last delegate is reached without a full-list layout; the estimate
-may refine while scrolling, but the bottom is always the actual last delegate.
+materialises every delegate for histories up to 2000 rows (`materializeLimit`,
+`materializeBuffer` 1 000 000 px), so `contentHeight`/`lastItemBottomPx` are
+exact and the custom scrollbar does not use stale virtualized estimates; only
+larger histories fall back to the bounded 1200–2000 px cache. A long chat above
+that limit still keeps the last delegate reachable without a full-list layout.
 Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so
