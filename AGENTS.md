@@ -1423,7 +1423,9 @@ presses Play, so opening a room cannot initialize the Qt Multimedia backend. A
 shared QML selection controller tracks an anchor/focus
 `(row, segment, character)` triple: sender, timestamp, reply quote and body are
 separate selectable segments, each with a lazy `TextEdit` that exists only while
-a selection is active. Selected segments are applied through `TextEdit.select()`
+a selection is active **and its row is in the visible range**; offscreen rows
+fall back to the model's plain text, so a materialized 2000-row history does not
+create 8000 text editors. Selected segments are applied through `TextEdit.select()`
 and offscreen rows through the model's plain-text segment accessor, so a
 selection can cross messages and still reaches the context menu, Forward and
 «В заметки»; `selectionText()` copies them in visual order (`sender time`,

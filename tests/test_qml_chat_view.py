@@ -363,6 +363,18 @@ check("QML selection prevents the ListView from stealing the drag",
 check("QML selection keeps a click below the drag threshold",
       "selectionPressX" in chat_qml
       and "Math.abs(x - root.selectionPressX) > 3" in chat_qml)
+check("QML selection only touches visible delegates",
+      "_visibleSelectionRange" in chat_qml
+      and "for (var i = range[0]; i <= range[1]; i++)" in chat_qml
+      and "function clearSelection() {\n        root.selectionActive = false"
+      in chat_qml)
+check("QML selection editors are lazy per visible row",
+      chat_qml.count("active: root.selectionActive\n"
+                     "                                        && root._selectionRowActive(index)")
+      >= 2
+      and "enabled: root.selectionActive\n" in chat_qml
+      and "enabled: root.selectionActive\n            && root.selectionText()"
+      not in chat_qml)
 check("QML row hover covers the whole message",
       "HoverHandler" in chat_qml and "rowHover.hovered" in chat_qml)
 check("QML message actions include the WebEngine menu button",

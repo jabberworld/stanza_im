@@ -106,6 +106,8 @@ Rectangle {
     property int actionSlotWidth: 95
     property color separatorColor: "#cccccc"
     property bool selectionDragging: false
+    property int _selectionFirstRow: 0
+    property int _selectionLastRow: -1
     property int fabSize: 48
     property string actionReactLabel: "React"
     property string actionReplyLabel: "Reply"
@@ -587,6 +589,35 @@ Rectangle {
         return root._segmentText(index, segment).length
     }
 
+    function _visibleSelectionRange(pad) {
+        if (!list || list.count <= 0)
+            return [0, -1]
+        var extra = Number(pad || 0)
+        var top = Math.max(0, list.contentY - extra)
+        var bottom = Math.min(Math.max(0, list.contentHeight - 1),
+                              list.contentY + list.height + extra)
+        var first = list.indexAt(1, top)
+        var last = list.indexAt(1, bottom)
+        if (first < 0)
+            first = 0
+        if (last < 0)
+            last = first
+        return [Math.max(0, first), Math.min(list.count - 1, last)]
+    }
+
+    function _refreshSelectionVisibleRange() {
+        var range = root._visibleSelectionRange(40)
+        root._selectionFirstRow = range[0]
+        root._selectionLastRow = range[1]
+    }
+
+    function _selectionRowActive(index) {
+        if (!root.selectionActive)
+            return false
+        return index >= root._selectionFirstRow
+            && index <= root._selectionLastRow
+    }
+
     function _selectionBounds() {
         var firstIndex = root.selectionAnchorIndex
         var firstSegment = root.selectionAnchorSegment
@@ -667,7 +698,8 @@ Rectangle {
     function applyVisibleSelection() {
         if (!root.selectionActive)
             return
-        for (var i = 0; i < list.count; i++) {
+        var range = root._visibleSelectionRange(1)
+        for (var i = range[0]; i <= range[1]; i++) {
             var item = list.itemAtIndex(i)
             if (item)
                 root.applySelectionToRow(item, i)
@@ -675,17 +707,9 @@ Rectangle {
     }
 
     function clearSelection() {
-        for (var i = 0; i < list.count; i++) {
-            var item = list.itemAtIndex(i)
-            if (!item)
-                continue
-            for (var s = 0; s < root.selectionSegments.length; s++) {
-                var editor = item.segmentEditor(root.selectionSegments[s])
-                if (editor)
-                    editor.deselect()
-            }
-        }
         root.selectionActive = false
+        root._selectionFirstRow = 0
+        root._selectionLastRow = -1
         root.selectionMoved = false
         root.selectionAnchorIndex = -1
         root.selectionAnchorSegment = "body"
@@ -703,10 +727,12 @@ Rectangle {
         root.selectionPendingSegment = segment || "body"
         root.selectionPendingX = x
         root.selectionPendingY = y
+        root._refreshSelectionVisibleRange()
         root.selectionActive = true
     }
 
     function beginSelection(index, segment, editor, x, y) {
+        root._refreshSelectionVisibleRange()
         root.selectionActive = true
         root.selectionAnchorIndex = index
         root.selectionFocusIndex = index
@@ -768,6 +794,7 @@ Rectangle {
     function selectSegmentRange(firstIndex, firstSegment, firstPos,
                                 lastIndex, lastSegment, lastPos) {
         root.clearSelection()
+        root._refreshSelectionVisibleRange()
         root.selectionActive = true
         root.selectionAnchorIndex = firstIndex
         root.selectionAnchorSegment = firstSegment
@@ -935,7 +962,6 @@ Rectangle {
         sequences: [StandardKey.Copy]
         context: Qt.WindowShortcut
         enabled: root.selectionActive
-            && root.selectionText().length > 0
         onActivated: chatBridge.copyText(root.selectionText())
     }
 
@@ -1240,6 +1266,7 @@ Rectangle {
                                     id: senderEditLoader
                                     anchors.fill: parent
                                     active: root.selectionActive
+                                        && root._selectionRowActive(index)
                                     sourceComponent: segmentEditComponent
                                     visible: status === Loader.Ready
                                     onLoaded: {
@@ -1532,6 +1559,7 @@ Rectangle {
                                     id: timeEditLoader
                                     anchors.fill: parent
                                     active: root.selectionActive
+                                        && root._selectionRowActive(index)
                                     sourceComponent: segmentEditComponent
                                     visible: status === Loader.Ready
                                     onLoaded: {
@@ -1624,6 +1652,7 @@ Rectangle {
                                 id: quoteEditLoader
                                 anchors.fill: quoteText
                                 active: root.selectionActive
+                                    && root._selectionRowActive(index)
                                 sourceComponent: segmentEditComponent
                                 visible: status === Loader.Ready
                                 onLoaded: {
@@ -1719,6 +1748,7 @@ Rectangle {
                                 width: parent.width
                                 height: bodyBox.height
                                 active: root.selectionActive
+                                    && root._selectionRowActive(index)
                                 sourceComponent: bodyEditComponent
                                 visible: status === Loader.Ready
                                 onLoaded: {
@@ -1970,8 +2000,10 @@ Rectangle {
                     })
                 }
             }
-            if (root.selectionActive)
+            if (root.selectionActive) {
+                root._refreshSelectionVisibleRange()
                 root.applyVisibleSelection()
+            }
             root.sendVisibleRefs()
         }
         onCountChanged: {
@@ -1990,13 +2022,17 @@ Rectangle {
             root._updateScrollMetrics()
             if (root._stickBottom)
                 Qt.callLater(function() { root._pinBottom("count") })
-            if (root.selectionActive)
+            if (root.selectionActive) {
+                root._refreshSelectionVisibleRange()
                 root.applyVisibleSelection()
+            }
             root.sendVisibleRefs()
         }
 
         onContentYChanged: {
             root._updateScrollMetrics()
+            if (root.selectionActive)
+                root._refreshSelectionVisibleRange()
             if (root._programmatic || root._pinning)
                 return
             var realBottom = root.atRealBottom()
