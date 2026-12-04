@@ -486,7 +486,9 @@ seg_view.deleteLater()
 app.processEvents()
 
 check("reply quotes are clickable jump blocks",
-      "stanza:jump:" in chat_qml and "quoteBox" in chat_qml
+      "stanza:jump:" in chat_qml
+      and "id: quoteLoader" in chat_qml
+      and "sourceComponent: quoteComponent" in chat_qml
       and "replyTarget" in chat_qml)
 sel_view._unseen_target = "old-target"
 sel_view._unseen_anchor = "old-anchor"

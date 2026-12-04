@@ -1454,7 +1454,9 @@ bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so
 the timestamp never shifts. The whole action bar is a hover-only lazy `Loader`,
 so hidden materialized rows keep only the slot and do not allocate its five
-controls. A text-selection drag has `preventStealing: true`;
+controls. Status/unread text, quote blocks, media previews and quick-response/
+reaction rows are also Loader-backed and instantiated only when their row has
+that content. A text-selection drag has `preventStealing: true`;
 the `ListView` is non-interactive for drags and wheel scrolling (2× step) always
 goes through the list handler. Edge auto-scroll starts only when the pointer
 leaves the viewport. Ordinary rows draw a thin separator, the vertical

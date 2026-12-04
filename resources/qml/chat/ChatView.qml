@@ -1096,7 +1096,8 @@ Rectangle {
                 if (segment === "time")
                     return timeEditLoader.item
                 if (segment === "quote")
-                    return quoteEditLoader.item
+                    return quoteLoader.item
+                        ? quoteLoader.item.quoteEditLoader.item : null
                 return bodyEditLoader.item
             }
 
@@ -1109,7 +1110,9 @@ Rectangle {
                 if (p.x >= 0 && p.y >= 0 && p.x <= timeText.width
                         && p.y <= timeText.height)
                     return "time"
-                if (quoteText.height > 0) {
+                var quoteItem = quoteLoader.item
+                if (quoteItem && quoteItem.quoteText.height > 0) {
+                    var quoteText = quoteItem.quoteText
                     p = quoteText.mapFromItem(row, localX, localY)
                     if (p.x >= 0 && p.y >= 0 && p.x <= quoteText.width
                             && p.y <= quoteText.height)
@@ -1199,20 +1202,28 @@ Rectangle {
                 width: Math.max(20, parent.width - 12)
                 spacing: 2
 
-                Text {
-                    visible: model.kind === "status" || model.unreadMarker
+                Loader {
                     width: parent.width
-                    text: model.unreadMarker
-                        ? root.unreadLabel
-                        : (model.kind === "status" ? model.bodyHtml : "")
-                    color: root.mutedColor
-                    font.family: root.bodyFontFamily
-                    font.pixelSize: Math.max(9, root.senderFontSize)
-                    font.italic: true
-                    wrapMode: Text.Wrap
-                    textFormat: Text.RichText
-                    onLinkActivated: function(link) {
-                        chatBridge.openLink(link)
+                    active: model.kind === "status" || model.unreadMarker
+                    sourceComponent: statusTextComponent
+                }
+
+                Component {
+                    id: statusTextComponent
+                    Text {
+                        width: parent ? parent.width : 0
+                        text: model.unreadMarker
+                            ? root.unreadLabel
+                            : (model.kind === "status" ? model.bodyHtml : "")
+                        color: root.mutedColor
+                        font.family: root.bodyFontFamily
+                        font.pixelSize: Math.max(9, root.senderFontSize)
+                        font.italic: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.RichText
+                        onLinkActivated: function(link) {
+                            chatBridge.openLink(link)
+                        }
                     }
                 }
 
@@ -1619,14 +1630,21 @@ Rectangle {
                             }
                         }
 
-                        Item {
-                            id: quoteBox
+                        Loader {
+                            id: quoteLoader
                             width: parent.width
-                            height: visible ? quoteText.height + 6 : 0
-                            visible: !!(model.replyQuote
+                            active: !!(model.replyQuote
                                 && (model.replyQuote.snippet
                                     || model.replyQuote.sender))
-
+                            sourceComponent: quoteComponent
+                        }
+                        Component {
+                            id: quoteComponent
+                            Item {
+                                width: quoteLoader.width
+                                height: quoteText.height + 6
+                                property alias quoteText: quoteText
+                                property alias quoteEditLoader: quoteEditLoader
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 3
@@ -1710,6 +1728,7 @@ Rectangle {
                                             mouse.x, mouse.y)
                                 }
                                 onCanceled: root.selectionDragging = false
+                            }
                             }
                         }
 
@@ -1812,10 +1831,17 @@ Rectangle {
                             }
                         }
 
-                        Flow {
+                        Loader {
+                            id: reactionsLoader
                             width: parent.width
-                            spacing: 4
-                            visible: row.reactionsData.length > 0
+                            active: row.reactionsData.length > 0
+                            sourceComponent: reactionsComponent
+                        }
+                        Component {
+                            id: reactionsComponent
+                            Flow {
+                                width: reactionsLoader.width
+                                spacing: 4
                             Repeater {
                                 model: row.reactionsData
                                 delegate: Rectangle {
@@ -1851,15 +1877,22 @@ Rectangle {
                                     }
                                 }
                             }
+                            }
                         }
 
-                        Flow {
+                        Loader {
+                            id: quickLoader
                             width: parent.width
-                            spacing: 6
-                            visible: !!(row.quickData
+                            active: !!(row.quickData
                                 && (row.quickData.responses
                                     || row.quickData.actions))
-
+                            sourceComponent: quickComponent
+                        }
+                        Component {
+                            id: quickComponent
+                            Flow {
+                                width: quickLoader.width
+                                spacing: 6
                             Repeater {
                                 model: (row.quickActive
                                     && row.quickData
@@ -1904,6 +1937,7 @@ Rectangle {
                                                 modelData.id || "")) }
                                 }
                             }
+                            }
                         }
 
                         Loader {
@@ -1929,44 +1963,56 @@ Rectangle {
                             when: inlineMedia.status === Loader.Ready
                         }
 
-                        Image {
-                            visible: !!(model.media
-                                && root._mediaThumb(model.media)
+                        Loader {
+                            id: mediaImageLoader
+                            width: parent.width
+                            active: !!(model.media && model.media.url
                                 && model.media.kind !== "video"
                                 && model.media.kind !== "audio")
-                            width: Math.min(root.width - 50, 260)
-                            height: Math.min(root.height - 80, 260)
-                            source: root._mediaThumb(model.media)
-                            fillMode: Image.PreserveAspectFit
-                            asynchronous: true
-                            onStatusChanged: if (status === Image.Error)
-                                root._logImageError("media", source)
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: chatBridge.openMedia(
-                                    model.media.url || "", "image")
-                            }
+                            sourceComponent: mediaImageComponent
                         }
-
-                        Text {
-                            visible: !!(model.media && model.media.url
-                                && (!root._mediaThumb(model.media)
-                                    || ((model.media.kind === "video"
-                                         || model.media.kind === "audio")
-                                        && inlineMedia.status !== Loader.Ready)))
-                            width: parent.width
-                            text: model.media
-                                ? ("📎 " + (model.media.name
-                                    || model.media.url || "")) : ""
-                            color: root.mutedColor
-                            font.family: root.timeFontFamily
-                            font.pixelSize: Math.max(8, root.timeFontSize)
-                            elide: Text.ElideRight
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: chatBridge.openMedia(
-                                    model.media.url || "",
-                                    model.media.kind || "file")
+                        Component {
+                            id: mediaImageComponent
+                            Item {
+                                width: mediaImageLoader.width
+                                height: mediaImage.visible
+                                    ? mediaImage.height : mediaFallback.height
+                                Image {
+                                    id: mediaImage
+                                    visible: !!(model.media
+                                        && root._mediaThumb(model.media))
+                                    width: Math.min(root.width - 50, 260)
+                                    height: Math.min(root.height - 80, 260)
+                                    source: root._mediaThumb(model.media)
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                    onStatusChanged: if (status === Image.Error)
+                                        root._logImageError("media", source)
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: chatBridge.openMedia(
+                                            model.media.url || "", "image")
+                                    }
+                                }
+                                Text {
+                                    id: mediaFallback
+                                    visible: !!(model.media && model.media.url
+                                        && !root._mediaThumb(model.media))
+                                    width: parent.width
+                                    text: model.media
+                                        ? ("📎 " + (model.media.name
+                                            || model.media.url || "")) : ""
+                                    color: root.mutedColor
+                                    font.family: root.timeFontFamily
+                                    font.pixelSize: Math.max(8, root.timeFontSize)
+                                    elide: Text.ElideRight
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: chatBridge.openMedia(
+                                            model.media.url || "",
+                                            model.media.kind || "file")
+                                    }
+                                }
                             }
                         }
                     }
