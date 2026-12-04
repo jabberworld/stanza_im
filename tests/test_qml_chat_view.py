@@ -381,8 +381,9 @@ check("QML message actions include the WebEngine menu button",
       "id: menuAction" in chat_qml and "text: \"...\"" in chat_qml)
 check("QML actions reserve a stable layout slot",
       int(view.rootObject().property("actionSlotWidth")) >= 95
-      and "width: root.actionSlotWidth" in chat_qml
-      and "opacity: (rowHover.hovered" in chat_qml)
+      and "id: messageActionsSlot" in chat_qml
+      and "active: rowHover.hovered" in chat_qml
+      and "sourceComponent: actionsComponent" in chat_qml)
 check("QML rows draw a separator line",
       "color: root.separatorColor" in chat_qml
       and "height: 1" in chat_qml)

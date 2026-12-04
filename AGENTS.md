@@ -1452,7 +1452,9 @@ that limit still keeps the last delegate reachable without a full-list layout.
 Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so
-the timestamp never shifts. A text-selection drag has `preventStealing: true`;
+the timestamp never shifts. The whole action bar is a hover-only lazy `Loader`,
+so hidden materialized rows keep only the slot and do not allocate its five
+controls. A text-selection drag has `preventStealing: true`;
 the `ListView` is non-interactive for drags and wheel scrolling (2× step) always
 goes through the list handler. Edge auto-scroll starts only when the pointer
 leaves the viewport. Ordinary rows draw a thin separator, the vertical

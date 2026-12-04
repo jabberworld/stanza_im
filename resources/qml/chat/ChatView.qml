@@ -1245,7 +1245,7 @@ Rectangle {
                                 id: senderBox
                                 width: Math.max(20, headerRow.width
                                     - timeBox.width - 6
-                                    - messageActions.width - 8)
+                                    - root.actionSlotWidth - 8)
                                 height: Math.max(1, senderText.height)
                                 Text {
                                     id: senderText
@@ -1324,18 +1324,26 @@ Rectangle {
                                     onCanceled: root.selectionDragging = false
                                 }
                             }
-                            Rectangle {
-                                id: messageActions
-                                opacity: (rowHover.hovered
-                                    && !model.unreadMarker
-                                    && model.kind !== "status") ? 1 : 0
-                                enabled: opacity > 0
+                            Item {
+                                id: messageActionsSlot
                                 width: root.actionSlotWidth
                                 height: root.actionBarHeight
-                                radius: 4
-                                color: root.actionBgColor
-                                z: 2
-
+                                Loader {
+                                    id: messageActions
+                                    anchors.fill: parent
+                                    active: rowHover.hovered
+                                        && !model.unreadMarker
+                                        && model.kind !== "status"
+                                    sourceComponent: actionsComponent
+                                }
+                                Component {
+                                    id: actionsComponent
+                                    Rectangle {
+                                        width: root.actionSlotWidth
+                                        height: root.actionBarHeight
+                                        radius: 4
+                                        color: root.actionBgColor
+                                        z: 2
                                 Row {
                                     id: actionsRow
                                     anchors.centerIn: parent
@@ -1538,6 +1546,8 @@ Rectangle {
                                             visible: menuMouse.containsMouse
                                             text: root.actionMenuLabel
                                         }
+                                    }
+                                }
                                     }
                                 }
                             }
