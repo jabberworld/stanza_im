@@ -1861,7 +1861,10 @@ Rectangle {
                                             root.senderFontSize)
                                     }
                                     MouseArea {
+                                        id: chipMouse
                                         anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
                                         onClicked: {
                                             var ref = encodeURIComponent(
                                                 row.stableRef || "")
@@ -1873,6 +1876,12 @@ Rectangle {
                                                       "/" + emoji
                                                     : "stanza:react-like:" + ref +
                                                       "/" + emoji)
+                                        }
+                                        ToolTip {
+                                            objectName: "reactionChipToolTip"
+                                            visible: chipMouse.containsMouse
+                                            text: modelData.title || modelData.emoji || ""
+                                            delay: 400
                                         }
                                     }
                                 }

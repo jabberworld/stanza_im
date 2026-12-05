@@ -153,6 +153,9 @@ check("ChatWidget edits update the QML row",
 check("ChatWidget reactions update the QML row",
       widget.set_reactions("m1", [{"by": "Bob", "emojis": ["👍"]}])
       and widget._view._model.row(0)["reactions"])
+check("QML reaction chips carry the reactor tooltip",
+      "Bob" in (widget._view._model.row(0)["reactions"][0].get("title")
+                or ""))
 check("ChatWidget retractions update the QML row",
       widget.retract_message_by_ref("m1")
       and widget._view._model.row(0)["retracted"] is True)
@@ -301,6 +304,12 @@ check("the QML materializes short histories and virtualizes long ones",
       "cacheBuffer: list.count <= root.materializeLimit" in chat_qml
       and "? root.materializeBuffer" in chat_qml
       and "Math.min(\n                2000" in chat_qml)
+_reaction_qml = chat_qml.split("id: reactionsComponent", 1)[1].split(
+    "id: quickLoader", 1)[0]
+check("QML reaction chips expose a reactor tooltip",
+      "ToolTip" in _reaction_qml
+      and "modelData.title" in _reaction_qml
+      and "hoverEnabled: true" in _reaction_qml)
 check("the QML jump button hides as soon as the bottom is reached",
       "visible: (root.unseenCount > 0 || root.scrolledUp)\n"
       "                && !root.atBottom" in chat_qml)

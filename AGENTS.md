@@ -1459,7 +1459,9 @@ the timestamp never shifts. The whole action bar is a hover-only lazy `Loader`,
 so hidden materialized rows keep only the slot and do not allocate its five
 controls. Status/unread text, quote blocks, media previews and quick-response/
 reaction rows are also Loader-backed and instantiated only when their row has
-that content. A text-selection drag has `preventStealing: true`;
+that content. A reaction chip's `ToolTip` shows the same `compute_reactions`
+`title` (reactors and times) as the WebEngine chip, so the QML view also answers
+who reacted. A text-selection drag has `preventStealing: true`;
 the `ListView` is non-interactive for drags and wheel scrolling (2× step) always
 goes through the list handler. Edge auto-scroll starts only when the pointer
 leaves the viewport. Ordinary rows draw a thin separator, the vertical
