@@ -163,6 +163,43 @@ check("clicking the digest opens the topmost unread chat",
       fake.opened == [True])
 check("clicking the digest keeps it on screen", len(mgr._windows) == 1)
 
+# 3b. a digest key with no normal roster row still opens via the fallback ----
+mgr_pm = OsdManager(_cfg())
+fake_pm = _FakeApp(mgr_pm)
+fake_pm._unread_chats = {
+    "room@conf.example/nick": {"unread": 2, "mentions": 0},
+}
+fake_pm._top_digest_unread_key = lambda: "room@conf.example/nick"
+fake_pm._osd_click = lambda jid: fake_pm.opened.append(jid)
+digest.activate(fake_pm)
+fake_pm.unread_changed.emit()
+check("a PM/room unread key shows a digest", len(mgr_pm._windows) == 1)
+mgr_pm._windows[0]["window"]._click()
+check("a digest click opens a key with no roster row",
+      fake_pm.opened == ["room@conf.example/nick"])
+digest.deactivate(fake_pm)
+
+# 3c. MainWindow chooses the same top key as the digest ----------------------
+from stanza_im.ui.main_window import MainWindow
+state = SimpleNamespace(
+    _unread_chats={
+        "old@example.com": {"unread": 4, "mentions": 0},
+        "alice@example.com": {"unread": 1, "mentions": 0},
+        "room@conf.example": {"unread": 3, "mentions": 2},
+    },
+    _conference_roster={"room@conf.example"},
+    _muc_self_nicks={},
+    _known_conferences=set(),
+    _bookmarks=set(),
+    _roster=SimpleNamespace(_users=[SimpleNamespace(jid="alice@example.com")]),
+    _config=SimpleNamespace(connection=SimpleNamespace(conference_servers=[])),
+)
+check("MainWindow skips an invisible 1:1 key",
+      MainWindow._top_digest_unread_key(state) == "alice@example.com")
+state._unread_chats.pop("alice@example.com")
+check("MainWindow falls back to a conference mention",
+      MainWindow._top_digest_unread_key(state) == "room@conf.example")
+
 # 4. manual close hides it until the counters grow ---------------------------
 _win._close()
 check("closing the digest hides it", len(mgr._windows) == 0)

@@ -161,11 +161,26 @@ def _on_closed(app) -> None:
 
 def _open_top_unread(app) -> None:
     """Open the Events tab when there are unread events, else a chat."""
+    stats = _stats(app)
+    logger.debug("DIGEST[click] messages=%d contacts=%d mentions=%d "
+                 "conferences=%d events=%d", *stats)
     if int(getattr(app, "_event_unread", 0) or 0) > 0:
         handler = getattr(app, "_show_events_tab", None)
         if callable(handler):
             handler()
             return
+    # The tray cycle only walks visible roster contacts.  The digest also
+    # counts PM/room keys that may not have a normal roster row, so use its
+    # own key chooser first and fall back to the tray cycle.
+    top_key = getattr(app, "_top_digest_unread_key", None)
+    if callable(top_key):
+        key = top_key()
+        if key:
+            logger.debug("DIGEST[click] opening key=%s", key)
+            osd_click = getattr(app, "_osd_click", None)
+            if callable(osd_click):
+                osd_click(key)
+                return
     handler = getattr(app, "_on_tray_cycle_unread", None)
     if callable(handler):
         handler()

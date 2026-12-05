@@ -3828,8 +3828,12 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   dismisses while `app._client` is `None`), so restored pre-login counters never
   pop a digest on the login screen. Closing it (its close button, `on_close`)
   remembers the total and keeps it hidden until the total grows again; clicking
-  it opens the topmost unread conversation (`MainWindow._on_tray_cycle_unread`).
-  `deactivate` disconnects the signal and calls `dismiss_sticky`.
+  it opens the **Events tab** when there are unread events
+  (`MainWindow._show_events_tab`, which also shows and raises a hidden or
+  minimised main window), otherwise the topmost unread conversation
+  (`MainWindow._top_digest_unread_key`, using the same conference/roster rules
+  as the counter, with `_on_tray_cycle_unread` as a fallback). `deactivate`
+  disconnects the signal and calls `dismiss_sticky`.
 
 ### 14.8.5 Notification Priority (`core/notification_priorities.py`)
 

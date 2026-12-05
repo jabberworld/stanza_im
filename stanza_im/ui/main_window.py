@@ -1753,6 +1753,19 @@ class MainWindow(QtWidgets.QMainWindow):
         index = self._tab_index("events")
         if index >= 0:
             self._roster_tabs.setCurrentIndex(index)
+        # The digest OSD can be clicked while the main window is hidden or
+        # minimised.  Switching a hidden tab looks like a no-op, so bring the
+        # roster page (with the Events tab) to the front as well.
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self._stack.setCurrentIndex(_PAGE_ROSTER)
+        self.raise_()
+        self.activateWindow()
+        self._visible = True
+        self._update_csi()
+        logger.debug("DIGEST[events] index=%s visible=%s minimized=%s",
+                     index, self.isVisible(), self.isMinimized())
 
     def _events_tab_pixmap(self) -> QtGui.QPixmap:
         icon = self._tab_icon("event.svg")
@@ -14292,6 +14305,22 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_tray_status(self, show: str):
         self._apply_status(show)
 
+    def _top_digest_unread_key(self) -> str:
+        """Top unread conversation using the digest's own counting rules."""
+        chats = self.__dict__.get("_unread_chats") or {}
+        conferences = MainWindow._conference_chat_keys(self)
+        roster_jids = MainWindow._roster_jid_set(self)
+        for key, entry in chats.items():
+            if key in conferences:
+                count = int(entry.get("mentions", 0) or 0)
+            else:
+                if roster_jids and key not in roster_jids:
+                    continue
+                count = int(entry.get("unread", 0) or 0)
+            if count > 0:
+                return str(key)
+        return ""
+
     def _on_tray_cycle_unread(self):
         """Middle-click on the tray: open the next chat with unread mail.
 
@@ -14301,6 +14330,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         unread = [user.jid for user in self._roster._users
                   if self._notification_unread_count(user.jid) > 0]
+        logger.debug("TRAY[cycle] candidates=%d first=%s",
+                     len(unread), unread[0] if unread else "")
         if not unread:
             return
         target = unread[0]

@@ -324,6 +324,8 @@ class _OsdWindow(QtWidgets.QWidget):
 
     def _click(self) -> None:
         cb = self._on_clicked
+        logger.debug("OSD[_click] has_callback=%s draggable=%s",
+                     bool(cb), getattr(self, "_draggable", False))
         if cb:
             cb()
 

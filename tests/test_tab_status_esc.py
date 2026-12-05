@@ -21,7 +21,7 @@ from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 from stanza_im.ui.chat_window import ChatWindow
 from stanza_im.ui.chat_themes import ChatThemeFactory
 from stanza_im.ui.icons import init_icons
-from stanza_im.ui.main_window import MainWindow
+from stanza_im.ui.main_window import MainWindow, _PAGE_ROSTER
 
 FAILURES = []
 
@@ -135,6 +135,18 @@ check("Esc clears the roster search first",
       win.isVisible() and win._search_input.text() == "")
 QtTest.QTest.keyClick(win._search_input, QtCore.Qt.Key.Key_Escape)
 check("a second Esc hides the main window", not win.isVisible())
+
+# ── digest Events click brings a hidden main window back ────────────────────
+win.show()
+win._roster_tabs.setCurrentIndex(win._tab_index("roster"))
+win.hide()
+win._show_events_tab()
+app.processEvents()
+check("digest Events click shows the main window", win.isVisible())
+check("digest Events click selects the Events tab",
+      win._roster_tabs.currentIndex() == win._tab_index("events"))
+check("digest Events click shows the roster page",
+      win._stack.currentIndex() == _PAGE_ROSTER)
 
 # bookmarks have their own search field
 win.show()
