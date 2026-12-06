@@ -125,9 +125,16 @@ check("the view accepts the ChatView counter API",
       (view._unread_count, view._mention_count, view._reaction_count)
       == (3, 2, 1))
 
+_action_width = int(view.rootObject().property("actionWidth"))
+_action_height = int(view.rootObject().property("actionHeight"))
+_action_bar_height = int(view.rootObject().property("actionBarHeight"))
+_fab_size = int(view.rootObject().property("fabSize"))
+_action_slot_width = int(view.rootObject().property("actionSlotWidth"))
 view.clear()
 check("clear resets the model", view._model.rowCount() == 0)
 view.shutdown()
+check("shutdown unloads the QML root", view._root is None)
+view.shutdown()   # idempotent
 view.deleteLater()
 app.processEvents()
 
@@ -173,7 +180,23 @@ widget.add_message(
     direction="incoming", message_id="anchor-bottom")
 check("a live message follows the bottom after the user reached it",
       widget._anchor_bottom is True)
+_old_qml_view = widget._view
+check("ChatWidget suspends a QML tab",
+      widget.suspend() is True and widget.suspended)
+check("suspend unloads the QML root", _old_qml_view._root is None)
+QtTest.QTest.qWait(350)
+check("ChatWidget resumes a QML tab",
+      widget.resume() is True and not widget.suspended
+      and isinstance(widget._view, QmlChatView))
+widget.add_message(sender="Bob", body="after resume", timestamp="12:03",
+                   direction="incoming", message_id="after-resume")
+check("a resumed QML tab accepts messages",
+      any(row.get("ref") == "after-resume"
+          for row in widget._view._model.rows()))
+_detached_qml_view = widget._view
 widget.detach()
+check("detach unloads the QML root", _detached_qml_view._root is None)
+QtTest.QTest.qWait(300)
 widget.close()
 
 # The QML renderer keeps WebEngine's CSS defaults: 16px body, 11px sender,
@@ -361,11 +384,9 @@ check("selection auto-scroll compares the viewport, not content coordinates",
       "var viewPoint = area.mapToItem(" in chat_qml
       and "list, mouse.x, mouse.y" in chat_qml)
 check("QML action buttons use the WebEngine geometry",
-      int(view.rootObject().property("actionWidth")) == 17
-      and int(view.rootObject().property("actionHeight")) == 14
-      and int(view.rootObject().property("actionBarHeight")) == 16)
-check("QML floating buttons use the larger size",
-      int(view.rootObject().property("fabSize")) == 48)
+      _action_width == 17 and _action_height == 14
+      and _action_bar_height == 16)
+check("QML floating buttons use the larger size", _fab_size == 48)
 check("QML selection prevents the ListView from stealing the drag",
       "preventStealing: true" in chat_qml
       and "interactive: false" in chat_qml)
@@ -389,7 +410,7 @@ check("QML row hover covers the whole message",
 check("QML message actions include the WebEngine menu button",
       "id: menuAction" in chat_qml and "text: \"...\"" in chat_qml)
 check("QML actions reserve a stable layout slot",
-      int(view.rootObject().property("actionSlotWidth")) >= 95
+      _action_slot_width >= 95
       and "id: messageActionsSlot" in chat_qml
       and "active: rowHover.hovered" in chat_qml
       and "sourceComponent: actionsComponent" in chat_qml)
@@ -965,6 +986,22 @@ check("the model finds a stable ref",
 check("the model updates a row by ref",
       model.update_ref("a", {"body": "changed"})
       and model.row(0)["body"] == "changed")
+
+# Rapid suspend/destroy cycles: the retired QQuickWidget must not take the
+# process down or touch a root after shutdown().
+for cycle in range(6):
+    stress_view = QmlChatView(ChatThemeFactory())
+    stress_view.resize(280, 180)
+    stress_view.show()
+    app.processEvents()
+    stress_view.add_message(
+        sender="Stress", body="cycle %d" % cycle, timestamp="12:20",
+        direction="incoming", message_id="stress-%d" % cycle)
+    app.processEvents()
+    stress_view.shutdown()
+    stress_view.deleteLater()
+    app.processEvents()
+check("repeated QML shutdown/delete cycles survive", True)
 
 print()
 if FAILURES:

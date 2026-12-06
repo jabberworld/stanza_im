@@ -42,6 +42,9 @@ from stanza_im.ui import tooltip as tooltip_mod
 logger = logging.getLogger(__name__)
 
 _TYPING_DEBOUNCE_MS = 2000
+# Let a tab switch/render settle before the old QML scene is destroyed; a
+# QQuickWidget deleted in the same event-loop turn as a new view can crash.
+_VIEW_RETIRE_MS = 250
 
 # Upper bounds for the in-memory conversation state of one open tab. Paging
 # still works through the SQLite/MAM window (`_window_size`); these only stop a
@@ -3147,6 +3150,27 @@ class ChatWidget(QtWidgets.QWidget):
                 return None
         return loop.create_task(coro)
 
+    @staticmethod
+    def _dispose_view(view) -> None:
+        try:
+            view.deleteLater()
+        except RuntimeError:
+            pass
+
+    def _retire_view(self, view) -> None:
+        """Delete *view* after the current tab switch/render has settled."""
+        if view is None or isinstance(view, _NullView):
+            return
+        if not getattr(view, "is_qml", False):
+            # WebEngine/QTextBrowser views are safe to delete immediately and
+            # must not linger past their ChatWidget (Chromium teardown is
+            # sensitive to a top-level page outliving its owner).
+            self._dispose_view(view)
+            return
+        QtCore.QTimer.singleShot(
+            _VIEW_RETIRE_MS,
+            lambda target=view: ChatWidget._dispose_view(target))
+
     def detach(self):
         """Mark the widget as torn down: pending async history pages abort."""
         self._released = True
@@ -3173,10 +3197,23 @@ class ChatWidget(QtWidgets.QWidget):
                     self._on_app_state_changed)
             except (TypeError, RuntimeError):
                 pass
-        try:
-            self._view.shutdown()
-        except (AttributeError, RuntimeError):
-            pass
+        view = getattr(self, "_view", None)
+        if view is not None and not isinstance(view, _NullView):
+            try:
+                view.hide()
+            except (AttributeError, RuntimeError):
+                pass
+            try:
+                view.shutdown()
+            except (AttributeError, RuntimeError):
+                pass
+            try:
+                self._chat_col.removeWidget(view)
+                view.setParent(None)
+            except (AttributeError, RuntimeError):
+                pass
+            self._retire_view(view)
+        self._view = _NullView()
         # Drop the Python-side conversation copy right away so a deleted tab
         # does not keep message bodies alive until the widget is destroyed.
         self._history.clear()
@@ -3226,22 +3263,27 @@ class ChatWidget(QtWidgets.QWidget):
         except RuntimeError:
             pass
         self._clear_muc_rows()
+        view = self._view
         try:
-            self._view.shutdown()
+            view.hide()
         except (AttributeError, RuntimeError):
             pass
         try:
-            self._chat_col.removeWidget(self._view)
-            self._view.setParent(None)
-            self._view.deleteLater()
+            view.shutdown()
         except (AttributeError, RuntimeError):
             pass
+        try:
+            self._chat_col.removeWidget(view)
+            view.setParent(None)
+        except (AttributeError, RuntimeError):
+            pass
+        self._retire_view(view)
         self._view = _NullView()
         self._suspended = True
         self._log_memory("suspend-after")
-        # DeferredDelete is processed after this event-loop turn; sample the
-        # real counters once it has run instead of trusting the immediate log.
-        QtCore.QTimer.singleShot(100, lambda: self._log_memory(
+        # Sample the real counters after the deferred view deletion has run,
+        # not while the retired QQuickWidget is still alive.
+        QtCore.QTimer.singleShot(350, lambda: self._log_memory(
             "suspend-deleted"))
         return True
 

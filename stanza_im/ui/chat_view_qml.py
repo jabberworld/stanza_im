@@ -88,6 +88,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     """Virtualized QML message list with the ChatView-compatible API."""
 
     supports_prepared = False
+    is_qml = True
 
     link_clicked = QtCore.pyqtSignal(str)
     near_top = QtCore.pyqtSignal()
@@ -134,6 +135,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._frame_probe_armed = False
         self._preserve_pending = False
         self._preserve_seq = 0
+        self._shutting_down = False
         self._mention_count = 0
         self._reaction_count = 0
         self.highlight_nick = ""
@@ -167,8 +169,6 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             self._root, os.environ.get("QT_QPA_PLATFORM", ""),
             os.environ.get("QT_QUICK_BACKEND", ""),
             os.environ.get("QSG_RHI_BACKEND", ""))
-        self.destroyed.connect(
-            lambda *_: logger.debug("QML[view] destroyed"))
 
     # ── setup ────────────────────────────────────────────────────
 
@@ -304,7 +304,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def _prime_frame(self) -> None:
         """Force the first QQuickWidget frame after the tab becomes visible."""
-        if self._root is None:
+        if self._shutting_down or self._root is None:
             return
         try:
             self.update()
@@ -316,7 +316,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             pass
 
     def _check_first_frame(self) -> None:
-        if (self._root is None or not self.isVisible()
+        if (self._shutting_down or self._root is None
+                or not self.isVisible()
                 or not logger.isEnabledFor(logging.DEBUG)):
             return
         try:
@@ -376,6 +377,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             "debugBottom", logger.isEnabledFor(logging.DEBUG))
 
     def _call(self, name: str, *args) -> None:
+        if self._shutting_down:
+            return
         root = self._root
         if root is None:
             return
@@ -390,6 +393,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             pass
 
     def _set_property(self, name: str, value) -> None:
+        if self._shutting_down:
+            return
         try:
             if self._root is not None:
                 self._root.setProperty(name, value)
@@ -833,7 +838,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         QtCore.QTimer.singleShot(2500, lambda: self._anchor_timeout(token))
 
     def _anchor_timeout(self, token: int) -> None:
-        if token != self._anchor_watchdog_token:
+        if self._shutting_down or token != self._anchor_watchdog_token:
             return
         if not self._anchor_restore_pending:
             return
@@ -937,6 +942,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         bottom can therefore raise many QML events with only one Python
         bottom report.
         """
+        if self._shutting_down:
+            return
         self._unseen_target = ""
         self._unseen_anchor = ""
         if self._bottom_emit_pending:
@@ -946,7 +953,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         QtCore.QTimer.singleShot(0, self._flush_bottom_reached)
 
     def _flush_bottom_reached(self) -> None:
-        if not self._bottom_emit_pending:
+        if self._shutting_down or not self._bottom_emit_pending:
             return
         self._bottom_emit_pending = False
         if self._root is None or not self.at_bottom():
@@ -964,7 +971,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         logger.debug("QMLWHEEL %s", text)
 
     def _on_preserve_settled(self) -> None:
-        if not self._preserve_pending:
+        if self._shutting_down or not self._preserve_pending:
             return
         self._preserve_pending = False
         logger.debug("QMLPRESERVE[settled]")
@@ -978,7 +985,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._call("rearmNearTop")
 
     def _preserve_timeout(self, seq: int) -> None:
-        if seq != self._preserve_seq or not self._preserve_pending:
+        if (self._shutting_down or seq != self._preserve_seq
+                or not self._preserve_pending):
             return
         logger.debug("QMLPRESERVE[timeout]")
         self._preserve_pending = False
@@ -986,6 +994,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def _on_scroll_state(self, content_y: float, content_height: float,
                          view_height: float) -> None:
+        if self._shutting_down:
+            return
         if self._scroll_suspended or self._anchor_restore_pending:
             logger.debug(
                 "QMLSCROLL[blocked] y=%.1f h=%.1f view=%.1f suspended=%s "
@@ -1000,6 +1010,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             pass
 
     def _on_visible_refs(self, refs_json: str) -> None:
+        if self._shutting_down:
+            return
         try:
             values = json.loads(refs_json)
         except (TypeError, ValueError, json.JSONDecodeError):
@@ -1270,6 +1282,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return
 
     def highlight_message(self, message_id: str) -> None:
+        if self._shutting_down:
+            return
         ref = str(message_id or "")
         if not ref or self._root is None:
             return
@@ -1313,10 +1327,52 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._call("pauseMedia")
 
     def shutdown(self) -> None:
+        """Tear down the QML scene before the widget is deleted.
+
+        A QQuickWidget whose QML root is still alive during destruction can
+        crash on some Qt builds (especially while another QML view is being
+        created).  Unload the scene and drop the Python root reference first;
+        the widget itself is deleted later by ``ChatWidget``.
+        """
+        if self._shutting_down:
+            return
+        try:
+            self._call("pauseMedia")
+        except (RuntimeError, TypeError):
+            pass
+        self._shutting_down = True
         self._bottom_emit_pending = False
         self._frame_probe_armed = False
         self._preserve_pending = False
-        self._call("pauseMedia")
+        self._preserve_seq += 1
+        self._anchor_watchdog_token += 1
+        self._unseen_target = ""
+        self._unseen_anchor = ""
+        bridge = self._bridge
+        for name in (
+                "linkClicked", "replyRequested", "mediaSaveRequested",
+                "mediaCopyRequested", "mediaOpenRequested", "shareRequested",
+                "bookmarkRequested", "addContactRequested", "noteRequested",
+                "copyTextRequested", "mentionClicked", "reactionClicked",
+                "jumpClicked", "reactionAnchor", "messageContextRequested",
+                "nearTop", "bottomReached", "scrollPositionChanged",
+                "visibleRefsChanged", "anchorVisible", "viewportSettled",
+                "settleDebug", "nearDebug", "wheelDebug", "preserveSettled"):
+            try:
+                getattr(bridge, name).disconnect()
+            except (AttributeError, TypeError, RuntimeError):
+                pass
+        try:
+            ctx = self.rootContext()
+            ctx.setContextProperty("chatModel", None)
+            ctx.setContextProperty("chatBridge", None)
+        except (AttributeError, RuntimeError, TypeError):
+            pass
+        try:
+            self.setSource(QtCore.QUrl())
+        except (AttributeError, RuntimeError):
+            pass
+        self._root = None
 
     def load_theme(self, variant: str = "") -> None:
         if variant:

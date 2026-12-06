@@ -4582,7 +4582,10 @@ text is kept. Returning activity (`eventFilter`) resumes
    frees the `ChatView`/WebEngine page and the MUC participant row widgets
    (the participant data stays in `_users` and `resume` rebuilds the rows) and
    swaps in a `_NullView` stub (messages
-   keep accumulating in Python), while `resume` (lazy, on tab activation)
+   keep accumulating in Python); for QML `shutdown()` first disconnects the
+   bridge, clears the QML context/root and unloads the source, and the retired
+   `QQuickWidget` is deleted 250 ms later so its destruction never overlaps the
+   next tab's view creation/anchor restore. `resume` (lazy, on tab activation)
    rebuilds the view and re-renders `_history`/`_messages` **once**, deferred by
    80 ms (`_resume_render_timer`): an unread tab replaces that window with its
    history load, whose `_render_all` cancels the timer. The window-level setters

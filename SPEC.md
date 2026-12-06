@@ -1368,7 +1368,11 @@ is updated once per rebuild with `update_many()`.
 Cold tabs are additionally suspended: after `chat.idle_unload_minutes`
 (default 10, `0` = off) `MainWindow._maybe_suspend_tabs` unloads a tab that is
 not current/previous, has no unread message and saw no recent activity; `ChatWidget.suspend`
-frees the `ChatView`/WebEngine page and swaps in a `_NullView` stub; on
+frees the `ChatView`/WebEngine page and swaps in a `_NullView` stub. For QML
+the view is unloaded first (`shutdown()` disconnects the bridge, clears the
+QML context/root and calls `setSource(QUrl())`) and the retired `QQuickWidget`
+is deleted after 250 ms, so its destruction does not overlap a new view's
+creation; on
 activation `resume` schedules **one** deferred render (`_resume_render_timer`,
 80 ms) that an unread tab's history load replaces, and the window-level setters
 (passive font/options/hats/colours/radius) are idempotent, so returning to a
