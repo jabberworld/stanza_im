@@ -387,6 +387,24 @@ check("QML action buttons use the WebEngine geometry",
       _action_width == 17 and _action_height == 14
       and _action_bar_height == 16)
 check("QML floating buttons use the larger size", _fab_size == 48)
+check("QML unread marker rows still render their message",
+      'visible: model.kind !== "status" && !model.unreadMarker'
+      not in chat_qml
+      and 'visible: model.kind !== "status"' in chat_qml)
+check("QML first unread message keeps hover actions",
+      "active: rowHover.hovered\n"
+      "                                        && model.kind !== \"status\""
+      in chat_qml)
+check("QML avatar spans two text lines",
+      "property real avatarSize" in chat_qml
+      and "Math.max(40" in chat_qml
+      and "avatar.width + messageRow.spacing" in chat_qml
+      and "fillMode: Image.PreserveAspectFit" in chat_qml)
+check("QML action background wraps only the visible buttons",
+      "width: actionsRow.implicitWidth" in chat_qml
+      and "width: root.actionSlotWidth\n"
+          "                                        height: root.actionBarHeight"
+      not in chat_qml)
 check("QML selection prevents the ListView from stealing the drag",
       "preventStealing: true" in chat_qml
       and "interactive: false" in chat_qml)

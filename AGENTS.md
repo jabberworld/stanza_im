@@ -1457,13 +1457,20 @@ that limit still keeps the last delegate reachable without a full-list layout.
 Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so
-the timestamp never shifts. The whole action bar is a hover-only lazy `Loader`,
+the timestamp never shifts, while the painted background follows only the
+visible buttons (`actionsRow.implicitWidth`), so an incoming message with three
+actions has no empty fields beside its reaction/menu buttons. The whole action
+bar is a hover-only lazy `Loader`,
 so hidden materialized rows keep only the slot and do not allocate its five
-controls. Status/unread text, quote blocks, media previews and quick-response/
+controls. The sender avatar is a two-line block (nick + body line) sized from
+the chat fonts with `PreserveAspectFit`; the text column is inset by its width.
+Status/unread text, quote blocks, media previews and quick-response/
 reaction rows are also Loader-backed and instantiated only when their row has
-that content. A reaction chip's `ToolTip` shows the same `compute_reactions`
-`title` (reactors and times) as the WebEngine chip, so the QML view also answers
-who reacted. A text-selection drag has `preventStealing: true`;
+that content; the first unread message row renders both its divider and the
+message (only `status` rows hide the message row). A reaction chip's `ToolTip`
+shows the same `compute_reactions` `title` (reactors and times) as the WebEngine
+chip, so the QML view also answers who reacted. A text-selection drag has
+`preventStealing: true`;
 the `ListView` is non-interactive for drags and wheel scrolling (2× step) always
 goes through the list handler. Edge auto-scroll starts only when the pointer
 leaves the viewport. Ordinary rows draw a thin separator, the vertical

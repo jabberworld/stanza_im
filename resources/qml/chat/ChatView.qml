@@ -1228,14 +1228,21 @@ Rectangle {
                 }
 
                 Row {
-                    visible: model.kind !== "status" && !model.unreadMarker
+                    id: messageRow
+                    visible: model.kind !== "status"
                     width: parent.width
-                    spacing: 6
+                    spacing: avatar.visible ? 6 : 0
 
                     Image {
                         id: avatar
-                        width: 24
-                        height: 24
+                        // Two text lines (nick + message body), scaled with the
+                        // chat fonts; PreserveAspectFit keeps the portrait
+                        // aspect instead of stretching it.
+                        property real avatarSize: Math.max(40,
+                            Math.ceil(root.senderFontSize * 1.4
+                                + root.bodyFontSize * 1.4 + 2))
+                        width: visible ? avatarSize : 0
+                        height: visible ? avatarSize : 0
                         visible: !!model.avatar
                         source: model.avatar || ""
                         asynchronous: true
@@ -1245,7 +1252,9 @@ Rectangle {
                     }
 
                     Column {
-                        width: Math.max(20, parent.width - (avatar.visible ? 30 : 0))
+                        width: Math.max(20, parent.width
+                            - (avatar.visible
+                                ? avatar.width + messageRow.spacing : 0))
                         spacing: 1
 
                         Row {
@@ -1343,18 +1352,18 @@ Rectangle {
                                     id: messageActions
                                     anchors.fill: parent
                                     active: rowHover.hovered
-                                        && !model.unreadMarker
                                         && model.kind !== "status"
                                     sourceComponent: actionsComponent
                                 }
                                 Component {
                                     id: actionsComponent
                                     Rectangle {
-                                        width: root.actionSlotWidth
+                                        width: actionsRow.implicitWidth
                                         height: root.actionBarHeight
                                         radius: 4
                                         color: root.actionBgColor
                                         z: 2
+                                        anchors.centerIn: parent
                                 Row {
                                     id: actionsRow
                                     anchors.centerIn: parent
