@@ -856,6 +856,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # ── OSD notifications ─────────────────────────────────────
         self._osd = OsdManager(self._config, self._icons)
         self._osd_status_seen: set[str] = set()
+        # Contacts whose current typing episode already showed an OSD.
+        self._typing_osd_seen: set[str] = set()
 
         # ── Sound notifications ───────────────────────────────────
         self._sounds = SoundPlayer()
@@ -5147,6 +5149,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # a previous session (e.g. during a profile switch).
         self._presence_sound_seen.clear()
         self._osd_status_seen.clear()
+        self._typing_osd_seen.clear()
         self._omemo_probed.clear()
         self._omemo_probing.clear()
         self._presence_osd_grace_until = time.monotonic() + _PRESENCE_OSD_GRACE_S
@@ -13660,8 +13663,15 @@ class MainWindow(QtWidgets.QMainWindow):
         chat = self._chat_window.get_chat(jid)
         if chat:
             chat.set_typing(self._roster_name(jid) or jid.split("@")[0], is_typing)
-        if is_typing:
-            self._maybe_osd_typing(jid)
+        if not is_typing:
+            self._typing_osd_seen.discard(jid)
+            return
+        if jid in self._typing_osd_seen:
+            logger.debug("OSD[typing-skip] jid=%s", jid)
+            return
+        if self._maybe_osd_typing(jid):
+            self._typing_osd_seen.add(jid)
+            logger.debug("OSD[typing] jid=%s", jid)
 
     def _on_typing_local(self, jid: str, is_typing: bool):
         if self._client:
@@ -13677,6 +13687,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if chat:
                 chat.set_typing(self._roster_name(jid) or jid.split("@")[0],
                                 state == "composing")
+        if state in ("paused", "active", "inactive", "gone"):
+            self._typing_osd_seen.discard(jid)
         if state in ("active", "inactive", "gone"):
             self._chat_window.set_remote_activity(jid, state)
         logger.debug("Chat state from %s: %s", jid, state)
@@ -14005,14 +14017,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self._osd.show(QtGui.QIcon(), title, self._osd_body(body),
                        on_click=lambda: self._osd_click(jid))
 
-    def _maybe_osd_typing(self, jid: str):
+    def _maybe_osd_typing(self, jid: str) -> bool:
         cfg = self._config.notifications
         if not cfg.osd_enabled or not cfg.osd_typing or not self._osd_for(jid):
-            return
+            return False
         name = self._roster_name(jid) or jid.split("@")[0]
         self._osd.show(QtGui.QIcon(), tr("osd_typing_title"),
                        tr("osd_typing", name=name),
                        on_click=lambda: self._osd_click(jid))
+        return True
 
     def _is_own_jid(self, jid: str) -> bool:
         """True when *jid* belongs to the account itself (any resource)."""
@@ -14703,6 +14716,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._tray.set_icon(QtGui.QIcon(self._icons.get_status_icon("offline")))
         self._tray.set_current_status("offline")
         self._presence_sound_seen.clear()
+        self._typing_osd_seen.clear()
         self._blocked_jids = set()
         self._conference_roster = set()
         self._pm_roster = set()

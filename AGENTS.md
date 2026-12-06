@@ -1855,7 +1855,10 @@ stack (and resumes it once the cursor leaves all of them), so a notification the
 user is reading — and the ones around it — never vanish under the cursor.
 MainWindow triggers gate on `notifications.osd_enabled` and the
 per-event toggles: `osd_message` (1:1 + private, only while the chat window is
-not the active window on that conversation), `osd_typing`, `osd_status`
+not the active window on that conversation), `osd_typing` (one OSD per
+continuous composing episode; repeated `composing` is suppressed until a
+`paused`/`active`/`inactive`/`gone` state ends it;
+[`tests/test_typing_osd.py`]), `osd_status`
 (`never`/`available`/`any`; the first presence per JID is skipped and the whole
 initial replay stays silent — `_presence_osd_grace_until` starts at
 login/`stream_resumed` and every **newly-seen** contact pushes it out by

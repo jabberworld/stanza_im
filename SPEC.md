@@ -2336,7 +2336,10 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
 - Triggers (all gated on `osd_enabled`):
   - `osd_message`: 1:1 and private-groupchat messages, only when the chat window
   is not the active window on that conversation.
-  - `osd_typing`: a contact starting to compose (XEP-0085).
+  - `osd_typing`: a contact starting to compose (XEP-0085); only one OSD per
+    continuous composing episode. Repeated `composing` stanzas are suppressed
+    while the contact keeps typing; `paused`/`active`/`inactive`/`gone` ends
+    the episode, so a later episode can notify again.
   - `osd_status`: `never` / `available` (crossings between online+chat and any
     other show) / `any` (every transition); skips the first presence per JID and
     the whole initial presence replay — `_presence_osd_grace_until` starts at
