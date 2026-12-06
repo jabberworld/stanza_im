@@ -50,7 +50,16 @@ class _FakeApp(QtCore.QObject):
         self._known_conferences = set()
         self._event_unread = 0
         self.opened = []
+        self.opened_keys = []
         self.events_shown = []
+        self.next_key = ""
+
+    def _next_digest_unread_key(self):
+        return self.next_key
+
+    def _osd_click(self, jid):
+        self.opened_keys.append(jid)
+        self.opened.append(True)
 
     def _on_tray_cycle_unread(self):
         self.opened.append(True)
@@ -157,11 +166,16 @@ fake.unread_changed.emit()
 check("the digest updates in place", len(mgr._windows) == 1
       and "51" in _win._body_label.text())
 
-# 3. clicking opens the topmost unread chat, keeps the digest ----------------
+# 3. clicking opens the next unread chat, keeps the digest -------------------
+fake.next_key = "bob@example.com"
 _win._click()
-check("clicking the digest opens the topmost unread chat",
-      fake.opened == [True])
+check("clicking the digest opens the next unread chat",
+      fake.opened_keys == ["bob@example.com"])
 check("clicking the digest keeps it on screen", len(mgr._windows) == 1)
+fake.next_key = ""
+_win._click()
+check("a click with only the current unread chat does nothing",
+      fake.opened_keys == ["bob@example.com"])
 
 # 3b. a digest key with no normal roster row still opens via the fallback ----
 mgr_pm = OsdManager(_cfg())
@@ -169,14 +183,14 @@ fake_pm = _FakeApp(mgr_pm)
 fake_pm._unread_chats = {
     "room@conf.example/nick": {"unread": 2, "mentions": 0},
 }
-fake_pm._top_digest_unread_key = lambda: "room@conf.example/nick"
-fake_pm._osd_click = lambda jid: fake_pm.opened.append(jid)
+fake_pm._top_digest_unread_key = lambda: "ignored@example.com"
+fake_pm._next_digest_unread_key = lambda: "room@conf.example/nick"
 digest.activate(fake_pm)
 fake_pm.unread_changed.emit()
 check("a PM/room unread key shows a digest", len(mgr_pm._windows) == 1)
 mgr_pm._windows[0]["window"]._click()
 check("a digest click opens a key with no roster row",
-      fake_pm.opened == ["room@conf.example/nick"])
+      fake_pm.opened_keys == ["room@conf.example/nick"])
 digest.deactivate(fake_pm)
 
 # 3c. MainWindow chooses the same top key as the digest ----------------------
@@ -194,9 +208,27 @@ state = SimpleNamespace(
     _roster=SimpleNamespace(_users=[SimpleNamespace(jid="alice@example.com")]),
     _config=SimpleNamespace(connection=SimpleNamespace(conference_servers=[])),
 )
+state._digest_unread_keys = lambda: MainWindow._digest_unread_keys(state)
 check("MainWindow skips an invisible 1:1 key",
       MainWindow._top_digest_unread_key(state) == "alice@example.com")
-state._unread_chats.pop("alice@example.com")
+state._chat_window = SimpleNamespace(
+    current_jid=lambda: "alice@example.com")
+check("MainWindow cycles to the next unread chat",
+      MainWindow._next_digest_unread_key(state) == "room@conf.example")
+state._chat_window = SimpleNamespace(
+    current_jid=lambda: "room@conf.example")
+check("MainWindow wraps the unread cycle",
+      MainWindow._next_digest_unread_key(state) == "alice@example.com")
+state._unread_chats = {
+    "alice@example.com": {"unread": 1, "mentions": 0},
+}
+state._chat_window = SimpleNamespace(
+    current_jid=lambda: "alice@example.com")
+check("only the current unread chat yields no next key",
+      MainWindow._next_digest_unread_key(state) == "")
+state._unread_chats = {
+    "room@conf.example": {"unread": 3, "mentions": 2},
+}
 check("MainWindow falls back to a conference mention",
       MainWindow._top_digest_unread_key(state) == "room@conf.example")
 

@@ -14305,11 +14305,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_tray_status(self, show: str):
         self._apply_status(show)
 
-    def _top_digest_unread_key(self) -> str:
-        """Top unread conversation using the digest's own counting rules."""
+    def _digest_unread_keys(self) -> list[str]:
+        """Unread conversation keys using the digest's own counting rules."""
         chats = self.__dict__.get("_unread_chats") or {}
         conferences = MainWindow._conference_chat_keys(self)
         roster_jids = MainWindow._roster_jid_set(self)
+        keys: list[str] = []
         for key, entry in chats.items():
             if key in conferences:
                 count = int(entry.get("mentions", 0) or 0)
@@ -14318,8 +14319,31 @@ class MainWindow(QtWidgets.QMainWindow):
                     continue
                 count = int(entry.get("unread", 0) or 0)
             if count > 0:
-                return str(key)
-        return ""
+                keys.append(str(key))
+        return keys
+
+    def _top_digest_unread_key(self) -> str:
+        """Top unread conversation using the digest's own counting rules."""
+        keys = self._digest_unread_keys()
+        return keys[0] if keys else ""
+
+    def _next_digest_unread_key(self) -> str:
+        """The unread key after the current chat, or "" when only it remains."""
+        keys = self._digest_unread_keys()
+        if not keys:
+            return ""
+        chat_window = self.__dict__.get("_chat_window")
+        current = ""
+        current_jid = getattr(chat_window, "current_jid", None)
+        if callable(current_jid):
+            current = str(current_jid() or "")
+        if current in keys:
+            if len(keys) == 1:
+                logger.debug("DIGEST[click] only-current key=%s", current)
+                return ""
+            index = keys.index(current)
+            return keys[(index + 1) % len(keys)]
+        return keys[0]
 
     def _on_tray_cycle_unread(self):
         """Middle-click on the tray: open the next chat with unread mail.

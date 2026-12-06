@@ -171,7 +171,17 @@ def _open_top_unread(app) -> None:
             return
     # The tray cycle only walks visible roster contacts.  The digest also
     # counts PM/room keys that may not have a normal roster row, so use its
-    # own key chooser first and fall back to the tray cycle.
+    # own key chooser first and fall back to the tray cycle.  The next key
+    # skips the already-open unread chat, so repeated clicks cycle tabs.
+    next_key = getattr(app, "_next_digest_unread_key", None)
+    if callable(next_key):
+        key = next_key()
+        if key:
+            logger.debug("DIGEST[click] opening key=%s", key)
+            osd_click = getattr(app, "_osd_click", None)
+            if callable(osd_click):
+                osd_click(key)
+        return
     top_key = getattr(app, "_top_digest_unread_key", None)
     if callable(top_key):
         key = top_key()

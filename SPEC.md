@@ -3830,10 +3830,11 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   remembers the total and keeps it hidden until the total grows again; clicking
   it opens the **Events tab** when there are unread events
   (`MainWindow._show_events_tab`, which also shows and raises a hidden or
-  minimised main window), otherwise the topmost unread conversation
-  (`MainWindow._top_digest_unread_key`, using the same conference/roster rules
-  as the counter, with `_on_tray_cycle_unread` as a fallback). `deactivate`
-  disconnects the signal and calls `dismiss_sticky`.
+  minimised main window), otherwise the next unread conversation after the
+  current one (`MainWindow._next_digest_unread_key`, using the same
+  conference/roster rules as the counter). The cycle skips the current unread
+  chat and wraps around; when only the current chat is unread the click is a
+  no-op. `deactivate` disconnects the signal and calls `dismiss_sticky`.
 
 ### 14.8.5 Notification Priority (`core/notification_priorities.py`)
 

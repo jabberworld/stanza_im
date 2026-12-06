@@ -987,11 +987,13 @@ counters restored from disk never pop a digest on the login screen (they still
 show as roster badges). Closing it (its close button, `on_close`) hides it until
 the total grows again; clicking it opens the **Events tab** when there are
 unread events (`MainWindow._show_events_tab`, which also shows/raises a hidden
-or minimised main window), otherwise the topmost unread conversation. The
-latter uses `MainWindow._top_digest_unread_key` — the same key rules as the
-Digest counter, so a room/PM key without a normal roster row is still opened —
-and falls back to `_on_tray_cycle_unread`. `deactivate` disconnects the signals
-and `dismiss_sticky`. [`tests/test_digest.py`]
+or minimised main window), otherwise the next unread conversation after the
+current one. `MainWindow._next_digest_unread_key` uses the same key rules as the
+Digest counter (so a room/PM key without a normal roster row is still opened),
+skips the current unread chat and wraps around, so repeated clicks cycle tabs;
+when only the current chat is unread it returns nothing and the click is a
+no-op. `deactivate` disconnects the signals and `dismiss_sticky`.
+[`tests/test_digest.py`]
 
 **Notification priority** (per-contact, `core/notification_priorities.py`): a
 contact can be marked «Высокий»/«Обычный»/«Низкий» from the roster contact
