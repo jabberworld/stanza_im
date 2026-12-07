@@ -32,6 +32,7 @@ Rectangle {
     property int mentionCount: 0
     property int reactionCount: 0
     property string unreadLabel: "Unread messages"
+    property string mediaPlaceholder: ""
     property string highlightRef: ""
     property string typingText: ""
     property bool scrollSuspended: false
@@ -1358,7 +1359,12 @@ Rectangle {
                                 Component {
                                     id: actionsComponent
                                     Rectangle {
-                                        width: actionsRow.implicitWidth
+                                        property int visibleActionCount: 3
+                                            + (row.outgoingMessage ? 2 : 0)
+                                            + (!row.outgoingMessage
+                                                && model.moderatable ? 1 : 0)
+                                        width: visibleActionCount * root.actionWidth
+                                            + Math.max(0, visibleActionCount - 1)
                                         height: root.actionBarHeight
                                         radius: 4
                                         color: root.actionBgColor
@@ -2032,20 +2038,40 @@ Rectangle {
                                             model.media.url || "", "image")
                                     }
                                 }
-                                Text {
+                                Rectangle {
                                     id: mediaFallback
+                                    objectName: "mediaFallback"
                                     visible: !!(model.media && model.media.url
                                         && !root._mediaThumb(model.media))
-                                    width: parent.width
-                                    text: model.media
-                                        ? ("📎 " + (model.media.name
-                                            || "image")) : ""
-                                    color: root.mutedColor
-                                    font.family: root.timeFontFamily
-                                    font.pixelSize: Math.max(8, root.timeFontSize)
-                                    elide: Text.ElideRight
+                                    width: Math.min(root.width - 50, 260)
+                                    height: 120
+                                    radius: 6
+                                    color: root.actionBgColor
+                                    Image {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        y: 24
+                                        width: 36
+                                        height: 36
+                                        source: root.mediaPlaceholder || ""
+                                        fillMode: Image.PreserveAspectFit
+                                        opacity: 0.55
+                                    }
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: 8
+                                        text: model.media
+                                            ? (model.media.name || "image") : ""
+                                        color: root.mutedColor
+                                        font.family: root.timeFontFamily
+                                        font.pixelSize: Math.max(8, root.timeFontSize)
+                                        elide: Text.ElideMiddle
+                                        horizontalAlignment: Text.AlignHCenter
+                                    }
                                     MouseArea {
                                         anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
                                         onClicked: chatBridge.openMedia(
                                             model.media.url || "",
                                             model.media.kind || "file")

@@ -439,7 +439,9 @@ check("QML avatar spans two text lines",
       and "avatar.width + messageRow.spacing" in chat_qml
       and "fillMode: Image.PreserveAspectFit" in chat_qml)
 check("QML action background wraps only the visible buttons",
-      "width: actionsRow.implicitWidth" in chat_qml
+      "property int visibleActionCount" in chat_qml
+      and "width: visibleActionCount * root.actionWidth" in chat_qml
+      and "width: actionsRow.implicitWidth" not in chat_qml
       and "width: root.actionSlotWidth\n"
           "                                        height: root.actionBarHeight"
       not in chat_qml)
@@ -511,6 +513,10 @@ check("the QML media player has seek and volume controls",
       and "audioOut.volume" in player_src)
 check("the QML media card carries the file name",
       "mediaName" in inline_src and "mediaName" in player_src)
+check("QML failed image previews draw a placeholder card",
+      'objectName: "mediaFallback"' in chat_qml
+      and "root.mediaPlaceholder" in chat_qml
+      and 'model.media.name || "image"' in chat_qml)
 media_view.deleteLater()
 app.processEvents()
 

@@ -18,7 +18,7 @@ import re
 from PyQt6 import QtCore, QtGui, QtWidgets, QtQuickWidgets
 
 from stanza_im.i18n import tr
-from stanza_im.include.constants import RESOURCES_DIR
+from stanza_im.include.constants import RESOURCES_DIR, find_icon
 from stanza_im.ui.chat_message_model import MessageListModel
 from stanza_im.ui.chat_qml_bridge import ChatQmlBridge
 from stanza_im.ui.chat_themes import ChatThemeFactory
@@ -275,6 +275,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                                getattr(self._theme, "_highlight_color",
                                        "#e53935"))
         self._root.setProperty("unreadLabel", tr("chat_unread_marker"))
+        placeholder = find_icon("wb-image.svg")
+        self._root.setProperty(
+            "mediaPlaceholder",
+            QtCore.QUrl.fromLocalFile(placeholder).toString()
+            if placeholder else "")
         self._root.setProperty("bodyFontFamily", body_family)
         self._root.setProperty("bodyFontSize", body_size)
         self._root.setProperty("senderFontFamily", sender_family)

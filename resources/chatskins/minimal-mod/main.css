@@ -190,7 +190,8 @@ a:hover{
     align-items: center;
     justify-content: flex-end;
     gap: 1px;
-    padding: 0 3px;
+    padding: 0 2px;
+    width: max-content;
     height: 16px;
     border-radius: 4px;
     background: #ececec;
