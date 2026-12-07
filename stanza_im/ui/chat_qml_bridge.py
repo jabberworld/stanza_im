@@ -33,6 +33,7 @@ class ChatQmlBridge(QtCore.QObject):
     nearDebug = QtCore.pyqtSignal(str)
     wheelDebug = QtCore.pyqtSignal(str)
     preserveSettled = QtCore.pyqtSignal()
+    zoomRequested = QtCore.pyqtSignal(int)
 
     @QtCore.pyqtSlot(str)
     def openLink(self, url: str) -> None:
@@ -141,6 +142,10 @@ class ChatQmlBridge(QtCore.QObject):
     @QtCore.pyqtSlot()
     def settled(self) -> None:
         self.viewportSettled.emit()
+
+    @QtCore.pyqtSlot(int)
+    def zoomStep(self, direction: int) -> None:
+        self.zoomRequested.emit(int(direction))
 
 
 __all__ = ["ChatQmlBridge"]

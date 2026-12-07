@@ -4169,10 +4169,14 @@ view's always-running 250 ms scroll poll instead compares
 relays any Chromium-initiated zoom to `zoom_changed` — Qt 6 has no
 `zoomFactorChanged` signal, so polling the property is the only reliable relay.
 Both paths feed the same `zoom_changed → text_scale_changed
-→ config.save() + _chat_options` chain. The value is re-applied to any
-(re)opened 1:1 and MUC tab through `ChatWidget.set_text_scale` fed by the
-`ChatWindow._chat_options` snapshot, so reopened tabs never reset to 100 %
-(and `_on_load_finished` re-sends the zoom on every document load). The
+→ config.save() + _chat_options` chain. QML has no Chromium page: its
+`WheelHandler` detects `ControlModifier`, sends a zoom step through
+`ChatQmlBridge.zoomStep`, and `QmlChatView` applies it to the one shared scene.
+The value is re-applied to any (re)opened 1:1 and MUC tab through
+`ChatWidget.set_text_scale` fed by the `ChatWindow._chat_options` snapshot,
+including the shared-scene bind, so reopened tabs never reset to 100 %
+(and `_on_load_finished` re-sends the WebEngine zoom on every document load).
+The
 Preferences → Appearance → Fonts «Масштаб текста чата» slider (same 50–300 %
 range) is bidirectionally synced with the live factor via
 `PreferencesDialog.sync_scale` and saved on Apply; it is a `_SnapSlider`

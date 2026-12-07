@@ -1591,10 +1591,12 @@ and a MAM prepend never re-triggers the next page.
 
 Per-chat text zoom (`chat.text_scale`, default 1.0, clamped to 0.5–3.0 by
 `chat_view.clamp_zoom`): Ctrl+wheel calls `set_chat_zoom`, which is re-applied
-on every `loadFinished` (the document never resets to 100%). `ChatWindow`
+on every `loadFinished` (the document never resets to 100%). In QML the
+`WheelHandler` sends `ControlModifier` steps through
+`ChatQmlBridge.zoomStep` to the one shared `QmlChatView`. `ChatWindow`
 snapshots the value in `_chat_options` and re-applies it to any (re)opened 1:1
-and MUC tab via `ChatWidget.set_text_scale`, so closed-and-reopened tabs keep
-their zoom. The Preferences slider (50–300 %) is synced bidirectionally with
+and MUC tab via `ChatWidget.set_text_scale`, including while binding the
+shared QML scene, so closed-and-reopened tabs keep their zoom. The Preferences slider (50–300 %) is synced bidirectionally with
 the live factor. Because Chromium handles Ctrl+wheel itself once the page
 owns focus (the widget's `wheelEvent` is never invoked), the WebEngine view
 relays the factor through its always-running 250 ms scroll poll: it compares

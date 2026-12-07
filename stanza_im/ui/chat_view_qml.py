@@ -214,6 +214,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.nearDebug.connect(self._on_near_debug)
         b.wheelDebug.connect(self._on_wheel_debug)
         b.preserveSettled.connect(self._on_preserve_settled)
+        b.zoomRequested.connect(self._on_zoom_step)
 
     def _apply_theme(self) -> None:
         if self._root is None:
@@ -1016,6 +1017,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def _on_wheel_debug(self, text: str) -> None:
         logger.debug("QMLWHEEL %s", text)
 
+    def _on_zoom_step(self, direction: int) -> None:
+        if self._shutting_down:
+            return
+        step = 0.1 if int(direction) > 0 else -0.1
+        factor = max(0.5, min(3.0, self._zoom + step))
+        self.set_chat_zoom(factor)
+        self.zoom_changed.emit(factor)
+
     def _on_preserve_settled(self) -> None:
         if self._shutting_down or not self._preserve_pending:
             return
@@ -1411,7 +1420,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 "jumpClicked", "reactionAnchor", "messageContextRequested",
                 "nearTop", "bottomReached", "scrollPositionChanged",
                 "visibleRefsChanged", "anchorVisible", "viewportSettled",
-                "settleDebug", "nearDebug", "wheelDebug", "preserveSettled"):
+                "settleDebug", "nearDebug", "wheelDebug", "preserveSettled",
+                "zoomRequested"):
             try:
                 getattr(bridge, name).disconnect()
             except (AttributeError, TypeError, RuntimeError):

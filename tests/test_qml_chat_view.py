@@ -241,6 +241,24 @@ check("closing every QML tab releases the shared scene",
       shared_window._qml_host is None
       and len(shared_window.findChildren(QmlChatView)) == 0)
 
+scaled_window = ChatWindow(ChatThemeFactory())
+scaled_window.set_chat_options({"renderer": "qml", "text_scale": 2.0})
+scaled_window.open_chat("scaled@example.com", "Scaled")
+app.processEvents()
+check("a shared QML scene receives the saved text scale",
+      scaled_window._qml_host._zoom == 2.0
+      and int(scaled_window._qml_host.rootObject().property("bodyFontSize"))
+      > 16)
+zoom_events = []
+scaled_window._qml_host.zoom_changed.connect(zoom_events.append)
+scaled_window._qml_host._on_zoom_step(1)
+check("QML wheel zoom changes the shared scene scale",
+      abs(scaled_window._qml_host._zoom - 2.0) > 0.01
+      and zoom_events)
+scaled_window.close_all()
+scaled_window.close()
+app.processEvents()
+
 # The QML renderer keeps WebEngine's CSS defaults: 16px body, 11px sender,
 # 9px timestamp.  The old 11px body made every chat look different.
 theme = ChatThemeFactory()
@@ -489,6 +507,9 @@ check("QML action background wraps only the visible buttons",
       not in chat_qml)
 _body_select_qml = chat_qml.split("id: bodySelect", 1)[1].split(
     "onCanceled", 1)[0]
+check("QML Ctrl+wheel zooms the chat instead of scrolling",
+      "event.modifiers & Qt.ControlModifier" in chat_qml
+      and "chatBridge.zoomStep" in chat_qml)
 check("QML body links use the hand cursor",
       "linkAt" in _body_select_qml
       and "property bool overLink" in _body_select_qml

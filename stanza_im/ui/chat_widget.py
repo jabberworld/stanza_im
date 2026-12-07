@@ -779,6 +779,9 @@ class ChatWidget(QtWidgets.QWidget):
         view.show()
         view.set_avatar_radius(self._avatar_radius)
         view.set_notes_enabled(self._notes_enabled)
+        # The widget received its chat options before it owned the shared
+        # scene; re-apply the persisted zoom now that the view exists.
+        view.set_chat_zoom(self._text_scale)
         view.mention_senders = self.is_muc
         self._connect_view_signals(view)
         try:
