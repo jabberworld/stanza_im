@@ -1020,6 +1020,11 @@ Rectangle {
             onWheel: function(event) {
                 if (!event.angleDelta.y)
                     return
+                if (event.modifiers & Qt.ControlModifier) {
+                    chatBridge.zoomStep(event.angleDelta.y > 0 ? 1 : -1)
+                    event.accepted = true
+                    return
+                }
                 var delta = event.angleDelta.y * 2.0
                 var contentMaxY = root._maxScrollY()
                 var oldY = list.contentY
