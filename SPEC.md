@@ -988,7 +988,9 @@ does not touch the config and only returns the new account through
 
 `ui/invite_dialog.py` creates invitations through the server's XEP-0401
 ad-hoc commands (`urn:xmpp:invite#invite` and `#create-account`), presenting
-the returned `uri`, optional `landing-url` and `expire`/`expiry`; when the
+the returned `uri`, optional `landing-url` and `expire`/`expiry`; the
+invitation-type radio rows carry aligned info icons whose multi-line tooltips
+match the radio labels. When the
 invite command is absent the user invitation falls back to a client-generated
 XEP-0379 token in `core/pars_tokens.py` (one use, seven days, profile-local
 0600 JSON). `xmpp:` URIs from argv or the login page's invitation field open

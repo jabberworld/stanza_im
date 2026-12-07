@@ -13,6 +13,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from stanza_im.core import pars_tokens
 from stanza_im.i18n import tr
+from stanza_im.include.constants import find_icon
 from stanza_im.include.utils import format_local_datetime
 from stanza_im.include.xmpp_uri import make_xmpp_uri
 from stanza_im.ui.qr_dialog import QrDialog
@@ -34,17 +35,29 @@ class InviteDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
 
         mode_box = QtWidgets.QGroupBox(tr("invite_kind"), self)
-        mode_layout = QtWidgets.QVBoxLayout(mode_box)
+        mode_layout = QtWidgets.QGridLayout(mode_box)
+        mode_layout.setColumnStretch(0, 1)
         self._user_radio = QtWidgets.QRadioButton(
             tr("invite_user"), mode_box)
         self._user_radio.setChecked(True)
         self._user_radio.setToolTip(tr("invite_user_tip"))
-        mode_layout.addWidget(self._user_radio)
+        self._user_info = self._info_icon(tr("invite_user_tip"), mode_box)
+        mode_layout.addWidget(self._user_radio, 0, 0)
+        mode_layout.addWidget(
+            self._user_info, 0, 1,
+            alignment=QtCore.Qt.AlignmentFlag.AlignRight
+            | QtCore.Qt.AlignmentFlag.AlignVCenter)
         self._account_radio = QtWidgets.QRadioButton(
             tr("invite_account"), mode_box)
         self._account_radio.setToolTip(tr("invite_account_tip"))
+        self._account_info = self._info_icon(
+            tr("invite_account_tip"), mode_box)
         self._account_radio.setEnabled(False)
-        mode_layout.addWidget(self._account_radio)
+        mode_layout.addWidget(self._account_radio, 1, 0)
+        mode_layout.addWidget(
+            self._account_info, 1, 1,
+            alignment=QtCore.Qt.AlignmentFlag.AlignRight
+            | QtCore.Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(mode_box)
 
         form = QtWidgets.QFormLayout()
@@ -105,6 +118,15 @@ class InviteDialog(QtWidgets.QDialog):
         self._account_radio.toggled.connect(self._update_mode)
         self._update_mode()
 
+    @staticmethod
+    def _info_icon(tooltip: str, parent=None) -> QtWidgets.QLabel:
+        label = QtWidgets.QLabel(parent)
+        icon = QtGui.QIcon(find_icon("info.svg"))
+        if not icon.isNull():
+            label.setPixmap(icon.pixmap(16, 16))
+        label.setToolTip(tooltip)
+        return label
+
     def _update_mode(self) -> None:
         account = self._account_radio.isChecked()
         self._username.setEnabled(account)
@@ -122,7 +144,9 @@ class InviteDialog(QtWidgets.QDialog):
         self._account_radio.setEnabled(
             "urn:xmpp:invite#create-account" in commands)
         if "urn:xmpp:invite#invite" not in commands:
-            self._user_radio.setToolTip(tr("invite_user_fallback_tip"))
+            fallback_tip = tr("invite_user_fallback_tip")
+            self._user_radio.setToolTip(fallback_tip)
+            self._user_info.setToolTip(fallback_tip)
 
     def _on_create(self) -> None:
         self._create_btn.setEnabled(False)

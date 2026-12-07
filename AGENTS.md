@@ -2408,7 +2408,9 @@ overwritten. [`tests/test_registration.py`]
 `ui/easy_onboarding_dialog.py`, `core/pars_tokens.py`)**: the Actions menu's
 «Пригласить» opens `InviteDialog`, which discovers `urn:xmpp:invite#invite` /
 `#create-account` through XEP-0050 and shows the returned XMPP URI, landing
-URL/QR and expiry. When no invite command exists, the user invitation falls
+URL/QR and expiry; each invitation-type row carries a right-aligned info icon
+with the same multi-line tooltip, so the icons line up in one column. When no
+invite command exists, the user invitation falls
 back to a client-generated XEP-0379 PARS token (`pars_tokens`,
 `$XDG_DATA_HOME/stanza-im/<jid>/pars_tokens.json`, 0600, one use, seven days);
 account invitations are server-only. Incoming preauth subscription requests
