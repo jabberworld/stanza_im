@@ -1447,8 +1447,10 @@ clears the QML selection so its own copy shortcut is not stolen. A
 `ChatWindow` owns **one shared QML scene** for all QML tabs: the scene is
 moved to the active tab and repopulated from that tab's Python history, while
 inactive tabs keep no `QQuickWidget`/QML scene; switching no longer creates a
-new QML engine, and the scene is released once no QML tab remains. Delegate
-height comes from the body
+new QML engine, and the scene is released once no QML tab remains. A model
+replacement resets the old `_scrollExtent`/footer pad and `contentY` before
+the new rows are measured, so a short chat can never inherit a longer chat's
+scroll range. Delegate height comes from the body
 `Text.implicitHeight` (never volatile
 `TextEdit.contentHeight`), so no hidden measurement copy is needed, and the list
 materialises every delegate for histories up to 2000 rows (`materializeLimit`,

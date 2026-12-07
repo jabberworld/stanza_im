@@ -234,6 +234,23 @@ app.processEvents()
 check("a shared QML scene repopulates the selected tab",
       shared_window._qml_host._model.rowCount() == 1
       and "hello B" in shared_window._qml_host._model.row(0)["body"])
+long_rows = [{
+    "body": "long %d" % i, "sender": "A",
+    "timestamp": "2026-01-01T13:%02d:00Z" % (i % 60),
+    "direction": "incoming", "sender_jid": "a@example.com",
+} for i in range(80)]
+shared_a.set_history(long_rows, 80, True)
+shared_window._focus_tab("a@example.com")
+app.processEvents()
+app.processEvents()
+shared_window._focus_tab("b@example.com")
+app.processEvents()
+app.processEvents()
+_shared_root = shared_window._qml_host.rootObject()
+check("switching a shared scene resets the old scroll extent",
+      float(_shared_root.property("_scrollExtent"))
+      <= float(_shared_root.property("listContentHeight")) + 1.0
+      and float(_shared_root.property("scrollFraction")) == 1.0)
 shared_window.close_all()
 shared_window.close()
 app.processEvents()

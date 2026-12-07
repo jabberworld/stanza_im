@@ -70,6 +70,8 @@ Rectangle {
     property bool _followPending: false
     property bool _padChanging: false
     property real _lastContentY: 0
+    property bool _modelReplacing: false
+    property int _modelReplaceToken: 0
     property int _preserveToken: 0
     property int _jumpToken: 0
     property int _bottomSettleToken: 0
@@ -145,6 +147,38 @@ Rectangle {
         if (root._stickBottom)
             return true
         return root.atRealBottom()
+    }
+
+    function beginModelReplace() {
+        root._modelReplaceToken += 1
+        root._modelReplacing = true
+        root._scrollExtent = 0
+        root._bottomPad = 0
+        root._stickBottom = false
+        root._bottomHit = false
+        root._followPending = false
+        root._pinning = false
+        root._padChanging = false
+        root._programmatic = true
+        root._lastContentY = 0
+        root._nearTopHit = false
+        root._bottomUserRequested = false
+        if (list)
+            list.contentY = 0
+    }
+
+    function finishModelReplace() {
+        var token = root._modelReplaceToken
+        Qt.callLater(function() {
+            if (token !== root._modelReplaceToken)
+                return
+            root._modelReplacing = false
+            root._programmatic = false
+            root._acceptScrollExtent(true)
+            root._updateScrollMetrics()
+            root._lastContentY = list ? list.contentY : 0
+            root.sendVisibleRefsNow()
+        })
     }
 
     function _maxScrollY() {
@@ -986,6 +1020,8 @@ Rectangle {
         interval: 180
         repeat: false
         onTriggered: {
+            if (root._modelReplacing)
+                return
             if (Date.now() - root._lastUserScrollAt < 350) {
                 extentTimer.restart()
                 return
@@ -2100,6 +2136,8 @@ Rectangle {
         }
 
         onContentHeightChanged: {
+            if (root._modelReplacing)
+                return
             root._updateScrollMetrics()
             if (root._scrollExtent <= 0)
                 root._acceptScrollExtent(true)
@@ -2132,6 +2170,8 @@ Rectangle {
             root.sendVisibleRefs()
         }
         onCountChanged: {
+            if (root._modelReplacing)
+                return
             if (list.count <= 0) {
                 root._bottomPad = 0
                 root._scrollExtent = 0
@@ -2155,6 +2195,8 @@ Rectangle {
         }
 
         onContentYChanged: {
+            if (root._modelReplacing)
+                return
             root._updateScrollMetrics()
             if (root.selectionActive)
                 root._refreshSelectionVisibleRange()

@@ -718,9 +718,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def replace_messages(self, messages: list[dict]) -> None:
         """Replace a whole prepared window in one QML model reset."""
+        self._call("beginModelReplace")
         self._call("clearSelection")
         self._model.replace_rows([self._row(values)
                                   for values in (messages or [])])
+        self._call("finishModelReplace")
 
     def add_prepared(self, html_node: str) -> None:
         return
