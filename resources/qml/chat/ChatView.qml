@@ -1810,7 +1810,21 @@ Rectangle {
                                     | Qt.RightButton
                                 hoverEnabled: true
                                 preventStealing: true
-                                cursorShape: Qt.IBeamCursor
+                                property bool overLink: false
+                                function updateLinkCursor(x, y) {
+                                    var editor = bodyEditLoader.visible
+                                        ? bodyEditLoader.item : bodyText
+                                    if (!editor || !editor.linkAt) {
+                                        overLink = false
+                                        return
+                                    }
+                                    var p = editor.mapFromItem(bodySelect, x, y)
+                                    overLink = !!(editor.linkAt(p.x, p.y) || "")
+                                }
+                                cursorShape: overLink
+                                    ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                onEntered: updateLinkCursor(mouseX, mouseY)
+                                onExited: overLink = false
                                 onPressed: function(mouse) {
                                     mouse.accepted = true
                                     if (mouse.button === Qt.RightButton) {
@@ -1822,6 +1836,7 @@ Rectangle {
                                         mouse, bodySelect)
                                 }
                                 onPositionChanged: function(mouse) {
+                                    updateLinkCursor(mouse.x, mouse.y)
                                     if (!pressed || !(mouse.buttons
                                             & Qt.LeftButton))
                                         return

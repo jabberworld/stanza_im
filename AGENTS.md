@@ -1470,7 +1470,9 @@ that content; the first unread message row renders both its divider and the
 message (only `status` rows hide the message row). A reaction chip's `ToolTip`
 shows the same `compute_reactions` `title` (reactors and times) as the WebEngine
 chip, so the QML view also answers who reacted. A text-selection drag has
-`preventStealing: true`;
+`preventStealing: true`; in the body `MouseArea` a hovered rich-text link
+switches the cursor to `Qt.PointingHandCursor` (via `Text.linkAt`), while plain
+text keeps the I-beam.
 the `ListView` is non-interactive for drags and wheel scrolling (2× step) always
 goes through the list handler. Edge auto-scroll starts only when the pointer
 leaves the viewport. Ordinary rows draw a thin separator, the vertical

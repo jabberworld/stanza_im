@@ -405,6 +405,14 @@ check("QML action background wraps only the visible buttons",
       and "width: root.actionSlotWidth\n"
           "                                        height: root.actionBarHeight"
       not in chat_qml)
+_body_select_qml = chat_qml.split("id: bodySelect", 1)[1].split(
+    "onCanceled", 1)[0]
+check("QML body links use the hand cursor",
+      "linkAt" in _body_select_qml
+      and "property bool overLink" in _body_select_qml
+      and "Qt.PointingHandCursor" in _body_select_qml
+      and "cursorShape: Qt.IBeamCursor" not in _body_select_qml
+      and "updateLinkCursor(mouse.x, mouse.y)" in _body_select_qml)
 check("QML selection prevents the ListView from stealing the drag",
       "preventStealing: true" in chat_qml
       and "interactive: false" in chat_qml)
