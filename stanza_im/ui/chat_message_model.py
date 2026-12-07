@@ -116,6 +116,19 @@ class MessageListModel(QtCore.QAbstractListModel):
         self._index = {}
         self.endResetModel()
 
+    def replace_rows(self, rows: list[dict]) -> None:
+        """Replace the complete window in one model reset.
+
+        The QML tab switch uses this instead of one clear + append per row:
+        the delegate layout gets one reset notification, not hundreds.
+        """
+        self.beginResetModel()
+        self._rows = [dict(row) for row in (rows or [])]
+        self._index = {}
+        for index, row in enumerate(self._rows):
+            self._remember(index, row)
+        self.endResetModel()
+
     def append(self, row: dict) -> int:
         index = len(self._rows)
         self.beginInsertRows(QtCore.QModelIndex(), index, index)

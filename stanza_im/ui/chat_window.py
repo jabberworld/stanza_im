@@ -70,6 +70,8 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._own_jid = ""
         self._own_avatar = ""
         self._chat_options = {}
+        self._qml_host = None
+        self._qml_bound_widget = None
         self._participant_font = ("", 0)
         self._input_font = ("", 0)
         self._subject_font = ("", 0)
@@ -171,6 +173,57 @@ class ChatWindow(QtWidgets.QMainWindow):
             if self._tabs:
                 self.show()
 
+    def _ensure_qml_host(self):
+        """The single QML scene shared by all QML tabs in this window."""
+        if self._qml_host is None:
+            from stanza_im.ui.chat_view_qml import QmlChatView
+            self._qml_host = QmlChatView(self._theme)
+        return self._qml_host
+
+    def _bind_qml_widget(self, widget) -> None:
+        if widget is not None and getattr(widget, "_shared_qml", None) is not None:
+            if self._qml_bound_widget is widget:
+                return
+            self._unbind_qml_widget()
+            host = widget._shared_qml
+            host.set_theme(self._muc_theme if widget.is_muc else self._theme)
+            if not getattr(widget, "_initial_load_done", False):
+                # A brand-new tab has no window yet; do not leave the
+                # previous conversation's rows under it while history loads.
+                try:
+                    host.clear()
+                except (AttributeError, RuntimeError):
+                    pass
+            widget.attach_shared_view(host)
+            self._qml_bound_widget = widget
+        else:
+            self._unbind_qml_widget()
+
+    def _unbind_qml_widget(self) -> None:
+        widget = self._qml_bound_widget
+        self._qml_bound_widget = None
+        if widget is None:
+            return
+        try:
+            widget.detach_shared_view()
+        except (AttributeError, RuntimeError):
+            pass
+
+    def _release_qml_if_idle(self) -> None:
+        """Free the shared scene once no QML tab is open any more."""
+        if self._qml_host is None:
+            return
+        if any(getattr(widget, "_shared_qml", None) is not None
+               for widget in self._tabs.values()):
+            return
+        self._unbind_qml_widget()
+        host, self._qml_host = self._qml_host, None
+        try:
+            host.shutdown()
+            host.deleteLater()
+        except (AttributeError, RuntimeError):
+            pass
+
     def open_chat(self, jid: str, display_name: str,
                   focus: bool = True) -> ChatWidget:
         """Open (or focus) a 1-on-1 chat tab for *jid*."""
@@ -185,10 +238,12 @@ class ChatWindow(QtWidgets.QMainWindow):
                 self._focus_tab(jid)
             return widget
 
+        renderer = str(self._chat_options.get("renderer", "webengine")
+                       or "webengine")
+        shared_qml = self._ensure_qml_host() if renderer == "qml" else None
         widget = ChatWidget(
-            jid, display_name, self._theme,
-            renderer=str(self._chat_options.get("renderer", "webengine")
-                         or "webengine"))
+            jid, display_name, self._theme, renderer=renderer,
+            shared_qml=shared_qml)
         widget.set_chat_options(self._chat_options)
         widget.set_own_jid(self._own_jid)
         widget.set_own_avatar(self._own_avatar)
@@ -275,10 +330,12 @@ class ChatWindow(QtWidgets.QMainWindow):
             self._focus_tab(room)
             return widget
 
+        renderer = str(self._chat_options.get("renderer", "webengine")
+                       or "webengine")
+        shared_qml = self._ensure_qml_host() if renderer == "qml" else None
         widget = ChatWidget(
             room, display_name, self._muc_theme, is_muc=True,
-            renderer=str(self._chat_options.get("renderer", "webengine")
-                         or "webengine"))
+            renderer=renderer, shared_qml=shared_qml)
         widget.set_chat_options(self._chat_options)
         widget.set_own_jid(self._own_jid)
         widget.set_own_avatar(self._own_avatar)
@@ -373,6 +430,8 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._tab_unread.pop(jid, None)
         if jid in self._tabs:
             widget = self._tabs[jid]
+            if self._qml_bound_widget is widget:
+                self._unbind_qml_widget()
             widget.detach()
             idx = self._tab_widget.indexOf(widget)
             if idx >= 0:
@@ -389,6 +448,7 @@ class ChatWindow(QtWidgets.QMainWindow):
                 self._previous_jid = None
             if self._active_jid == jid:
                 self._active_jid = None
+            self._release_qml_if_idle()
         if not self._tabs and not self._embedded:
             self.hide()
         self._update_title()
@@ -418,6 +478,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         widget = self._tabs.get(jid)
         if widget is None:
             return False
+        self._bind_qml_widget(widget)
         self._resume_widget(widget)
         return True
 
@@ -427,7 +488,8 @@ class ChatWindow(QtWidgets.QMainWindow):
 
     def _resume_widget(self, widget) -> None:
         """Wake a suspended tab and re-apply the window-level options."""
-        if not getattr(widget, "suspended", False):
+        if (not getattr(widget, "suspended", False)
+                and getattr(widget, "_shared_qml", None) is None):
             return
         widget.resume()
         widget.set_chat_options(self._chat_options)
@@ -1060,11 +1122,13 @@ class ChatWindow(QtWidgets.QMainWindow):
                 self._update_title()
                 return
             self._previous_jid = previous if previous in self._tabs else None
+            self._bind_qml_widget(widget)
             self._resume_widget(widget)
             widget.focus_input()
             self.tab_focused.emit(widget.jid)
         elif current is None:
             self._previous_jid = previous if previous in self._tabs else None
+            self._unbind_qml_widget()
         previous_widget = self._tabs.get(previous) if previous else None
         current_widget = self._tabs.get(current) if current else None
         if (previous and previous != current and previous_widget
@@ -1104,10 +1168,14 @@ class ChatWindow(QtWidgets.QMainWindow):
     def _focus_tab(self, jid: str):
         widget = self._tabs.get(jid)
         if widget:
-            self._resume_widget(widget)
             idx = self._tab_widget.indexOf(widget)
             if idx >= 0:
-                self._tab_widget.setCurrentIndex(idx)
+                if self._tab_widget.currentIndex() == idx:
+                    self._bind_qml_widget(widget)
+                    self._resume_widget(widget)
+                else:
+                    # currentChanged handles the QML bind/resume exactly once.
+                    self._tab_widget.setCurrentIndex(idx)
             self._raise_window(jid)
 
     def _on_message_sent(self, jid: str, body: str):

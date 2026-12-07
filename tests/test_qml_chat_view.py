@@ -29,6 +29,7 @@ from stanza_im.include.media import MediaCache
 from stanza_im.ui.chat_themes import ChatThemeFactory
 from stanza_im.ui.chat_view_qml import QmlChatView
 from stanza_im.ui.chat_widget import ChatWidget
+from stanza_im.ui.chat_window import ChatWindow
 from stanza_im.ui.chat_message_model import MessageListModel
 from stanza_im.ui.media_preview import MediaPreviewService
 
@@ -198,6 +199,47 @@ widget.detach()
 check("detach unloads the QML root", _detached_qml_view._root is None)
 QtTest.QTest.qWait(300)
 widget.close()
+
+# A ChatWindow shares one QML scene between all its QML tabs.
+shared_window = ChatWindow(ChatThemeFactory())
+shared_window.set_chat_options({"renderer": "qml"})
+shared_a = shared_window.open_chat("a@example.com", "A")
+shared_b = shared_window.open_chat("b@example.com", "B")
+shared_c = shared_window.open_chat("c@example.com", "C")
+app.processEvents()
+check("QML tabs share one QML scene",
+      len(shared_window.findChildren(QmlChatView)) == 1)
+check("only the active QML tab owns the shared scene",
+      shared_c._view is shared_window._qml_host
+      and not isinstance(shared_a._view, QmlChatView)
+      and not isinstance(shared_b._view, QmlChatView))
+shared_window._focus_tab("a@example.com")
+app.processEvents()
+check("switching QML tabs reuses the same scene",
+      len(shared_window.findChildren(QmlChatView)) == 1
+      and shared_a._view is shared_window._qml_host
+      and not isinstance(shared_c._view, QmlChatView))
+shared_a.set_history([{
+    "body": "hello A", "sender": "A",
+    "timestamp": "2026-01-01T12:00:00Z", "direction": "incoming",
+    "sender_jid": "a@example.com",
+}], 50, True)
+shared_b.set_history([{
+    "body": "hello B", "sender": "B",
+    "timestamp": "2026-01-01T12:01:00Z", "direction": "incoming",
+    "sender_jid": "b@example.com",
+}], 50, True)
+shared_window._focus_tab("b@example.com")
+app.processEvents()
+check("a shared QML scene repopulates the selected tab",
+      shared_window._qml_host._model.rowCount() == 1
+      and "hello B" in shared_window._qml_host._model.row(0)["body"])
+shared_window.close_all()
+shared_window.close()
+app.processEvents()
+check("closing every QML tab releases the shared scene",
+      shared_window._qml_host is None
+      and len(shared_window.findChildren(QmlChatView)) == 0)
 
 # The QML renderer keeps WebEngine's CSS defaults: 16px body, 11px sender,
 # 9px timestamp.  The old 11px body made every chat look different.

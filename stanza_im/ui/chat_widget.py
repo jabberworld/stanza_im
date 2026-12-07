@@ -528,10 +528,14 @@ class ChatWidget(QtWidgets.QWidget):
 
     def __init__(self, jid: str, display_name: str, theme: ChatThemeFactory,
                  is_muc: bool = False, parent=None,
-                 renderer: str = "webengine"):
+                 renderer: str = "webengine", shared_qml=None):
         super().__init__(parent)
         self.jid = jid
         self._renderer = str(renderer or "webengine").lower()
+        self._shared_qml = shared_qml
+        self._view_signal_target = None
+        self._view_slot = None
+        self._view_slot_layout = None
         self.display_name = display_name
         self.is_muc = is_muc
         self._show_avatars = True
@@ -688,19 +692,18 @@ class ChatWidget(QtWidgets.QWidget):
             logger.debug("CHAT[%s] jid=%s memory sample failed", tag,
                          self.jid, exc_info=True)
 
-    def _create_view(self, theme: ChatThemeFactory):
-        """Build and wire a fresh ``ChatView`` (shared by build/resume)."""
-        # Imported lazily so that importing the UI (login window) never pulls
-        # in QtWebEngine; the module registers the custom URL schemes on load.
-        view = self._make_view(theme)
-        view.set_avatar_radius(self._avatar_radius)
-        view.set_notes_enabled(self._notes_enabled)
-        view.mention_senders = self.is_muc
+    def _connect_view_signals(self, view) -> None:
+        """Route one ChatView/QML scene to this tab while it is active."""
+        if self._view_signal_target is view:
+            return
+        self._disconnect_view_signals()
         view.link_clicked.connect(self._open_link)
         view.link_clicked.connect(self.link_clicked)
         view.reaction_anchor.connect(self._on_reaction_anchor)
         view.reply_requested.connect(self._on_reply_requested)
-        view.document_lost.connect(self._restore_after_document_lost)
+        document_lost = getattr(view, "document_lost", None)
+        if document_lost is not None:
+            document_lost.connect(self._restore_after_document_lost)
         view.zoom_changed.connect(
             lambda factor: self.text_scale_changed.emit(self.jid, factor))
         view.media_save_requested.connect(self.media_save_requested)
@@ -724,6 +727,37 @@ class ChatWidget(QtWidgets.QWidget):
         preserve_settled = getattr(view, "preserve_settled", None)
         if preserve_settled is not None:
             preserve_settled.connect(self._on_history_preserve_settled)
+        self._view_signal_target = view
+
+    def _disconnect_view_signals(self) -> None:
+        view = self._view_signal_target
+        self._view_signal_target = None
+        if view is None:
+            return
+        for name in (
+                "link_clicked", "reaction_anchor", "reply_requested",
+                "document_lost", "zoom_changed", "media_save_requested",
+                "media_copy_requested", "media_open_requested",
+                "share_requested", "bookmark_requested",
+                "add_contact_requested", "note_requested", "near_top",
+                "bottom_reached", "anchor_scroll_failed", "last_seen_changed",
+                "mention_jump_requested", "reaction_jump_requested",
+                "divider_passed", "anchor_visible", "viewport_settled",
+                "preserve_settled"):
+            try:
+                getattr(view, name).disconnect()
+            except (AttributeError, TypeError, RuntimeError):
+                pass
+
+    def _create_view(self, theme: ChatThemeFactory):
+        """Build and wire a fresh ``ChatView`` (shared by build/resume)."""
+        # Imported lazily so that importing the UI (login window) never pulls
+        # in QtWebEngine; the module registers the custom URL schemes on load.
+        view = self._make_view(theme)
+        view.set_avatar_radius(self._avatar_radius)
+        view.set_notes_enabled(self._notes_enabled)
+        view.mention_senders = self.is_muc
+        self._connect_view_signals(view)
         try:
             view.set_mention_count(self._mention_count)
             view.set_unseen_count(self._unread_count)
@@ -731,6 +765,47 @@ class ChatWidget(QtWidgets.QWidget):
         except (AttributeError, RuntimeError):
             pass
         return view
+
+    def attach_shared_view(self, view) -> None:
+        """Insert the ChatWindow-owned QML scene into this tab."""
+        if self._shared_qml is None or view is not self._shared_qml:
+            return
+        if self._view is view:
+            return
+        if self._view_slot_layout is None:
+            return
+        self._view = view
+        self._view_slot_layout.addWidget(view, stretch=1)
+        view.show()
+        view.set_avatar_radius(self._avatar_radius)
+        view.set_notes_enabled(self._notes_enabled)
+        view.mention_senders = self.is_muc
+        self._connect_view_signals(view)
+        try:
+            view.set_mention_count(self._mention_count)
+            view.set_unseen_count(self._unread_count)
+            view.set_reaction_count(self.reaction_count())
+        except (AttributeError, RuntimeError):
+            pass
+
+    def detach_shared_view(self) -> None:
+        """Move the shared QML scene out of this tab without deleting it."""
+        view = self._shared_qml
+        if view is None or self._view is not view:
+            return
+        try:
+            self._suspended_fraction = view.scroll_fraction()
+        except (AttributeError, RuntimeError):
+            self._suspended_fraction = 1.0
+        self._disconnect_view_signals()
+        try:
+            view.hide()
+            if self._view_slot_layout is not None:
+                self._view_slot_layout.removeWidget(view)
+            view.setParent(None)
+        except (AttributeError, RuntimeError):
+            pass
+        self._view = _NullView()
 
     def _make_view(self, theme: ChatThemeFactory):
         """Build the selected message renderer, keeping WebEngine as fallback."""
@@ -822,8 +897,18 @@ class ChatWidget(QtWidgets.QWidget):
         chat_col.setContentsMargins(0, 0, 0, 0)
         chat_col.setSpacing(0)
         self._chat_col = chat_col
-        self._view = self._create_view(theme)
-        chat_col.addWidget(self._view, stretch=1)
+        if self._shared_qml is not None and self._renderer == "qml":
+            # The QML scene is owned by ChatWindow and moved to the active
+            # tab.  Keep an empty slot here; no per-tab QQuickWidget.
+            self._view_slot = QtWidgets.QWidget(self)
+            self._view_slot_layout = QtWidgets.QVBoxLayout(self._view_slot)
+            self._view_slot_layout.setContentsMargins(0, 0, 0, 0)
+            self._view_slot_layout.setSpacing(0)
+            self._view = _NullView()
+            chat_col.addWidget(self._view_slot, stretch=1)
+        else:
+            self._view = self._create_view(theme)
+            chat_col.addWidget(self._view, stretch=1)
 
         # Reply context bar (XEP-0461): shown while composing a reply.
         self._reply_ctx = QtWidgets.QFrame(self)
@@ -2774,13 +2859,26 @@ class ChatWidget(QtWidgets.QWidget):
                 prepare()
             else:
                 self._view.suspend_scroll_reports()
+        bulk_qml = (bool(getattr(self._view, "is_qml", False))
+                    and callable(getattr(self._view, "replace_messages", None)))
+        bulk_messages: list[dict] | None = [] if bulk_qml else None
         if self._cleared:
             marker = (f'<a class="stanza-load" href="stanza:load:" '
                       f'style="color:#1a73e8;text-decoration:underline;">'
                       f'{tr("history_load_from_server")}</a>')
-            self._view.add_status(marker, "")
+            if bulk_messages is not None:
+                bulk_messages.append({
+                    "body": marker, "bodyHtml": marker, "time": "",
+                    "kind": "status"})
+            else:
+                self._view.add_status(marker, "")
         for text, timestamp in self._status_lines:
-            self._view.add_status(text, timestamp)
+            if bulk_messages is not None:
+                bulk_messages.append({
+                    "body": text, "bodyHtml": text, "time": timestamp,
+                    "kind": "status"})
+            else:
+                self._view.add_status(text, timestamp)
         entries = self._ordered_entries()
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(
@@ -2794,42 +2892,55 @@ class ChatWidget(QtWidgets.QWidget):
         self._unread_armed = False
         self._unread_passed = False
         self._quick_response_refs = self._compute_quick_response_refs(entries)
-        prepared = self.__dict__.get("_prepared_html", [])
         current_settings = self._render_settings_hash()
-        if (prepared and (len(prepared) != len(entries)
-                          or self._prepared_settings != current_settings
-                          or not getattr(self._view, "supports_prepared",
-                                         False)
-                          or self.__dict__.get("_delivered_refs", set())
-                          or self.__dict__.get("_read_refs", set())
-                          or any("stanza-unread" in item for item in prepared))):
-            # Session marks are post-render state; a prepared fragment would
-            # otherwise hide a delivered/read marker after a resume.
-            prepared = []
         self._prepared_html = []
-        fragments: list[str] = []
-        refs = [self._render_ref(entry) for entry in entries]
-        marker_html = ChatThemeFactory.render_unread_marker()
-        for index, entry in enumerate(entries):
-            if prepared:
-                html_cache = prepared[index]
-                if marker_html and marker_html in html_cache:
-                    html_cache = html_cache.replace(marker_html, "")
-                html = ((marker_html if self._take_unread_marker(entry)
-                         else "") + html_cache)
-                self._view.add_prepared(html)
-            else:
-                html = self._render_entry(entry)
-                html_cache = html or ""
-                if html_cache.startswith(marker_html):
-                    html_cache = html_cache[len(marker_html):]
-            fragments.append(html_cache)
-        self._render_cache_refs = refs
-        self._render_cache_fragments = fragments
-        self._render_cache_settings = current_settings
-        if fragments and all(fragments):
-            QtCore.QTimer.singleShot(1500, self._save_render_cache)
-        self._set_rendered(entries)
+        if bulk_messages is not None:
+            # QML has no prepared HTML cache.  Build the complete window once
+            # and replace the model in one reset instead of appending every
+            # row (a tab switch otherwise repeated the row-update cost).
+            for entry in entries:
+                bulk_messages.append(self._entry_view_kwargs(
+                    entry, self._take_unread_marker(entry)))
+            self._view.replace_messages(bulk_messages)
+            self._render_cache_refs = [self._render_ref(e) for e in entries]
+            self._render_cache_fragments = []
+            self._render_cache_settings = current_settings
+            self._set_rendered(entries)
+        else:
+            prepared = self.__dict__.get("_prepared_html", [])
+            if (prepared and (len(prepared) != len(entries)
+                              or self._prepared_settings != current_settings
+                              or not getattr(self._view, "supports_prepared",
+                                             False)
+                              or self.__dict__.get("_delivered_refs", set())
+                              or self.__dict__.get("_read_refs", set())
+                              or any("stanza-unread" in item for item in prepared))):
+                # Session marks are post-render state; a prepared fragment
+                # would otherwise hide a delivered/read marker after a resume.
+                prepared = []
+            fragments: list[str] = []
+            refs = [self._render_ref(entry) for entry in entries]
+            marker_html = ChatThemeFactory.render_unread_marker()
+            for index, entry in enumerate(entries):
+                if prepared:
+                    html_cache = prepared[index]
+                    if marker_html and marker_html in html_cache:
+                        html_cache = html_cache.replace(marker_html, "")
+                    html = ((marker_html if self._take_unread_marker(entry)
+                             else "") + html_cache)
+                    self._view.add_prepared(html)
+                else:
+                    html = self._render_entry(entry)
+                    html_cache = html or ""
+                    if html_cache.startswith(marker_html):
+                        html_cache = html_cache[len(marker_html):]
+                fragments.append(html_cache)
+            self._render_cache_refs = refs
+            self._render_cache_fragments = fragments
+            self._render_cache_settings = current_settings
+            if fragments and all(fragments):
+                QtCore.QTimer.singleShot(1500, self._save_render_cache)
+            self._set_rendered(entries)
         cleanup = getattr(self._view, "ensure_single_unread_marker", None)
         if callable(cleanup) and self._unread_boundary:
             cleanup()
@@ -3175,6 +3286,8 @@ class ChatWidget(QtWidgets.QWidget):
         """Mark the widget as torn down: pending async history pages abort."""
         self._released = True
         self._log_memory("detach-before")
+        if self._shared_qml is not None and self._view is self._shared_qml:
+            self.detach_shared_view()
         try:
             self._typing_timer.stop()
         except RuntimeError:
@@ -3243,6 +3356,10 @@ class ChatWidget(QtWidgets.QWidget):
         """
         if self._suspended or self._released:
             return False
+        if self._shared_qml is not None:
+            # The shared QML scene never belongs to an inactive tab; there is
+            # no per-tab QQuickWidget to unload.
+            return False
         self._log_memory("suspend-before")
         try:
             self._resume_render_timer.stop()
@@ -3289,6 +3406,17 @@ class ChatWidget(QtWidgets.QWidget):
 
     def resume(self) -> bool:
         """Rebuild the view after :meth:`suspend` and re-render the chat."""
+        if self._shared_qml is not None:
+            if self._released:
+                return False
+            self._suspended = False
+            if (self._initial_load_done
+                    and self._view is self._shared_qml):
+                # The shared scene is already created; repopulate it in this
+                # switch instead of showing an empty view for 80 ms.
+                self._preserve_fraction = self._suspended_fraction
+                self._render_after_resume()
+            return True
         if not self._suspended or self._released:
             return False
         self._suspended = False

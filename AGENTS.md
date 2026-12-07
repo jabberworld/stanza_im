@@ -1443,10 +1443,12 @@ is not rendered by QML `Text`); nested quotes use an inline `▍` marker in the
 same cell instead of a nested table, which would lose the outer bar. Ctrl+C
 copies the selection through
 `ChatQmlBridge.copyText`/`QmlChatView.copy_selection`; clicking the composer
-clears the QML selection so its own copy shortcut is not stolen. The QML list
-keeps the current and previous tab views alive
-(`ChatWindow.previous_jid()`), so switching back does not recreate a
-`QQuickWidget` or rebuild a frozen chat. Delegate height comes from the body
+clears the QML selection so its own copy shortcut is not stolen. A
+`ChatWindow` owns **one shared QML scene** for all QML tabs: the scene is
+moved to the active tab and repopulated from that tab's Python history, while
+inactive tabs keep no `QQuickWidget`/QML scene; switching no longer creates a
+new QML engine, and the scene is released once no QML tab remains. Delegate
+height comes from the body
 `Text.implicitHeight` (never volatile
 `TextEdit.contentHeight`), so no hidden measurement copy is needed, and the list
 materialises every delegate for histories up to 2000 rows (`materializeLimit`,
@@ -4600,10 +4602,11 @@ text is kept. Returning activity (`eventFilter`) resumes
    frees the `ChatView`/WebEngine page and the MUC participant row widgets
    (the participant data stays in `_users` and `resume` rebuilds the rows) and
    swaps in a `_NullView` stub (messages
-   keep accumulating in Python); for QML `shutdown()` first disconnects the
-   bridge, clears the QML context/root and unloads the source, and the retired
-   `QQuickWidget` is deleted 250 ms later so its destruction never overlaps the
-   next tab's view creation/anchor restore. `resume` (lazy, on tab activation)
+   keep accumulating in Python); QML tabs do not have per-tab `QQuickWidget`s:
+   one shared scene belongs to `ChatWindow`, is moved to the active tab and is
+   repopulated from Python history, so suspend is a no-op for them. The scene is
+   shut down and deleted only when the last QML tab closes. `resume` (lazy, on
+   tab activation) for WebEngine/fallback
    rebuilds the view and re-renders `_history`/`_messages` **once**, deferred by
    80 ms (`_resume_render_timer`): an unread tab replaces that window with its
    history load, whose `_render_all` cancels the timer. The window-level setters

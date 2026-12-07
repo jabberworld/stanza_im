@@ -715,6 +715,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             {"body": text, "bodyHtml": text, "time": timestamp,
              "kind": "status"}))
 
+    def replace_messages(self, messages: list[dict]) -> None:
+        """Replace a whole prepared window in one QML model reset."""
+        self._call("clearSelection")
+        self._model.replace_rows([self._row(values)
+                                  for values in (messages or [])])
+
     def add_prepared(self, html_node: str) -> None:
         return
 
@@ -1354,6 +1360,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def set_avatar_radius(self, pct: int) -> None:
         self._avatar_radius = int(pct or 0)
+        self._apply_view_options()
+
+    def set_theme(self, theme: ChatThemeFactory | None) -> None:
+        """Use *theme* for this scene (a shared view serves 1:1 and MUC tabs)."""
+        if theme is None or theme is self._theme:
+            return
+        self._theme = theme
+        self._apply_theme()
         self._apply_view_options()
 
     def set_chat_zoom(self, factor: float) -> None:
