@@ -4,16 +4,18 @@ Item {
     id: root
     property string mediaUrl: ""
     property string mediaKind: "video"
+    property string mediaName: ""
     property string poster: ""
     property bool debugImages: false
-    property int maxWidth: 260
+    property int maxWidth: 340
     property int maxHeight: 260
     property bool playerRequested: false
     property bool playerFailed: false
     property string errorText: ""
 
-    implicitWidth: Math.min(maxWidth, 260)
-    implicitHeight: Math.min(maxHeight, 260)
+    implicitWidth: Math.min(maxWidth, root.mediaKind === "audio" ? 340 : 480)
+    implicitHeight: root.mediaKind === "audio"
+        ? 44 : Math.min(maxHeight, 180)
     clip: true
 
     onMediaUrlChanged: {
@@ -42,114 +44,159 @@ Item {
                                  root.mediaKind || "file")
     }
 
-    Column {
-        id: content
-        spacing: 4
+    Rectangle {
+        anchors.fill: parent
+        visible: root.mediaKind === "audio"
+        color: "#f1f3f4"
+        radius: 4
+    }
 
-        Item {
-            id: mediaBox
-            width: Math.min(root.maxWidth, 260)
-            height: root.mediaKind === "audio" ? 34
-                : Math.min(root.maxHeight, 180)
+    Row {
+        anchors.fill: parent
+        anchors.leftMargin: 4
+        anchors.rightMargin: 4
+        visible: root.mediaKind === "audio" && !root.playerRequested
+        spacing: 6
 
-            Image {
-                id: posterImage
-                anchors.fill: parent
-                source: root.poster || ""
-                visible: !root.playerRequested && root.mediaKind === "video"
-                    && !!root.poster
-                fillMode: Image.PreserveAspectFit
-                asynchronous: true
-                onStatusChanged: if (status === Image.Error) {
-                    var value = String(source || "")
-                    if (root.debugImages)
-                        console.log("QMLIMG[poster] error len=" + value.length
-                                    + " src=" + value.slice(0, 120))
-                }
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                visible: root.playerRequested
-                color: "transparent"
-            }
-
-            Loader {
-                id: playerLoader
-                anchors.fill: parent
-                active: root.playerRequested
-                source: "InlineMediaPlayer.qml"
-                visible: status === Loader.Ready
-                onLoaded: {
-                    item.mediaUrl = root.mediaUrl
-                    item.mediaKind = root.mediaKind
-                    item.debugImages = root.debugImages
-                    item.maxWidth = Math.min(root.maxWidth, 260)
-                    item.maxHeight = Math.min(root.maxHeight, 180)
-                    item.closeRequested.connect(function() {
-                        root.playerRequested = false
-                    })
-                    item.failed.connect(function(message) {
-                        root.playerFailed = true
-                        root.errorText = String(message || "")
-                        root.playerRequested = false
-                    })
-                }
-            }
-
-            Rectangle {
+        Rectangle {
+            width: 28
+            height: 28
+            anchors.verticalCenter: parent.verticalCenter
+            radius: 14
+            color: "#e3e6e8"
+            Text {
                 anchors.centerIn: parent
-                width: 42
-                height: 42
-                radius: 21
-                color: "#aa000000"
-                visible: !root.playerRequested
-                Text {
-                    anchors.centerIn: parent
-                    text: "▶"
-                    color: "white"
-                    font.pixelSize: 18
-                }
+                text: "▶"
+                color: "#1a73e8"
+                font.pixelSize: 14
             }
-
             MouseArea {
                 anchors.fill: parent
-                enabled: !root.playerRequested
                 onClicked: root._requestPlayer()
             }
         }
-
-        Row {
-            spacing: 6
-            visible: !root.playerRequested || root.playerFailed
-            Text {
-                text: root.mediaKind === "audio" ? "🎵" : "🎬"
-                font.pixelSize: 16
-            }
-            Text {
-                text: "▶"
-                font.pixelSize: 14
-                color: "#1a73e8"
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: root._requestPlayer()
-                }
-            }
-            Text {
-                text: root.mediaKind === "audio" ? "Audio" : "Video"
-                color: "#666"
-                font.pixelSize: 11
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(40, parent.width - 115)
+            text: root.mediaName || "Audio"
+            color: "#3c4043"
+            font.pixelSize: 12
+            elide: Text.ElideMiddle
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: "↗"
+            color: "#1a73e8"
+            font.pixelSize: 16
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root._openViewer()
             }
         }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        visible: root.mediaKind === "video" && !root.playerRequested
+        color: "#000000"
+        radius: 4
+    }
+
+    Image {
+        id: posterImage
+        anchors.fill: parent
+        source: root.poster || ""
+        visible: root.mediaKind === "video" && !root.playerRequested
+            && !!root.poster
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+        onStatusChanged: if (status === Image.Error) {
+            var value = String(source || "")
+            if (root.debugImages)
+                console.log("QMLIMG[poster] error len=" + value.length
+                            + " src=" + value.slice(0, 120))
+        }
+    }
+
+    Rectangle {
+        anchors.centerIn: parent
+        width: 42
+        height: 42
+        radius: 21
+        color: "#aa000000"
+        visible: root.mediaKind === "video" && !root.playerRequested
+        Text {
+            anchors.centerIn: parent
+            text: "▶"
+            color: "white"
+            font.pixelSize: 18
+        }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root._requestPlayer()
+        }
+    }
+
+    Row {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 4
+        visible: root.mediaKind === "video" && !root.playerRequested
+        spacing: 6
 
         Text {
-            width: mediaBox.width
-            visible: root.playerFailed
-            text: root.errorText.length > 0
-                ? root.errorText : "Media playback failed"
-            color: "#b00020"
-            font.pixelSize: 10
-            wrapMode: Text.Wrap
+            width: Math.max(40, parent.width - 24)
+            text: root.mediaName || "Video"
+            color: "white"
+            font.pixelSize: 11
+            elide: Text.ElideMiddle
         }
+        Text {
+            text: "↗"
+            color: "#9ad1ff"
+            font.pixelSize: 16
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root._openViewer()
+            }
+        }
+    }
+
+    Loader {
+        id: playerLoader
+        anchors.fill: parent
+        active: root.playerRequested
+        source: "InlineMediaPlayer.qml"
+        visible: status === Loader.Ready
+        onLoaded: {
+            item.mediaUrl = root.mediaUrl
+            item.mediaKind = root.mediaKind
+            item.mediaName = root.mediaName
+            item.debugImages = root.debugImages
+            item.maxWidth = Math.min(root.maxWidth, 480)
+            item.maxHeight = Math.min(root.maxHeight, 180)
+            item.closeRequested.connect(function() {
+                root.playerRequested = false
+            })
+            item.failed.connect(function(message) {
+                root.playerFailed = true
+                root.errorText = String(message || "")
+                root.playerRequested = false
+            })
+        }
+    }
+
+    Text {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 4
+        visible: root.playerFailed
+        text: root.errorText.length > 0
+            ? root.errorText : "Media playback failed"
+        color: "#b00020"
+        font.pixelSize: 10
+        wrapMode: Text.Wrap
     }
 }

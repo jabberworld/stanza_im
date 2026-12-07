@@ -305,9 +305,47 @@ check("cached image previews expose a local file for QML",
 check("QML rich text does not inline the media thumbnail a second time",
       "stanza-media" not in pic_row["bodyHtml"]
       and "data:image" not in pic_row["bodyHtml"])
+check("QML hides the image URL behind its preview",
+      "example.com" not in pic_row["bodyHtml"]
+      and pic_media.get("preview") is True)
 check("the QML media card still carries the thumbnail file",
-      "example.com" in pic_row["bodyHtml"]
-      and bool(pic_media.get("thumbnailFile")))
+      bool(pic_media.get("thumbnailFile")))
+all_theme = ChatThemeFactory()
+all_theme.set_media_preview(MediaPreviewService(cache), "all", 200)
+all_view = QmlChatView(all_theme)
+all_view.resize(360, 240)
+all_view.add_message(
+    sender="Bob", body="https://example.com/song.mp3", timestamp="12:04",
+    direction="incoming", message_id="aud1",
+    raw_timestamp="2026-11-22T12:04:00Z")
+audio_row = all_view._model.row(0)
+check("QML hides an audio URL behind its player",
+      "example.com" not in audio_row["bodyHtml"]
+      and audio_row["media"].get("kind") == "audio"
+      and audio_row["media"].get("preview") is True)
+all_view.add_message(
+    sender="Bob", body="https://example.com/clip.mp4", timestamp="12:05",
+    direction="incoming", message_id="vid2",
+    raw_timestamp="2026-11-22T12:05:00Z")
+video_preview_row = all_view._model.row(1)
+check("QML hides a video URL behind its player",
+      "example.com" not in video_preview_row["bodyHtml"]
+      and video_preview_row["media"].get("kind") == "video"
+      and video_preview_row["media"].get("preview") is True)
+none_theme = ChatThemeFactory()
+none_theme.set_media_preview(MediaPreviewService(cache), "none", 200)
+none_view = QmlChatView(none_theme)
+none_view.add_message(
+    sender="Bob", body="https://example.com/off.png", timestamp="12:06",
+    direction="incoming", message_id="off1",
+    raw_timestamp="2026-11-22T12:06:00Z")
+none_row = none_view._model.row(0)
+check("QML keeps the URL when media previews are off",
+      "example.com" in none_row["bodyHtml"]
+      and not none_row["media"].get("preview"))
+none_view.deleteLater()
+all_view.deleteLater()
+app.processEvents()
 chat_qml = open(os.path.join(_ROOT, "resources/qml/chat/ChatView.qml"),
                 encoding="utf-8").read()
 check("the QML last visible index never falls back to the model tail",
@@ -466,6 +504,13 @@ check("Qt Multimedia is isolated in the on-demand player",
 check("the QML media card exposes a pause operation",
       "function pause()" in inline_src
       and "function pauseMedia()" in chat_qml)
+check("QML media cards are gated on the preview flag",
+      "model.media.preview" in chat_qml)
+check("the QML media player has seek and volume controls",
+      "Slider {" in player_src and "setPosition" in player_src
+      and "audioOut.volume" in player_src)
+check("the QML media card carries the file name",
+      "mediaName" in inline_src and "mediaName" in player_src)
 media_view.deleteLater()
 app.processEvents()
 

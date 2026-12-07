@@ -437,19 +437,6 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             values = dict(values)
             values["body"] = body
         row["body"] = body
-        body_html = values.get("bodyHtml") or values.get("body_html")
-        if body_html is None:
-            body_html = self._body_html(values)
-        row["bodyHtml"] = str(body_html or "")
-        if action:
-            from stanza_im.include.utils import escape_html
-            sender = str(row.get("sender") or "")
-            row["displayHtml"] = (
-                "* %s %s" % (escape_html(sender), row["bodyHtml"]))
-            row["displayText"] = "* %s %s" % (sender, body)
-        else:
-            row["displayHtml"] = row["bodyHtml"]
-            row["displayText"] = body
         row["time"] = str(values.get("time") or values.get("timestamp") or "")
         row["rawTime"] = str(values.get("rawTime")
                             or values.get("raw_timestamp") or "")
@@ -519,7 +506,28 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                                  or 0))
             except Exception:
                 pass
+        if not media.get("name") and media.get("url"):
+            from stanza_im.include.media import filename_from_url
+            media["name"] = filename_from_url(str(media.get("url") or ""))
+        preview = self._media_preview_ready(media)
+        media["preview"] = preview
         row["media"] = media
+        body_for_html = body
+        if preview:
+            body_for_html = self._body_without_media_url(body, media)
+        body_html = values.get("bodyHtml") or values.get("body_html")
+        if body_html is None:
+            body_html = self._body_html(values, body_for_html)
+        row["bodyHtml"] = str(body_html or "")
+        if action:
+            from stanza_im.include.utils import escape_html
+            sender = str(row.get("sender") or "")
+            row["displayHtml"] = (
+                "* %s %s" % (escape_html(sender), row["bodyHtml"]))
+            row["displayText"] = "* %s %s" % (sender, body)
+        else:
+            row["displayHtml"] = row["bodyHtml"]
+            row["displayText"] = body
         row["unreadMarker"] = bool(values.get("unreadMarker",
                                              values.get("unread_marker")))
         row["outgoing"] = bool(values.get("outgoing"))
@@ -547,8 +555,35 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 _image_source_debug(media.get("thumbnailFile")))
         return row
 
-    def _body_html(self, values: dict) -> str:
-        body = str(values.get("body") or "")
+    def _media_preview_ready(self, media: dict) -> bool:
+        """Whether a QML media card/player will be shown for *media*."""
+        service = getattr(self._theme, "_media", None)
+        url = str((media or {}).get("url") or "")
+        if service is None or not url:
+            return False
+        if not url.startswith(("http://", "https://")):
+            return False
+        try:
+            return bool(service.previewable(url, media))
+        except Exception:  # noqa: BLE001 - preview policy is best effort
+            return False
+
+    def _body_without_media_url(self, body: str, media: dict) -> str:
+        """Strip the media fallback URL once its card replaces the link."""
+        text = body
+        try:
+            text, _visible = self._theme._media_body(body, media)
+        except Exception:  # noqa: BLE001
+            text = body
+        url = str((media or {}).get("url") or "")
+        if url and url in text:
+            text = text.replace(url, "", 1)
+            text = re.sub(r"[ \t]{2,}", " ", text).strip()
+        return text
+
+    def _body_html(self, values: dict, body_text: str | None = None) -> str:
+        raw_body = values.get("body") if body_text is None else body_text
+        body = str(raw_body or "")
         if not body:
             return ""
         try:

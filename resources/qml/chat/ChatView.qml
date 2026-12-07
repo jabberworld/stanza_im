@@ -1976,6 +1976,7 @@ Rectangle {
                         Loader {
                             id: inlineMedia
                             active: !!(model.media && model.media.url
+                                && model.media.preview
                                 && (model.media.kind === "video"
                                     || model.media.kind === "audio"))
                             source: "InlineMedia.qml"
@@ -1983,10 +1984,14 @@ Rectangle {
                             onLoaded: {
                                 item.mediaUrl = model.media.url
                                 item.mediaKind = model.media.kind
+                                item.mediaName = model.media.name || ""
                                 item.poster = root._mediaThumb(model.media)
                                 item.debugImages = root.debugImages
-                                item.maxWidth = Math.min(root.width - 50, 260)
-                                item.maxHeight = Math.min(root.height - 80, 260)
+                                item.maxWidth = Math.min(
+                                    root.width - 50,
+                                    model.media.kind === "audio" ? 340 : 480)
+                                item.maxHeight = Math.min(
+                                    root.height - 80, 260)
                             }
                         }
                         Binding {
@@ -2000,8 +2005,8 @@ Rectangle {
                             id: mediaImageLoader
                             width: parent.width
                             active: !!(model.media && model.media.url
-                                && model.media.kind !== "video"
-                                && model.media.kind !== "audio")
+                                && model.media.preview
+                                && model.media.kind === "image")
                             sourceComponent: mediaImageComponent
                         }
                         Component {
@@ -2034,7 +2039,7 @@ Rectangle {
                                     width: parent.width
                                     text: model.media
                                         ? ("📎 " + (model.media.name
-                                            || model.media.url || "")) : ""
+                                            || "image")) : ""
                                     color: root.mutedColor
                                     font.family: root.timeFontFamily
                                     font.pixelSize: Math.max(8, root.timeFontSize)
