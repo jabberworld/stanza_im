@@ -4,6 +4,7 @@ Run with:
     LD_LIBRARY_PATH=$HOME/.local/qtlibs/usr/lib/x86_64-linux-gnu \
     QT_QPA_PLATFORM=offscreen python3 tests/test_time_helpers.py
 """
+import datetime
 import os
 import re
 import sys
@@ -12,7 +13,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from stanza_im.include.utils import (
-    format_local_datetime, local_time_from_tzo, status_icon_html)
+    format_local_datetime, local_time_from_tzo, local_today, status_icon_html,
+    ts_to_time)
 
 FAILURES = []
 
@@ -44,6 +46,18 @@ check("compact offset accepted",
       local_time_from_tzo("+0200", now=0) == "1970-01-01 02:00:00")
 check("missing tzo returns empty", local_time_from_tzo("") == "")
 check("malformed tzo returns empty", local_time_from_tzo("Z") == "")
+
+# ts_to_time: today is time-only, any earlier local day carries the date ----
+_now = datetime.datetime.now().astimezone()
+_midnight = _now.replace(hour=0, minute=0, second=0, microsecond=0)
+_yesterday_late = _midnight - datetime.timedelta(minutes=1)
+check("the local today helper uses the local calendar date",
+      local_today() == datetime.date.today().isoformat())
+check("a today message shows only the time",
+      re.match(r"^\d{2}:\d{2}:\d{2}$", ts_to_time(_now.isoformat())))
+check("a yesterday message shows the full date even under 24 hours",
+      ts_to_time(_yesterday_late.isoformat())
+      == _yesterday_late.strftime("%Y-%m-%d %H:%M:%S"))
 
 # status_icon_html: presence show -> jabber-<key>.png ------------------------
 check("online icon", "jabber-online.png" in status_icon_html("online"))

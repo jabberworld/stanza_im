@@ -687,6 +687,28 @@ widget._jump_to_next_mention()
 check("a mention outside the window pages the local archive",
       widget.jumped == ["arc-old"] and widget.unread_mention_count() == 0)
 
+# A mention ref is only dropped after the view confirms the row is visible.
+widget = bare_chat()
+widget._mention_refs = ["m-1"]
+widget._history = [{"timestamp": "2026-10-02T10:00:00Z",
+                    "origin_id": "m-1", "direction": "incoming"}]
+widget._view.visible_refs = lambda: ["m-1"]
+_seen_calls = []
+widget._on_last_seen = lambda *a, **k: _seen_calls.append((a, k))
+widget._confirm_mention_visible("m-1")
+check("a visible mention is dropped and reported as seen",
+      widget.unread_mention_count() == 0
+      and _seen_calls and _seen_calls[0][1].get("force") is True)
+
+widget = bare_chat()
+widget._mention_refs = ["m-1"]
+widget._history = [{"timestamp": "2026-10-02T10:00:00Z",
+                    "origin_id": "m-1", "direction": "incoming"}]
+widget._view.visible_refs = lambda: []
+widget._confirm_mention_visible("m-1", attempt=2)
+check("an invisible mention stays retryable",
+      widget.unread_mention_count() == 1)
+
 # 9. static wiring ------------------------------------------------------------
 check("the room counts mentions from the highlight rule",
       "self._bump_unread(room, mention=is_mention)" in _mw_src

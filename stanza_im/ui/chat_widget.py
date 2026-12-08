@@ -651,6 +651,9 @@ class ChatWidget(QtWidgets.QWidget):
         self._mention_refs: list[str] = []
         self._unread_count = 0
         self._mention_count = 0
+        # Local calendar day of the last rendered timestamp labels.  A tab
+        # kept open across midnight refreshes once on its next show.
+        self._rendered_day = ""
         # Unseen reactions on our own messages: refs in arrival order with
         # their pending reaction count (session-only).
         self._reaction_refs: list[str] = []
@@ -2991,6 +2994,8 @@ class ChatWidget(QtWidgets.QWidget):
                 "RENDER[end] id=%d reason=%s jid=%s rows=%d elapsed_ms=%.1f",
                 render_id, reason, self.jid, len(entries),
                 (time.monotonic() - render_start) * 1000)
+        from stanza_im.include.utils import local_today
+        self._rendered_day = local_today()
         return entries
 
     def _resume_render_scroll_reports(self) -> None:
@@ -3029,11 +3034,12 @@ class ChatWidget(QtWidgets.QWidget):
     def _render_settings_hash(self) -> str:
         """Hash every setting that changes prepared message HTML."""
         from stanza_im.include.constants import VERSION_DISPLAY
+        from stanza_im.include.utils import local_today
         theme = self.__dict__.get("_theme")
         if theme is None:
             return ""
         payload = (
-            VERSION_DISPLAY, self.is_muc, self._own_jid,
+            VERSION_DISPLAY, local_today(), self.is_muc, self._own_jid,
             self._own_avatar, self._peer_avatar, self._avatar_radius,
             self._colored_muc_nicks, self._show_muc_hats, self._show_avatars,
             self._text_scale,
@@ -3713,6 +3719,7 @@ class ChatWidget(QtWidgets.QWidget):
             self.anchor_settled.emit(self.jid)
         except (AttributeError, RuntimeError):
             pass
+        QtCore.QTimer.singleShot(0, self._refresh_day_if_needed)
         QtCore.QTimer.singleShot(0, self.retry_pending_near_top)
 
     def _on_viewport_settled(self) -> None:
@@ -3908,16 +3915,71 @@ class ChatWidget(QtWidgets.QWidget):
         return len(self._mention_refs)
 
     def _jump_to_next_mention(self) -> None:
-        """Scroll to the earliest mention we have not looked at yet."""
+        """Scroll to the earliest mention we have not looked at yet.
+
+        The ref stays at the front until the view confirms it is visible: a
+        failed/deferred jump must leave the next click able to retry, and a
+        successful jump must advance the seen/mention state even when QML
+        reports the bottom for that row.
+        """
         if not self._mention_refs:
             return
-        ref = self._mention_refs.pop(0)
+        ref = self._mention_refs[0]
         entry = self._find_message(ref)
         if entry is not None:
             self._scroll_to_entry(entry)
         else:
             # Outside the rendered window: walk the local archive towards it.
             self._jump_to_message(ref)
+        visible = self._mention_visible_refs()
+        if visible is None:
+            # Legacy/test views without visible_refs keep the old immediate
+            # walk; production views confirm the target asynchronously.
+            self._mention_refs.pop(0)
+            return
+        if ref in visible:
+            self._confirm_mention_visible(ref)
+        else:
+            QtCore.QTimer.singleShot(
+                250, lambda target=ref: self._confirm_mention_visible(target))
+
+    def _mention_visible_refs(self) -> set[str] | None:
+        try:
+            refs = self._view.visible_refs()
+        except (AttributeError, RuntimeError, TypeError):
+            return None
+        if not isinstance(refs, (list, tuple, set)):
+            return None
+        return {str(ref) for ref in refs if ref}
+
+    def _confirm_mention_visible(self, ref: str, attempt: int = 0) -> None:
+        """Finish a mention jump once the target row is actually visible."""
+        if self._released or not ref or ref not in self._mention_refs:
+            return
+        visible = self._mention_visible_refs()
+        if visible is None:
+            return
+        if ref not in visible:
+            if attempt < 2:
+                QtCore.QTimer.singleShot(
+                    250, lambda target=ref, n=attempt + 1:
+                    self._confirm_mention_visible(target, n))
+            else:
+                logger.debug("MENTION[not-visible] jid=%s ref=%r",
+                             self.jid, ref)
+            return
+        entry = self._find_message(ref)
+        if entry is None:
+            return
+        self._mention_refs = [item for item in self._mention_refs
+                              if item != ref]
+        ts = str(entry.get("timestamp") or "")
+        sid = str(entry.get("stanza_id") or entry.get("archive_id") or "")
+        logger.debug("MENTION[visible] jid=%s ref=%r ts=%r", self.jid, ref, ts)
+        # Bypass the "bottom means read" shortcut: the QML view can be at the
+        # bottom without having emitted a user bottom report, and the mention
+        # still has to leave the @ counter.
+        self._on_last_seen(ref, ts, sid, force=True)
 
     # ── Reactions on our own messages ─────────────────────────────
 
@@ -5688,6 +5750,32 @@ class ChatWidget(QtWidgets.QWidget):
         super().showEvent(event)
         self.reapply_fonts()
         self._replay_pending_anchor()
+        self._refresh_day_if_needed()
+
+    def _refresh_day_if_needed(self) -> bool:
+        """Re-render once when an open tab is shown on a later local day.
+
+        Timestamp labels depend on the current local date: yesterday's rows
+        carry a full date.  A tab that stayed open across midnight is refreshed
+        only when it is shown again (not by a background timer), so an idle
+        conversation is not re-rendered on every midnight.
+        """
+        if (self.__dict__.get("_released", False)
+                or self.__dict__.get("_suspended", False)):
+            return False
+        rendered = str(self.__dict__.get("_rendered_day") or "")
+        if not rendered or self.anchor_restore_pending():
+            return False
+        if self.__dict__.get("_unread_resolving", False):
+            return False
+        from stanza_im.include.utils import local_today
+        today = local_today()
+        if rendered == today:
+            return False
+        logger.debug("RENDER[day-change] jid=%s old=%s new=%s",
+                     self.jid, rendered, today)
+        self._render_all("day-change")
+        return True
 
     def _replay_pending_anchor(self) -> None:
         """Retry a read-anchor restore once the tab is actually visible.
@@ -6144,7 +6232,8 @@ class ChatWidget(QtWidgets.QWidget):
         self._user_scrolled_up = False
         self._bottom_user_requested = True
 
-    def _on_last_seen(self, ref: str = "", ts: str = "", sid: str = ""):
+    def _on_last_seen(self, ref: str = "", ts: str = "", sid: str = "",
+                      force: bool = False):
         try:
             ref, ts, sid = str(ref or ""), str(ts or ""), str(sid or "")
             consumer = getattr(self._view, "consume_anchor_move", None)
@@ -6158,9 +6247,9 @@ class ChatWidget(QtWidgets.QWidget):
             not_newer = bool(ts) and bool(self._last_seen_ts) \
                 and ts <= self._last_seen_ts
             logger.debug(
-                "SEEN[widget] ref=%r ts=%r sid=%r scrolled_up=%s same=%s "
-                "not_newer=%s last_seen=%r seen=%r",
-                ref, ts, sid, scrolled_up, same, not_newer,
+                "SEEN[widget] ref=%r ts=%r sid=%r scrolled_up=%s force=%s "
+                "same=%s not_newer=%s last_seen=%r seen=%r",
+                ref, ts, sid, scrolled_up, force, same, not_newer,
                 self._last_seen_ts, self._seen_ts)
             # A view sitting at the newest message is *read*, not partially
             # read: the bottom report owns that transition.  Skipping here also
@@ -6169,7 +6258,7 @@ class ChatWidget(QtWidgets.QWidget):
             # A view that *claims* to be at the bottom but reports an older
             # row (after a mention/quote jump) is only partially read; a false
             # atBottom must not freeze the mention counter.
-            if not scrolled_up:
+            if not scrolled_up and not force:
                 entries = self._ordered_entries()
                 newest = entries[-1] if entries else None
                 newest_ts = str((newest or {}).get("timestamp") or "")

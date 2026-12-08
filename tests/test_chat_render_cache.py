@@ -86,6 +86,40 @@ entry["body"] = "edited"
 check("an edited row invalidates the prepared window",
       w.load_prepared([entry]) is None)
 
+# Prepared timestamp labels depend on the local day, so a cache prepared on a
+# previous day must not be reused after midnight.
+import stanza_im.include.utils as _utils
+_old_today = _utils.local_today
+_utils.local_today = lambda: "2099-01-01"
+try:
+    _next_day_settings = w._render_settings_hash()
+finally:
+    _utils.local_today = _old_today
+check("the prepared cache hash includes the local day",
+      _next_day_settings != settings)
+
+_day_widget = ChatWidget.__new__(ChatWidget)
+_day_widget.jid = "bob@example.com"
+_day_widget._rendered_day = "2000-01-01"
+_day_widget._released = False
+_day_widget._suspended = False
+_day_widget._unread_resolving = False
+_day_widget.anchor_restore_pending = lambda: False
+_day_calls = []
+
+
+def _record_day_render(reason):
+    _day_calls.append(reason)
+    _day_widget._rendered_day = _utils.local_today()
+
+
+_day_widget._render_all = _record_day_render
+check("showing a tab on a later day re-renders it once",
+      _day_widget._refresh_day_if_needed() is True
+      and _day_calls == ["day-change"]
+      and _day_widget._refresh_day_if_needed() is False
+      and _day_calls == ["day-change"])
+
 # Ordered-entry cache: scrolling asks for this list repeatedly.
 from stanza_im.ui.chat_widget import ChatWidget as _CW
 w2 = _CW.__new__(_CW)

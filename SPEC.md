@@ -2167,6 +2167,11 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   the local archive back before a fallback. Unread reconciliation never runs
   before the initial history window exists, and a render keeps at most one
   unread divider.
+- Chat timestamps are formatted by `include/utils.ts_to_time`: a row from the
+  current local day shows only `hh:mm:ss`, any other local day carries the full
+  `YYYY-MM-DD hh:mm:ss` date. An open tab re-renders once on its next show after
+  midnight (`ChatWidget._rendered_day`), and the prepared-HTML cache hash
+  includes `local_today()` so yesterday's fragments are not reused.
 - In a conference an unread message naming our nickname also shows a floating
   `@ N` button left of the `▼ N` one (shared `#stanza-fabs` row; the WebEngine
   backend uses the in-page `#stanza-mention` div, the fallback a `QToolButton`,
@@ -2177,7 +2182,10 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   subtracts `ChatWidget.count_mentions_since`); the local `_mention_refs` is only
   the first-click target, refreshed by `_drop_seen_mentions`. Each click jumps to
   the next not-yet-shown mention (paging the local archive when it is outside the
-  rendered window) and reaching the newest message disarms it. The target list is
+  rendered window); the ref stays at the front until the view confirms it is
+  visible, then `_confirm_mention_visible` removes it and forces the seen/mention
+  update even on a bottom report. A failed jump remains retryable instead of
+  becoming a no-op. The target list is
   rebuilt from the window on open (`ChatWidget.refresh_unread_mentions`) and
   after a deferred archive resolve, and a joined room loads its history with the
   read anchor (`MainWindow._on_muc_joined`), so the button appears on open and

@@ -91,8 +91,18 @@ def format_duration(seconds: int) -> str:
     return f"{minutes:02d}:{secs:02d}"
 
 
+def local_today() -> str:
+    """Return the current local calendar date as ``YYYY-MM-DD``."""
+    return datetime.date.today().isoformat()
+
+
 def ts_to_time(ts: str | None) -> str:
-    """Format an ISO timestamp, including the date when older than one day."""
+    """Format an ISO timestamp for a chat row.
+
+    Today's rows show only ``hh:mm:ss``; rows from any other local calendar
+    day carry the full ``YYYY-MM-DD hh:mm:ss`` date so a midnight rollover
+    cannot make yesterday's message look like it preceded today's.
+    """
     if ts is None:
         return format_time()
     if not isinstance(ts, str):
@@ -106,9 +116,9 @@ def ts_to_time(ts: str | None) -> str:
                 ts.replace("Z", "+00:00"))
             if parsed.tzinfo is not None:
                 parsed = parsed.astimezone()
-            now = datetime.datetime.now(parsed.tzinfo)
-            fmt = "%Y-%m-%d %H:%M:%S" if now - parsed >= datetime.timedelta(days=1) \
-                else "%H:%M:%S"
+            today = datetime.datetime.now(parsed.tzinfo).date()
+            fmt = ("%H:%M:%S" if parsed.date() == today
+                   else "%Y-%m-%d %H:%M:%S")
             return parsed.strftime(fmt)
         except ValueError:
             pass

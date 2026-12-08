@@ -1579,8 +1579,14 @@ rendering. After an open render, `ChatWidget` saves the fragments in the
 background. A low-priority idle warmup prepares up to 20 unread/bookmarked
 conversations through `chat_render_prepare.render_prepared` without creating
 WebEngine tabs; cache entries are invalidated by message edits/retractions/
-reactions, theme/font changes (settings hash), avatar updates and history clear.
-[`tests/test_chat_render_cache.py`, `tests/test_chat_render_prepare.py`]
+reactions, theme/font changes (settings hash), local-day changes, avatar
+updates and history clear. Message timestamps come from `utils.ts_to_time`:
+today's rows show only `hh:mm:ss`, any other local calendar day carries the full
+`YYYY-MM-DD hh:mm:ss` date. `ChatWidget._rendered_day` refreshes an open tab
+once on its next show after midnight; the prepared-cache settings hash includes
+`local_today()`, so yesterday's fragments are not reused.
+[`tests/test_chat_render_cache.py`, `tests/test_chat_render_prepare.py`,
+`tests/test_time_helpers.py`]
 
 **Theme engine** (`chat_themes.py`): Loads HTML templates and CSS variants from
 `resources/chatskins/minimal-mod/` or `candy/`. Templates use `%sender%`,
@@ -1791,7 +1797,12 @@ subtracts `ChatWidget.count_mentions_since(prev_seen, ts)` alongside the unread
 count. The local `_mention_refs` list is only the first-click target: each click
 jumps to the oldest mention not yet looked at (`_jump_to_next_mention`:
 `scroll_to_message` when it is rendered, else `_jump_to_message` paging the
-local archive) and `_drop_seen_mentions` removes the ones already shown;
+local archive). The ref stays at the front until the view confirms it is
+visible (`_confirm_mention_visible`, retried a couple of times); a confirmed
+mention is removed and reported through `_on_last_seen(..., force=True)`, so a
+QML view that claims to be at the bottom cannot freeze the `@` counter, and a
+failed jump remains retryable instead of becoming a no-op.
+`_drop_seen_mentions` removes the ones already shown;
 `_on_chat_reached_bottom` (reaching the newest message, see the unread
 paragraph below) calls `mark_mentions_read`, which clears the rest. The list is
 **rebuilt from the window** on open (`refresh_unread_mentions`: every mention of

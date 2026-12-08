@@ -376,6 +376,16 @@ w._on_last_seen("m-4", "2026-10-02T10:04:00Z", "sid-4")
 check("an older row on a false bottom advances the seen point",
       w._seen_ts == "2026-10-02T10:04:00Z")
 
+w = muc_widget()
+w.set_history([row("2026-10-02T10:03:00Z", "three", "m-3"),
+               row("2026-10-02T10:04:00Z", "four", "m-4"),
+               row("2026-10-02T10:05:00Z", "five", "m-5")],
+              50, False, anchor=ANCHOR)
+w._view.bottom = False
+w._on_last_seen("m-5", "2026-10-02T10:05:00Z", "sid-5", force=True)
+check("an explicit mention jump can advance even on a bottom report",
+      w._seen_ts == "2026-10-02T10:05:00Z")
+
 # 3g. the jump number mirrors the unread counter, the target the block ---------
 w = widget()
 w.set_history([row("2026-10-02T10:03:00Z", "three", "m-3"),
