@@ -254,21 +254,26 @@ Rectangle {
     function _acceptScrollExtent(force) {
         if (!list)
             return
-        // A virtualized contentHeight estimate must never shrink the range;
-        // older pages only add data.  When all delegates are materialized
-        // (count <= materializeLimit) contentHeight is exact, so a smaller
-        // value means the model was replaced/trimmed and the stale range must
-        // not keep a blank footer or allow scrolling below the last message.
+        // A virtualized contentHeight estimate must never shrink the range
+        // below the real last delegate.  ListView can underestimate its
+        // contentHeight after a prepend or a variable-height delegate update,
+        // while the last item still extends past that estimate.
         var height = Math.max(0, list.contentHeight)
+        var actual = root._lastItemBottom()
+        var actualValid = actual > 0 && actual >= list.contentY - 0.5
+        var grow = Math.max(height, actualValid ? actual : 0)
         if (force || root._scrollExtent <= 0) {
             root._scrollExtent = height
         } else if (list.count <= root.materializeLimit
-                   && height < root._scrollExtent - 0.5) {
+                   && height < root._scrollExtent - 0.5
+                   && (!actualValid || actual <= height + 0.5)) {
             root._scrollExtent = height
             root._bottomPad = 0
             root._clampScrollY()
-        } else if (height > root._scrollExtent + 24) {
-            root._scrollExtent = height
+        } else if (grow > root._scrollExtent + 0.5
+                   && ((actualValid && actual > root._scrollExtent + 0.5)
+                       || height > root._scrollExtent + 24)) {
+            root._scrollExtent = grow
         }
         root._updateScrollMetrics()
     }
@@ -316,6 +321,13 @@ Rectangle {
     function atRealBottom() {
         if (!list || list.count <= 0)
             return false
+        // A viewport above the last model row is never at the bottom, even
+        // when an underestimated extent/contentHeight says otherwise.
+        if (root.lastVisibleIndex >= 0
+                && root.lastVisibleIndex < list.count - 1)
+            return false
+        if (root.lastItemReady && root.lastItemBottomPx > 0)
+            return list.contentY + list.height >= root.lastItemBottomPx - 2
         var extent = root._scrollExtent > 0
             ? root._scrollExtent : list.contentHeight
         if (extent <= list.height)
@@ -334,7 +346,8 @@ Rectangle {
         root._updateScrollMetrics()
         if (!root.atRealBottom() || !root.lastItemReady
                 || root.lastItemBottomPx < list.contentY - 0.5
-                || root.lastVisibleIndex < 0) {
+                || root.lastItemBottomPx > list.contentY + list.height + 2
+                || root.lastVisibleIndex < list.count - 1) {
             root._bottomHit = false
             return
         }
@@ -638,6 +651,7 @@ Rectangle {
         chatBridge.preserveDone()
         root._jumpToken += 1
         root._stickBottom = false
+        root._bottomHit = false
         var i = Number(index)
         if (isNaN(i) || i < 0)
             return
@@ -651,13 +665,15 @@ Rectangle {
         list.positionViewAtIndex(i, center ? ListView.Center : ListView.Beginning)
         root._clampScrollY()
         Qt.callLater(function() {
-            if (token !== root._jumpToken)
+            if (!root || token !== root._jumpToken || !list)
                 return
             list.forceLayout()
             list.positionViewAtIndex(
                 i, center ? ListView.Center : ListView.Beginning)
             root._clampScrollY()
+            root._updateScrollMetrics()
             root._programmatic = false
+            root._lastContentY = list.contentY
             root.sendVisibleRefsNow()
         })
     }
@@ -1205,7 +1221,9 @@ Rectangle {
                     if (!root._bottomHit && !root._pinning) {
                         if (!root.lastItemReady || !root.atRealBottom()
                                 || root.lastItemBottomPx < list.contentY - 0.5
-                                || root.lastVisibleIndex < 0)
+                                || root.lastItemBottomPx
+                                    > list.contentY + list.height + 2
+                                || root.lastVisibleIndex < list.count - 1)
                             root._scrollToLastItem("wheel")
                         Qt.callLater(root.reportBottomIfAtEnd)
                     }
@@ -2247,7 +2265,7 @@ Rectangle {
                 root._acceptScrollExtent(true)
             else if (list.count <= root.materializeLimit
                      && list.contentHeight < root._scrollExtent - 0.5)
-                root._acceptScrollExtent(true)
+                root._acceptScrollExtent(false)
             else
                 extentTimer.restart()
             var atBottom = root.atRealBottom()
@@ -2331,7 +2349,8 @@ Rectangle {
             var staleBottom = realBottom
                 && (!root.lastItemReady
                     || root.lastItemBottomPx < contentY - 0.5
-                    || root.lastVisibleIndex < 0)
+                    || root.lastItemBottomPx > contentY + height + 2
+                    || root.lastVisibleIndex < list.count - 1)
             if (!root.scrollSuspended && !root.anchorRestorePending) {
                 if (realBottom && !staleBottom) {
                     root._stickBottom = true

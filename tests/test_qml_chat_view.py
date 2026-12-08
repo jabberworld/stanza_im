@@ -549,6 +549,12 @@ check("a delegate above the viewport is not a ready bottom",
       "root.lastItemReady = bottom > 0 && bottom >= list.contentY - 0.5"
       in chat_qml
       and '_scrollToLastItem("stale-bottom")' in chat_qml)
+check("the scroll extent never shrinks below the last delegate",
+      "var actual = root._lastItemBottom()" in chat_qml
+      and "actual <= height + 0.5" in chat_qml)
+check("atBottom requires the last model row",
+      "root.lastVisibleIndex >= 0" in chat_qml
+      and "root.lastVisibleIndex < list.count - 1" in chat_qml)
 _widget_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_widget.py"),
                    encoding="utf-8").read()
 check("a boundary re-render resumes scroll reports",
@@ -1196,6 +1202,42 @@ check("scrolling after a prepend revalidates the real last delegate",
           pb_list.property("height")) <= pb_bottom + 3.0)
 prepend_bottom_view.shutdown()
 prepend_bottom_view.deleteLater()
+app.processEvents()
+
+mid_after_bottom_view = QmlChatView(ChatThemeFactory())
+mid_after_bottom_view.resize(500, 320)
+mid_after_bottom_view.show()
+for index in range(60):
+    mid_after_bottom_view.add_message(
+        sender="Alice", body="mid %d " % index + "text " * 8,
+        timestamp="12:15", direction="incoming",
+        message_id="mid-tail-%d" % index,
+        raw_timestamp="2026-11-22T12:15:%02dZ" % index)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+mid_after_bottom_view.scroll_to_bottom()
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+mid_after_bottom_view.scroll_to_message("mid-tail-20", highlight=False)
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+mid_root = mid_after_bottom_view.rootObject()
+mid_list = _find_class(mid_root, "QQuickListView")
+check("a middle mention jump is not reported at the bottom",
+      mid_root.property("atBottom") is False
+      and int(mid_root.property("lastVisibleIndex"))
+      < int(mid_list.property("count")) - 1)
+mid_root.setProperty(
+    "_scrollExtent",
+    float(mid_list.property("contentY")) + float(mid_list.property("height")))
+app.processEvents()
+check("a short extent cannot make a middle viewport the bottom",
+      mid_root.property("atBottom") is False)
+mid_after_bottom_view.shutdown()
+mid_after_bottom_view.deleteLater()
 app.processEvents()
 
 mod_view = QmlChatView(ChatThemeFactory())

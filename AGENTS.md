@@ -1516,6 +1516,11 @@ reaching the estimated end revalidates it (`forceLayout`/`_scrollToLastItem`)
 instead of showing blank space below the newest message. The wheel at the
 provisional end runs the same routine, so variable-height rows cannot leave the
 viewport above or below the last message.
+`_scrollExtent` never shrinks below the real last delegate: an underestimated
+`contentHeight` only grows it, so the tail stays reachable. `atRealBottom`
+requires the final model row (or the real last-delegate bottom) to be visible, so
+a mention/quote jump to a middle row cannot be mistaken for the bottom and the
+mention/jump counters keep updating.
 `atBottom`, `scrollFraction` and the scrollbar size use
 `lastItemBottomPx` only when `lastItemReady`; the attached scrollbar position
 stays automatic. User

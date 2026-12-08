@@ -6166,9 +6166,20 @@ class ChatWidget(QtWidgets.QWidget):
             # read: the bottom report owns that transition.  Skipping here also
             # stops the transient "at the bottom" position during an anchor
             # restore from advancing the seen point to the newest message.
+            # A view that *claims* to be at the bottom but reports an older
+            # row (after a mention/quote jump) is only partially read; a false
+            # atBottom must not freeze the mention counter.
             if not scrolled_up:
-                self._seen_move_divider = False
-                return
+                entries = self._ordered_entries()
+                newest = entries[-1] if entries else None
+                newest_ts = str((newest or {}).get("timestamp") or "")
+                newest_ref = (self._reply_target_id(newest)
+                              if newest is not None else "")
+                is_newest = ((ref and newest_ref and ref == newest_ref)
+                             or (ts and newest_ts and ts >= newest_ts))
+                if not newest or is_newest:
+                    self._seen_move_divider = False
+                    return
             # Only a forward move is a new "seen" point; scrolling back up or
             # re-showing an already seen message changes nothing, so it must not
             # be re-reported (which would shrink the unread counter again).
