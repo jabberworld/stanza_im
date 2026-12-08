@@ -45,6 +45,26 @@ def check(name, cond):
         FAILURES.append(name)
 
 
+def _find_class(item, class_name):
+    if item.metaObject().className() == class_name:
+        return item
+    for child in item.childItems():
+        found = _find_class(child, class_name)
+        if found is not None:
+            return found
+    return None
+
+
+def _find_class_contains(item, token):
+    if token in item.metaObject().className():
+        return item
+    for child in item.childItems():
+        found = _find_class_contains(child, token)
+        if found is not None:
+            return found
+    return None
+
+
 view = QmlChatView(ChatThemeFactory())
 view.resize(520, 360)
 view.show()
@@ -244,19 +264,53 @@ shared_window._focus_tab("a@example.com")
 app.processEvents()
 app.processEvents()
 shared_window._focus_tab("b@example.com")
-app.processEvents()
-app.processEvents()
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
 _shared_root = shared_window._qml_host.rootObject()
+_shared_list = _find_class(_shared_root, "QQuickListView")
+_shared_content = float(_shared_list.property("contentHeight"))
+_shared_view = float(_shared_list.property("height"))
 check("switching a shared scene resets the old scroll extent",
       float(_shared_root.property("_scrollExtent"))
-      <= float(_shared_root.property("listContentHeight")) + 1.0
+      <= _shared_content + 1.0
       and float(_shared_root.property("scrollFraction")) == 1.0)
+check("switching a shared scene keeps the viewport inside the content",
+      float(_shared_list.property("contentY"))
+      <= max(0.0, _shared_content - _shared_view) + 2.0)
 shared_window.close_all()
 shared_window.close()
 app.processEvents()
 check("closing every QML tab releases the shared scene",
       shared_window._qml_host is None
       and len(shared_window.findChildren(QmlChatView)) == 0)
+
+# An exact materialized range must shrink when contentHeight does; otherwise a
+# stale estimate keeps a blank footer and lets the wheel scroll past the end.
+stale_extent_view = QmlChatView(ChatThemeFactory())
+stale_extent_view.resize(420, 260)
+stale_extent_view.show()
+for index in range(30):
+    stale_extent_view.add_message(
+        sender="Alice", body="stale %d " % index + "long " * 30,
+        timestamp="12:04", direction="incoming",
+        message_id="stale-extent-%d" % index,
+        raw_timestamp="2026-11-22T12:04:%02dZ" % index)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_stale_root = stale_extent_view.rootObject()
+_stale_root.setProperty("_scrollExtent", 99999.0)
+QtCore.QMetaObject.invokeMethod(
+    _stale_root, "_acceptScrollExtent",
+    QtCore.Qt.ConnectionType.DirectConnection,
+    QtCore.Q_ARG("QVariant", False))
+_stale_height = float(_stale_root.property("listContentHeight"))
+check("an exact materialized range shrinks with its content",
+      float(_stale_root.property("_scrollExtent")) <= _stale_height + 1.0)
+stale_extent_view.shutdown()
+stale_extent_view.deleteLater()
+app.processEvents()
 
 scaled_window = ChatWindow(ChatThemeFactory())
 scaled_window.set_chat_options({"renderer": "qml", "text_scale": 2.0})
@@ -704,26 +758,6 @@ for index in range(40):
 app.processEvents()
 QtTest.QTest.qWait(200)
 scroll_root = scroll_view.rootObject()
-
-
-def _find_class(item, class_name):
-    if item.metaObject().className() == class_name:
-        return item
-    for child in item.childItems():
-        found = _find_class(child, class_name)
-        if found is not None:
-            return found
-    return None
-
-
-def _find_class_contains(item, token):
-    if token in item.metaObject().className():
-        return item
-    for child in item.childItems():
-        found = _find_class_contains(child, token)
-        if found is not None:
-            return found
-    return None
 
 
 scroll_list = _find_class(scroll_root, "QQuickListView")

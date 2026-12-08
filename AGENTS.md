@@ -1448,9 +1448,13 @@ clears the QML selection so its own copy shortcut is not stolen. A
 moved to the active tab and repopulated from that tab's Python history, while
 inactive tabs keep no `QQuickWidget`/QML scene; switching no longer creates a
 new QML engine, and the scene is released once no QML tab remains. A model
-replacement resets the old `_scrollExtent`/footer pad and `contentY` before
-the new rows are measured, so a short chat can never inherit a longer chat's
-scroll range. Delegate height comes from the body
+replacement resets the old `_scrollExtent`/footer pad, `lastItemBottomPx` and
+`contentY`, then waits for two equal `contentHeight` measurements before it
+accepts the new extent and clamps `contentY`; a deferred bottom/fraction scroll
+is applied only after that settle, and an exact (materialized) range may shrink
+when the model does, so a short chat can never inherit a longer chat's scroll
+range or show blank space below the last message. Delegate height comes from
+the body
 `Text.implicitHeight` (never volatile
 `TextEdit.contentHeight`), so no hidden measurement copy is needed, and the list
 materialises every delegate for histories up to 2000 rows (`materializeLimit`,

@@ -72,6 +72,10 @@ Rectangle {
     property real _lastContentY: 0
     property bool _modelReplacing: false
     property int _modelReplaceToken: 0
+    property real _modelReplaceHeight: -1
+    property int _modelReplaceStable: 0
+    property bool _pendingBottom: false
+    property real _pendingFraction: -1
     property int _preserveToken: 0
     property int _jumpToken: 0
     property int _bottomSettleToken: 0
@@ -152,8 +156,16 @@ Rectangle {
     function beginModelReplace() {
         root._modelReplaceToken += 1
         root._modelReplacing = true
+        root._modelReplaceHeight = -1
+        root._modelReplaceStable = 0
+        root._pendingBottom = false
+        root._pendingFraction = -1
         root._scrollExtent = 0
         root._bottomPad = 0
+        root.lastItemBottomPx = 0
+        root.lastItemReady = false
+        root.scrollBarSize = 1
+        root.scrollBarPosition = 0
         root._stickBottom = false
         root._bottomHit = false
         root._followPending = false
@@ -168,16 +180,48 @@ Rectangle {
     }
 
     function finishModelReplace() {
-        var token = root._modelReplaceToken
+        root._settleModelReplace(root._modelReplaceToken, 0)
+    }
+
+    function _settleModelReplace(token, attempt) {
         Qt.callLater(function() {
-            if (token !== root._modelReplaceToken)
+            if (!root || token !== root._modelReplaceToken || !list)
                 return
+            if (list.count > 0) {
+                list.forceLayout()
+                var height = Math.max(0, list.contentHeight)
+                if (Math.abs(height - root._modelReplaceHeight) <= 0.5)
+                    root._modelReplaceStable += 1
+                else
+                    root._modelReplaceStable = 0
+                root._modelReplaceHeight = height
+                // ListView publishes the new estimate over the next layout
+                // turns.  Wait for two equal measurements instead of taking
+                // the first (usually still the previous chat's) height.
+                if ((height <= 0 || root._modelReplaceStable < 1)
+                        && attempt < 12) {
+                    root._settleModelReplace(token, attempt + 1)
+                    return
+                }
+            }
             root._modelReplacing = false
             root._programmatic = false
-            root._acceptScrollExtent(true)
+            root._scrollExtent = Math.max(0, list.contentHeight)
             root._updateScrollMetrics()
-            root._lastContentY = list ? list.contentY : 0
-            root.sendVisibleRefsNow()
+            if (list.contentY > root._maxScrollY())
+                list.contentY = root._maxScrollY()
+            root._lastContentY = list.contentY
+            var pendingBottom = root._pendingBottom
+            var pendingFraction = root._pendingFraction
+            root._pendingBottom = false
+            root._pendingFraction = -1
+            if (pendingBottom) {
+                root.scrollToBottom()
+            } else if (pendingFraction >= 0) {
+                root.scrollToFraction(pendingFraction)
+            } else {
+                root.sendVisibleRefsNow()
+            }
         })
     }
 
@@ -210,10 +254,17 @@ Rectangle {
             return
         // A virtualized contentHeight estimate must never shrink the range;
         // older pages only add data.  When all delegates are materialized
-        // (count <= materializeLimit) contentHeight is exact.
+        // (count <= materializeLimit) contentHeight is exact, so a smaller
+        // value means the model was replaced/trimmed and the stale range must
+        // not keep a blank footer or allow scrolling below the last message.
         var height = Math.max(0, list.contentHeight)
         if (force || root._scrollExtent <= 0) {
             root._scrollExtent = height
+        } else if (list.count <= root.materializeLimit
+                   && height < root._scrollExtent - 0.5) {
+            root._scrollExtent = height
+            root._bottomPad = 0
+            root._clampScrollY()
         } else if (height > root._scrollExtent + 24) {
             root._scrollExtent = height
         }
@@ -422,6 +473,16 @@ Rectangle {
     function scrollToBottom() {
         if (list.count === 0)
             return
+        if (root._modelReplacing) {
+            root._pendingBottom = true
+            root._pendingFraction = -1
+            root._stickBottom = true
+            root._bottomUserRequested = true
+            root._bottomHit = false
+            root._followPending = false
+            root._programmatic = true
+            return
+        }
         if (root.anchorRestorePending || root.scrollSuspended
                 || root.bottomLocked)
             return
@@ -435,6 +496,8 @@ Rectangle {
         root._programmatic = true
         var token = root._scrollToLastItem("explicit")
         Qt.callLater(function() {
+            if (!root)
+                return
             if (token === root._bottomSettleToken)
                 root.reportBottomIfAtEnd()
             root._programmatic = false
@@ -443,12 +506,20 @@ Rectangle {
     }
 
     function scrollToFraction(fraction) {
+        var f = Math.max(0, Math.min(1, Number(fraction) || 0))
+        if (root._modelReplacing) {
+            root._pendingFraction = f
+            root._pendingBottom = false
+            root._stickBottom = false
+            root._followPending = false
+            root._programmatic = true
+            return
+        }
         root._preserveToken += 1
         chatBridge.preserveDone()
         root._stickBottom = false
         root._followPending = false
         root._programmatic = true
-        var f = Math.max(0, Math.min(1, Number(fraction) || 0))
         root._scrollToY(f * root._maxScrollY())
         root._updateScrollMetrics()
         Qt.callLater(function() {
@@ -486,7 +557,7 @@ Rectangle {
         list.positionViewAtIndex(target, ListView.Beginning)
         root._clampScrollY()
         Qt.callLater(function() {
-            if (token !== root._preserveToken)
+            if (!root || token !== root._preserveToken || !list)
                 return
             list.forceLayout()
             list.positionViewAtIndex(target, ListView.Beginning)
@@ -497,7 +568,7 @@ Rectangle {
             // stale contentY (which used to reset the whole history window).
             if (target > 0 && list.contentY <= 0.5) {
                 Qt.callLater(function() {
-                    if (token !== root._preserveToken)
+                    if (!root || token !== root._preserveToken || !list)
                         return
                     list.forceLayout()
                     list.positionViewAtIndex(target, ListView.Beginning)
@@ -2141,6 +2212,9 @@ Rectangle {
             root._updateScrollMetrics()
             if (root._scrollExtent <= 0)
                 root._acceptScrollExtent(true)
+            else if (list.count <= root.materializeLimit
+                     && list.contentHeight < root._scrollExtent - 0.5)
+                root._acceptScrollExtent(true)
             else
                 extentTimer.restart()
             var atBottom = root.atRealBottom()
@@ -2159,7 +2233,8 @@ Rectangle {
                             + " lastVisible=" + root.lastVisibleIndex)
                 } else {
                     Qt.callLater(function() {
-                        root._pinBottom("content-height")
+                        if (root)
+                            root._pinBottom("content-height")
                     })
                 }
             }
@@ -2182,11 +2257,15 @@ Rectangle {
                 root._nearTopHit = false
             }
             Qt.callLater(function() {
-                root._acceptScrollExtent(false)
+                if (root)
+                    root._acceptScrollExtent(false)
             })
             root._updateScrollMetrics()
             if (root._stickBottom)
-                Qt.callLater(function() { root._pinBottom("count") })
+                Qt.callLater(function() {
+                    if (root)
+                        root._pinBottom("count")
+                })
             if (root.selectionActive) {
                 root._refreshSelectionVisibleRange()
                 root.applyVisibleSelection()
