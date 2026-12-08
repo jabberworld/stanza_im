@@ -1510,8 +1510,12 @@ or a new message pins again, so the settle cannot feed itself. `lastItemReady`
 is false while that delegate is missing, and `contentHeight` is never accepted
 as the real bottom;
 a long chat therefore cannot report "bottom" (or clear unread) in the middle of
-history. The wheel at the provisional end runs the same routine, so
-variable-height rows cannot leave the viewport above or below the last message.
+history. After an older-history prepend a last delegate ending above the
+viewport is treated as stale even when it still reports a positive bottom:
+reaching the estimated end revalidates it (`forceLayout`/`_scrollToLastItem`)
+instead of showing blank space below the newest message. The wheel at the
+provisional end runs the same routine, so variable-height rows cannot leave the
+viewport above or below the last message.
 `atBottom`, `scrollFraction` and the scrollbar size use
 `lastItemBottomPx` only when `lastItemReady`; the attached scrollbar position
 stays automatic. User

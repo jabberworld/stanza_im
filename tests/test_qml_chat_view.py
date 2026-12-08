@@ -542,8 +542,13 @@ check("QML skips a self-triggered settle at the real bottom",
       "var atBottom = root.atRealBottom()" in chat_qml
       and 'root._pinBottom("content-height")' in chat_qml
       and "pin-skip at-bottom" in chat_qml)
-check("QML wheel at the real bottom does not force another layout",
-      "if (!root.lastItemReady || !root.atRealBottom())" in chat_qml)
+check("QML wheel at the real bottom rechecks a stale last delegate",
+      "if (!root.lastItemReady || !root.atRealBottom()" in chat_qml
+      and "root.lastItemBottomPx < list.contentY" in chat_qml)
+check("a delegate above the viewport is not a ready bottom",
+      "root.lastItemReady = bottom > 0 && bottom >= list.contentY - 0.5"
+      in chat_qml
+      and '_scrollToLastItem("stale-bottom")' in chat_qml)
 _widget_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_widget.py"),
                    encoding="utf-8").read()
 check("a boundary re-render resumes scroll reports",
@@ -1145,6 +1150,52 @@ check("a prepend near the top leaves a real scroll position",
       float(edge_list.property("contentY")) > 0)
 edge_view.shutdown()
 edge_view.deleteLater()
+app.processEvents()
+
+# A prepended page widens contentHeight before ListView materializes the new
+# tail.  Scrolling to the estimated end must revalidate the last delegate
+# instead of leaving blank space below the newest message.
+prepend_bottom_view = QmlChatView(ChatThemeFactory())
+prepend_bottom_view.resize(500, 320)
+prepend_bottom_view.show()
+for index in range(30):
+    prepend_bottom_view.add_message(
+        sender="Alice", body="pb tail %d " % index + "text " * 8,
+        timestamp="12:14", direction="incoming",
+        message_id="pb-tail-%d" % index,
+        raw_timestamp="2026-11-22T12:14:%02dZ" % index)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+prepend_bottom_view.scroll_to_bottom()
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+prepend_bottom_view._call("scrollToIndex", 0, False)
+prepend_bottom_view.prepend_messages([{
+    "sender": "Bob", "body": "pb older %d " % index + "text " * 8,
+    "timestamp": "11:00", "direction": "incoming",
+    "message_id": "pb-older-%d" % index,
+    "raw_timestamp": "2026-11-22T11:00:%02dZ" % index,
+} for index in range(50)])
+app.processEvents()
+pb_root = prepend_bottom_view.rootObject()
+pb_list = _find_class(pb_root, "QQuickListView")
+pb_height = float(pb_list.property("contentHeight"))
+pb_view = float(pb_list.property("height"))
+pb_list.setProperty("contentY", max(0.0, pb_height - pb_view))
+for _ in range(12):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+pb_content = float(pb_list.property("contentHeight"))
+pb_bottom = float(pb_root.property("lastItemBottomPx"))
+check("scrolling after a prepend revalidates the real last delegate",
+      pb_bottom > 0 and abs(pb_bottom - pb_content) <= 3.0
+      and int(pb_root.property("lastVisibleIndex")) >= 0
+      and float(pb_list.property("contentY")) + float(
+          pb_list.property("height")) <= pb_bottom + 3.0)
+prepend_bottom_view.shutdown()
+prepend_bottom_view.deleteLater()
 app.processEvents()
 
 mod_view = QmlChatView(ChatThemeFactory())

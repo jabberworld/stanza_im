@@ -69,6 +69,7 @@ Rectangle {
     property bool _pinning: false
     property bool _followPending: false
     property bool _padChanging: false
+    property bool _bottomRevalidatePending: false
     property real _lastContentY: 0
     property bool _modelReplacing: false
     property int _modelReplaceToken: 0
@@ -171,6 +172,7 @@ Rectangle {
         root._followPending = false
         root._pinning = false
         root._padChanging = false
+        root._bottomRevalidatePending = false
         root._programmatic = true
         root._lastContentY = 0
         root._nearTopHit = false
@@ -286,7 +288,11 @@ Rectangle {
 
     function _updateScrollMetrics() {
         var bottom = root._lastItemBottom()
-        root.lastItemReady = bottom > 0
+        // A delegate ending above the viewport is stale after a prepend:
+        // contentHeight already includes the older rows, but ListView has not
+        // repositioned the old last delegate yet.  Do not let that value claim
+        // the real bottom or suppress the next settle.
+        root.lastItemReady = bottom > 0 && bottom >= list.contentY - 0.5
         // lastItemBottomPx is bottom/read-state information only.  The
         // scrollbar and the wheel must both follow the same content range;
         // _scrollExtent keeps the thumb stable while ListView re-estimates
@@ -326,7 +332,9 @@ Rectangle {
         if (!root._bottomUserRequested)
             return
         root._updateScrollMetrics()
-        if (!root.atRealBottom()) {
+        if (!root.atRealBottom() || !root.lastItemReady
+                || root.lastItemBottomPx < list.contentY - 0.5
+                || root.lastVisibleIndex < 0) {
             root._bottomHit = false
             return
         }
@@ -375,6 +383,29 @@ Rectangle {
                 }
             }
             return
+        }
+        if (item.y + item.height < list.contentY - 0.5) {
+            // A prepended history page can leave the old last delegate above
+            // the viewport while contentHeight already includes the new rows.
+            // Force the real tail into view before using its geometry.
+            list.positionViewAtEnd()
+            list.forceLayout()
+            item = root._lastDelegate()
+            if (!item || item.y + item.height < list.contentY - 0.5) {
+                root._updateScrollMetrics()
+                if (attempt < 12) {
+                    Qt.callLater(function() {
+                        root._settleBottom(token, attempt + 1)
+                    })
+                    return
+                }
+                if (!item) {
+                    root._pinning = false
+                    root._padChanging = false
+                    root._followPending = false
+                    return
+                }
+            }
         }
         var needed = item.y + item.height
         // The first pad estimate is based on the old contentHeight; changing
@@ -1172,7 +1203,9 @@ Rectangle {
                             || root.atRealBottom())) {
                     root._bottomUserRequested = true
                     if (!root._bottomHit && !root._pinning) {
-                        if (!root.lastItemReady || !root.atRealBottom())
+                        if (!root.lastItemReady || !root.atRealBottom()
+                                || root.lastItemBottomPx < list.contentY - 0.5
+                                || root.lastVisibleIndex < 0)
                             root._scrollToLastItem("wheel")
                         Qt.callLater(root.reportBottomIfAtEnd)
                     }
@@ -2295,8 +2328,12 @@ Rectangle {
                         + " pinning=" + root._pinning)
                 root._nearTopHit = false
             }
+            var staleBottom = realBottom
+                && (!root.lastItemReady
+                    || root.lastItemBottomPx < contentY - 0.5
+                    || root.lastVisibleIndex < 0)
             if (!root.scrollSuspended && !root.anchorRestorePending) {
-                if (realBottom) {
+                if (realBottom && !staleBottom) {
                     root._stickBottom = true
                     if (root._bottomUserRequested
                             && !root.bottomLocked && !root._bottomHit) {
@@ -2305,6 +2342,17 @@ Rectangle {
                     }
                 } else {
                     root._bottomHit = false
+                    if (staleBottom && !root._bottomRevalidatePending
+                            && !root._pinning && !root._padChanging) {
+                        root._bottomRevalidatePending = true
+                        Qt.callLater(function() {
+                            if (!root)
+                                return
+                            root._bottomRevalidatePending = false
+                            if (!root._pinning && root.atRealBottom())
+                                root._scrollToLastItem("stale-bottom")
+                        })
+                    }
                 }
             }
             chatBridge.scrollState(contentY, contentHeight, height)
