@@ -2205,7 +2205,10 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   before the tab is opened (`MainWindow._restore_anchor_for` →
   `ChatWidget.set_restore_anchor`) and `set_history` scrolls to that message
   after the history window is rendered (falling back to the anchor timestamp
-  and then to paging the local archive). The parked scroll is suspended
+  and then to paging the local archive). A resumed unread tab clears stale
+  `_anchor_bottom`/`_bottom_user_requested` flags from a previous bottom
+  position, and a pending restore anchor takes priority over the bottom branch.
+  The parked scroll is suspended
   meanwhile (`ChatView._scroll_suspended`), so the still-loading document cannot
   report the bottom and mark the fresh window read on its own. The suspension
   is held until the anchor node is actually visible (`ChatView._anchor_scroll`

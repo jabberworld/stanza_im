@@ -901,6 +901,24 @@ w3._render_after_resume()
 check("a resumed read conversation opens at the bottom",
       w3._anchor_bottom and w3._view.bottom_scrolls == 1)
 
+# 18f. a stale bottom state must not override an unread resume anchor --------
+w4 = widget()
+w4._unread_boundary = dict(ANCHOR)
+w4._restore_anchor = {}
+w4._anchor_bottom = True
+w4._bottom_user_requested = True
+w4._user_scrolled_up = False
+w4._pending_jump = {}
+w4._pending_bottom = False
+w4._tail_refresh_on_resume = False
+w4._initial_load_done = True
+w4._history = [row("2026-10-02T10:03:00Z", "three", "m-3")]
+w4._render_after_resume()
+check("an unread resume resets stale bottom flags and keeps the anchor",
+      not w4._anchor_bottom and not w4._bottom_user_requested
+      and w4._view.bottom_scrolls == 0
+      and bool(w4._restore_anchor))
+
 _sb = method_source(_cv_src, "scroll_to_bottom")
 check("bottom scroll waits for the page to become ready",
       'self._deferred_scroll = ("bottom",)' in _sb)

@@ -2135,7 +2135,11 @@ rendered window yet (or was resumed from suspend), along with the tail loaded by
 conversation through `_history_loading`). Focusing an already loaded tab keeps
 its DOM/history and does not reload SQLite. The counters stay untouched, so the
 anchor cannot be overwritten mid-open; a background auto-join MUC keeps loading
-the ordinary tail and never applies an anchor.
+the ordinary tail and never applies an anchor. A resume with an unread boundary
+clears stale `_anchor_bottom`/`_bottom_user_requested` left by a previous
+bottom state, and `_render_all` gives a pending restore anchor priority over
+the bottom branch, so the tab cannot open at the newest message and immediately
+clear the unread block.
 
 The separator is part of the message stream rather than a control link:
 `ChatThemeFactory.render_message(unread_marker=True)` prepends

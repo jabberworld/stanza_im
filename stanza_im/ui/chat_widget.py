@@ -2792,9 +2792,21 @@ class ChatWidget(QtWidgets.QWidget):
         # An unread tab keeps its divider boundary; reopening it must resume
         # at that point rather than at the newest message.  The boundary is
         # the anchor when no explicit restore request is already pending.
-        if (self._unread_boundary and not self._restore_anchor
-                and not getattr(self, "_divider_dismissed", False)):
-            self._restore_anchor = dict(self._unread_boundary)
+        if (self._unread_boundary
+                and not self.__dict__.get("_divider_dismissed", False)):
+            if not self._restore_anchor:
+                self._restore_anchor = dict(self._unread_boundary)
+            if not pending:
+                # A tab suspended while sitting at the bottom keeps these
+                # flags from the previous session.  An unread boundary must
+                # win over them or the anchor restore is skipped and the tab
+                # opens at the newest message, clearing the unread block.
+                if self._anchor_bottom or self._bottom_user_requested:
+                    logger.debug(
+                        "RENDER[resume-anchor] jid=%s reset stale bottom flags",
+                        self.jid)
+                self._anchor_bottom = False
+                self._bottom_user_requested = False
         if (not self._unread_boundary and not self._restore_anchor
                 and not pending and not self._user_scrolled_up):
             # Reopening a read conversation must land at the newest message;
@@ -2958,7 +2970,7 @@ class ChatWidget(QtWidgets.QWidget):
             or getattr(view, "_anchor_scroll", None)
             or getattr(view, "_pending_anchor_ref", "")
             or getattr(view, "_deferred_scroll", None))
-        if (self._anchor_bottom
+        if (self._anchor_bottom and not self._restore_anchor
                 and (not self._unread_boundary
                      or self._bottom_user_requested)):
             if logger.isEnabledFor(logging.DEBUG):
