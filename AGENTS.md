@@ -1438,9 +1438,10 @@ quote, body, blank line between messages). A press without movement keeps the
 normal click action (sender mention, quote jump, body link); a drag selects.
 The reply quote is a styled block with a `stanza:jump:` target using the normal
 `_jump_to_message` path. XEP-0393 `>` blockquotes are converted for QML into a
-single QML-safe table with a coloured left cell (the WebEngine CSS border-left
-is not rendered by QML `Text`); nested quotes use an inline `▍` marker in the
-same cell instead of a nested table, which would lose the outer bar. Ctrl+C
+QML-safe table with one row per quoted line, each carrying a coloured left cell
+and a subtle theme-derived background (the WebEngine CSS border-left is not
+rendered by QML `Text`); nested quotes use an inline `▍` marker instead of a
+nested table, which would lose the outer bar. Ctrl+C
 copies the selection through
 `ChatQmlBridge.copyText`/`QmlChatView.copy_selection`; clicking the composer
 clears the QML selection so its own copy shortcut is not stolen. A
@@ -1742,7 +1743,10 @@ custom track/thumb with a debounced, `contentHeight`-based `_scrollExtent`, so
 the thumb no longer oscillates while scrolling. The last delegate is never used
 as the initial scroll range (it can be a stale cached item); it is consulted
 only when `lastVisibleIndex` is the final model row, to settle the actual end,
-and it still feeds the bottom/read checks.
+and it still feeds the bottom/read checks. When that final row is visible, its
+real bottom is authoritative over an inflated `contentHeight`: the extent is
+trimmed to it, so the thumb reaches the end and the wheel cannot bounce between
+the phantom range and the settled position.
 A terminal/empty older page calls `rearmNearTop()` so the next wheel/thumb
 gesture can retry; a duplicate/empty page marks the local range exhausted
 instead of leaving paging half-open. The QML first frame is primed once after `showEvent` and the

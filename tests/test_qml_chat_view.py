@@ -719,6 +719,18 @@ check("QML nested blockquotes use one outer table bar",
       and "Rain, очередной" in quote_html
       and "А, там не транспорт" in quote_html
       and "▍" in quote_html)
+seg_view.add_message(
+    sender="Alice", body="> first quoted line\n> second quoted line",
+    timestamp="12:06", direction="incoming", message_id="seg-quote-flat",
+    raw_timestamp="2026-11-22T12:06:00Z")
+app.processEvents()
+flat_quote = seg_view._model.row(2).get("bodyHtml") or ""
+check("QML multiline blockquotes bar and tint every line",
+      flat_quote.count("<tr>") == 2
+      and flat_quote.count('bgcolor="') == 4
+      and flat_quote.count("padding-left:8px") == 2
+      and "first quoted line" in flat_quote
+      and "second quoted line" in flat_quote)
 seg_view.copy_selection()
 check("the QML copy action writes the selection to the clipboard",
       QtWidgets.QApplication.clipboard().text()
@@ -1238,6 +1250,42 @@ check("a short extent cannot make a middle viewport the bottom",
       mid_root.property("atBottom") is False)
 mid_after_bottom_view.shutdown()
 mid_after_bottom_view.deleteLater()
+app.processEvents()
+
+# An inflated ListView estimate must not make the scrollbar stop in the middle
+# or let the wheel bounce at the real last message.
+phantom_view = QmlChatView(ChatThemeFactory())
+phantom_view.resize(500, 320)
+phantom_view.show()
+for index in range(30):
+    phantom_view.add_message(
+        sender="Alice", body="phantom %d " % index + "text " * 8,
+        timestamp="12:16", direction="incoming",
+        message_id="phantom-%d" % index,
+        raw_timestamp="2026-11-22T12:16:%02dZ" % index)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+phantom_view.scroll_to_bottom()
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+phantom_root = phantom_view.rootObject()
+phantom_bottom = float(phantom_root.property("lastItemBottomPx"))
+phantom_root.setProperty("_scrollExtent", phantom_bottom + 1200.0)
+phantom_view.scroll_to_bottom()
+for _ in range(10):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+phantom_list = _find_class(phantom_root, "QQuickListView")
+check("a settled bottom trims a phantom scroll extent",
+      abs(float(phantom_root.property("_scrollExtent")) - phantom_bottom)
+      <= 3.0
+      and abs(float(phantom_list.property("contentY"))
+              + float(phantom_list.property("height")) - phantom_bottom) <= 3.0
+      and float(phantom_root.property("scrollFraction")) == 1.0)
+phantom_view.shutdown()
+phantom_view.deleteLater()
 app.processEvents()
 
 mod_view = QmlChatView(ChatThemeFactory())

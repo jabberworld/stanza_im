@@ -261,8 +261,15 @@ Rectangle {
         var height = Math.max(0, list.contentHeight)
         var actual = root._lastItemBottom()
         var actualValid = actual > 0 && actual >= list.contentY - 0.5
+        var lastRowVisible = list.count > 0
+            && root.lastVisibleIndex >= list.count - 1
         var grow = Math.max(height, actualValid ? actual : 0)
-        if (force || root._scrollExtent <= 0) {
+        if (!force && actualValid && lastRowVisible) {
+            // The final delegate is materialized.  Trust its real bottom over
+            // a stale/inflated ListView contentHeight (which otherwise leaves
+            // the scrollbar in the middle and lets the wheel bounce).
+            root._scrollExtent = actual
+        } else if (force || root._scrollExtent <= 0) {
             root._scrollExtent = height
         } else if (list.count <= root.materializeLimit
                    && height < root._scrollExtent - 0.5
@@ -449,6 +456,14 @@ Rectangle {
         if (Math.abs(list.contentY - target) > 0.5)
             list.contentY = target
         root._updateScrollMetrics()
+        if (root.lastItemReady
+                && Math.abs(root.lastItemBottomPx - needed) <= 2
+                && root.lastVisibleIndex >= list.count - 1) {
+            // contentHeight may still carry phantom space after an
+            // over-estimate; the real last delegate is the scroll range.
+            root._scrollExtent = Math.max(0, needed)
+            root._updateScrollMetrics()
+        }
         var atEnd = list.contentY + list.height >= needed - 2
         if ((!atEnd || Math.abs(root.lastItemBottomPx - needed) > 0.5)
                 && attempt < 12) {

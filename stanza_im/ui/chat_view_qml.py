@@ -21,6 +21,7 @@ from stanza_im.i18n import tr
 from stanza_im.include.constants import RESOURCES_DIR, find_icon
 from stanza_im.ui.chat_message_model import MessageListModel
 from stanza_im.ui.chat_qml_bridge import ChatQmlBridge
+from stanza_im.ui import theme as ui_theme
 from stanza_im.ui.chat_themes import ChatThemeFactory
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,8 @@ _ROLE_NAMES = (
 _VARIANT_COLOR_RE = re.compile(
     r"\.(incoming|outgoing|status|greyed)\s*\{\s*color:\s*(#[0-9a-fA-F]{3,8})")
 _IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc\s*=\s*["\']([^"\']+)', re.I)
-_BLOCKQUOTE_TAG_RE = re.compile(r'<(/?)blockquote\b[^>]*>', re.I)
+_QUOTE_MARKUP_RE = re.compile(
+    r'<(/?)blockquote\b[^>]*>|<br\s*/?>', re.I)
 _HTML_TAG_SPLIT_RE = re.compile(r"(<[^>]*>)")
 _EMOJI_BASE = r"\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF"
 _EMOJI_CLUSTER_RE = re.compile(
@@ -630,20 +632,38 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         muted = str(getattr(self._theme, "_chat_muted_color", "") or "")
         if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", muted):
             muted = "#9aa0a6"
+        background = ui_theme.auto_color(
+            getattr(self._theme, "_chat_bg_color", "") or "",
+            role=QtGui.QPalette.ColorRole.Base)
+        quote_bg = ui_theme.blend(muted, background, 0.12).name()
+
+        def row_start() -> str:
+            return ('<tr><td bgcolor="%s" width="3"></td>'
+                    '<td bgcolor="%s" style="padding-left:8px;">'
+                    % (muted, quote_bg))
 
         out: list[str] = []
         depth = 0
         pos = 0
-        for match in _BLOCKQUOTE_TAG_RE.finditer(html):
+        for match in _QUOTE_MARKUP_RE.finditer(html):
             out.append(html[pos:match.start()])
+            if match.group(1) is None:
+                # A <br> inside the outer quote starts a new visual line with
+                # its own bar and background.  Nested quotes keep the inline
+                # bar instead of nesting tables.
+                if depth == 1:
+                    out.append("</td></tr>" + row_start())
+                else:
+                    out.append(match.group(0))
+                pos = match.end()
+                continue
             closing = bool(match.group(1))
             if not closing:
                 depth += 1
                 if depth == 1:
                     out.append(
                         '<table cellspacing="0" cellpadding="0" border="0">'
-                        '<tr><td bgcolor="%s" width="3"></td>'
-                        '<td style="padding-left:8px;">' % muted)
+                        + row_start())
                 else:
                     out.append('<span style="color:%s;">▍ </span>' % muted)
             else:
