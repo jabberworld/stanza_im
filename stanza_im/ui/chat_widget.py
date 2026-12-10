@@ -2571,6 +2571,35 @@ class ChatWidget(QtWidgets.QWidget):
             return str(entry.get("sender") or "Me")
         return self._display_sender_name(str(entry.get("sender") or ""))
 
+    def _media_with_fallbacks(self, entry: dict):
+        """Return media metadata with alternate body/OOB media URLs.
+
+        Some transports publish a broken SIMS source URL but put the working
+        URL in the body/OOB.  The alternates are registered with the preview
+        service so both previews and the viewer can retry them after a 404.
+        """
+        media = entry.get("media")
+        if not isinstance(media, dict) or not media.get("url"):
+            return media
+        media = dict(media)
+        primary = str(media.get("url") or "")
+        fallbacks = [str(url) for url in (media.get("fallback_urls") or [])
+                     if str(url) and str(url) != primary]
+        from stanza_im.include.media import media_kind
+        from stanza_im.include.utils import extract_urls
+        for url in extract_urls(str(entry.get("body") or "")):
+            url = str(url or "")
+            if (url and url != primary and url not in fallbacks
+                    and media_kind(url, media.get("media_type") or None)):
+                fallbacks.append(url)
+        if fallbacks:
+            media["fallback_urls"] = fallbacks
+        service = getattr(self.__dict__.get("_theme"), "_media", None)
+        register = getattr(service, "register_media", None)
+        if callable(register):
+            register(media)
+        return media
+
     def _entry_view_kwargs(self, entry: dict,
                             unread_marker: bool = False) -> dict:
         body = entry.get("body", "")
@@ -2612,7 +2641,7 @@ class ChatWidget(QtWidgets.QWidget):
             "hats": self._user_hats(entry),
             "reactions": self.compute_reactions(entry),
             "unread_marker": unread_marker,
-            "media": entry.get("media"),
+            "media": self._media_with_fallbacks(entry),
             "encrypted": bool(entry.get("encrypted")),
             "markup": entry.get("markup"),
             "quick_response": entry.get("quick_response"),
@@ -2898,6 +2927,8 @@ class ChatWidget(QtWidgets.QWidget):
             else:
                 self._view.add_status(text, timestamp)
         entries = self._ordered_entries()
+        for entry in entries:
+            self._media_with_fallbacks(entry)
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(
                 "ORDER[window] jid=%s rows=%d first=%s last=%s",
@@ -4362,6 +4393,7 @@ class ChatWidget(QtWidgets.QWidget):
                 "origin_id": self._reply_target_id(entry),
                 "reply_author": entry.get("reply_author", ""),
                 "reply_quote": reply_quote,
+                "media": self._media_with_fallbacks(entry),
                 "outgoing": self._is_mine(entry),
                 "edited": bool(entry.get("edited")),
                 "moderatable": self._can_moderate_entry(entry),

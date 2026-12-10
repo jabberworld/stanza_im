@@ -702,6 +702,38 @@ def _fallback_body_range(msg, for_ns: str) -> tuple[int, int] | None:
     return None
 
 
+def _message_body_text(msg) -> str:
+    """The plain body of *msg* (slixmpp object or raw XML fallback)."""
+    try:
+        body = msg.get("body")
+    except (AttributeError, TypeError, KeyError):
+        body = None
+    if body:
+        return str(body)
+    xml = getattr(msg, "xml", None)
+    if xml is None:
+        return ""
+    for el in xml.iter():
+        if el.tag.rsplit("}", 1)[-1] == "body":
+            return str(el.text or "")
+    return ""
+
+
+def _media_fallback_urls(msg, primary: str, media_type: str = "") -> list[str]:
+    """Alternate OOB/body media URLs for a broken SIMS source URL."""
+    from stanza_im.include.media import media_kind
+    from stanza_im.include.utils import extract_urls
+    primary = str(primary or "")
+    found: list[str] = []
+    for url in [_oob_url(msg)] + extract_urls(_message_body_text(msg)):
+        url = str(url or "").strip()
+        if (not url or url == primary or url in found
+                or not media_kind(url, media_type or None)):
+            continue
+        found.append(url)
+    return found
+
+
 def message_media(msg) -> dict | None:
     """Auxiliary media metadata carried by *msg*, or ``None``.
 
@@ -726,6 +758,10 @@ def message_media(msg) -> dict | None:
                 url = ref.get("uri", "")
                 break
         media["url"] = url or _oob_url(msg)
+        fallbacks = _media_fallback_urls(
+            msg, media["url"], media.get("media_type") or "")
+        if fallbacks:
+            media["fallback_urls"] = fallbacks
         media["hide_body"] = _fallback_body_range(msg, NS_SIMS)
         return media
     url = _reference_url(msg)

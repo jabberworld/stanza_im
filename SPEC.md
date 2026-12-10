@@ -3303,7 +3303,11 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   XEP-0066 `<x xmlns='jabber:x:oob'><url/><desc/></x>`, plus the XEP-0428
   fallback body range.
   It is passed as `media=` through the message events and stored in the
-  history `media` JSON column.
+  history `media` JSON column. A differing OOB/body media URL is kept in
+  `fallback_urls`; `MediaPreviewService` retries it only after the SIMS URL
+  fails and rejects a fallback whose announced hash/size does not match, so a
+  broken bridge source does not change normal SIMS behaviour. The viewer uses
+  the same fallback resolver, and old history rows derive it from their body.
 - Rendering (`ChatThemeFactory.render_message(media=…)`): the fallback body
   range is stripped and a file card (name, size) plus the preview (classified
   by the announced media-type when the URL has no useful extension) is shown.

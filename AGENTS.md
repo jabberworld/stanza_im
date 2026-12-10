@@ -2301,6 +2301,12 @@ again. Thumbnails are evicted by `appearance.media_cache_days` (TTL) and
 after startup (never blocking startup). The ready PNG data-URIs are held in a bounded
 in-memory LRU (`MediaPreviewService._thumb_uris`, 16 MB budget), so a long
 session with many images cannot grow the thumbnail cache without limit.
+A SIMS message keeps its source URL as the primary `media["url"]`, but
+`message_media` also records `fallback_urls` from a differing OOB/body media URL;
+`MediaPreviewService.register_media` remembers them and `_download` retries the
+alternates only when the primary fails, rejecting a fallback whose announced
+SHA-256/size does not match. The viewer uses the same resolver, and old history
+rows derive the body fallback in `_entry_view_kwargs`/`_view_messages`.
 `chat.image_limit_chat_mb` (default 5) and
 `chat.image_limit_conference_mb` (default 2; 0 = unlimited) gate images whose
 announced/cached size exceeds the limit: a fixed-size placeholder with a

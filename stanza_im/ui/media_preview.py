@@ -67,6 +67,12 @@ class MediaPreviewService(QtCore.QObject):
         self._thumb_bytes = 0
         self._hashes: dict[str, dict[str, str]] = {}
         self._reported_mismatch: set[tuple[str, str]] = set()
+        # Primary media URL -> alternate OOB/body URLs.  A bridge may publish
+        # a broken SIMS source while the OOB/body URL still points at the same
+        # file; the alternates are tried only when the primary fails.
+        self._fallbacks: dict[str, list[str]] = {}
+        self._fallback_order: list[str] = []
+        self._MAX_FALLBACKS = 500
 
     # ── Policy ────────────────────────────────────────────────────
 
@@ -156,6 +162,8 @@ class MediaPreviewService(QtCore.QObject):
         used to classify URLs with no useful extension.  *limit_mb* gates
         images whose announced/cached size exceeds the user limit.
         """
+        if media:
+            self.register_media(media)
         kind = self.previewable(url, media)
         if not kind:
             return None
@@ -275,9 +283,11 @@ class MediaPreviewService(QtCore.QObject):
         """Queue a thumbnail download for an image URL (idempotent)."""
         if not url:
             return
+        candidates = self._candidate_urls(url)
         if force:
-            self._failed.pop(url, None)
-        elif self._is_failed(url):
+            for candidate in candidates:
+                self._failed.pop(candidate, None)
+        elif all(self._is_failed(candidate) for candidate in candidates):
             return
         if url in self._pending:
             return
@@ -337,21 +347,56 @@ class MediaPreviewService(QtCore.QObject):
         if url and hashes:
             self._hashes[url] = dict(hashes)
 
-    def _verify(self, url: str, raw: bytes) -> None:
+    def register_media(self, media: dict | None) -> None:
+        """Remember alternate OOB/body URLs for a SIMS primary URL."""
+        media = media or {}
+        primary = str(media.get("url") or "")
+        if not primary:
+            return
+        fallbacks = []
+        for value in media.get("fallback_urls") or []:
+            url = str(value or "").strip()
+            if url and url != primary and url not in fallbacks:
+                fallbacks.append(url)
+        if not fallbacks:
+            return
+        if primary not in self._fallbacks:
+            self._fallback_order.append(primary)
+        self._fallbacks[primary] = fallbacks
+        while len(self._fallback_order) > self._MAX_FALLBACKS:
+            old = self._fallback_order.pop(0)
+            self._fallbacks.pop(old, None)
+        hashes = media.get("hashes")
+        if hashes:
+            for url in fallbacks:
+                self._hashes.setdefault(url, dict(hashes))
+
+    def _candidate_urls(self, url: str) -> list[str]:
+        candidates = [url]
+        for value in self._fallbacks.get(url, ()):
+            candidate = str(value or "")
+            if candidate and candidate not in candidates:
+                candidates.append(candidate)
+        return candidates
+
+    def _verify(self, url: str, raw: bytes) -> bool:
+        """Verify announced hashes; return False when a mismatch was found."""
         expected = self._hashes.get(url)
         if not expected:
-            return
-        for algo in media_mod.verify_hashes(raw, expected):
+            return True
+        mismatches = list(media_mod.verify_hashes(raw, expected))
+        for algo in mismatches:
             key = (url, algo)
             if key in self._reported_mismatch:
                 continue
             self._reported_mismatch.add(key)
             logger.warning("media hash mismatch for %s (%s)", url, algo)
             self.hash_mismatch.emit(url, algo)
+        return not mismatches
 
-    def _download(self, url: str) -> bytes:
+    def _download_one(self, url: str) -> tuple[bytes, bool]:
         if url.startswith("aesgcm://"):
-            return self._download_aesgcm(url)
+            return self._download_aesgcm(url), True
         import urllib.request
         request_url = media_mod.quote_http_url(url)
         request = urllib.request.Request(request_url,
@@ -376,8 +421,30 @@ class MediaPreviewService(QtCore.QObject):
                     raise RuntimeError("file too large")
                 chunks.append(chunk)
             raw = b"".join(chunks)
-        self._verify(url, raw)
-        return raw
+        return raw, self._verify(url, raw)
+
+    def _download(self, url: str) -> bytes:
+        last_exc = None
+        for candidate in self._candidate_urls(url):
+            try:
+                raw, verified = self._download_one(candidate)
+                if not verified and candidate != url:
+                    logger.debug(
+                        "media fallback hash mismatch for %s via %s",
+                        url, candidate)
+                    continue
+                if candidate != url:
+                    logger.debug("media fallback used for %s: %s",
+                                 url, candidate)
+                return raw
+            except Exception as exc:  # noqa: BLE001 - try the next candidate
+                last_exc = exc
+                if candidate != url:
+                    logger.debug("media fallback failed for %s via %s: %s",
+                                 url, candidate, exc)
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("media download failed")
 
     def _download_aesgcm(self, url: str) -> bytes:
         """Download an XEP-0454 ``aesgcm://`` file and decrypt it."""

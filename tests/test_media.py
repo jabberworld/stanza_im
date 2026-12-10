@@ -27,6 +27,7 @@ from stanza_im.ui.chat_themes import ChatThemeFactory
 from stanza_im.ui.media_preview import MediaPreviewService, mode_allows
 from stanza_im.ui.media_meta import MediaMetadataService
 from stanza_im.core.storage import Config
+from stanza_im.core.client import message_media
 
 i18n_load("en")
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
@@ -184,6 +185,79 @@ service._remember_failure(_bad_url)
 service.request(_bad_url)
 check("a failed preview URL is not re-queued",
       _bad_url not in service._pending)
+
+# A broken SIMS source URL may have a working OOB/body URL on the same file.
+fallback_service = MediaPreviewService(cache)
+_primary = "https://h/p/primary.jpg"
+_fallback = "https://h/p/fallback.jpg"
+fallback_calls = []
+fallback_service.register_media(
+    {"url": _primary, "fallback_urls": [_fallback]})
+
+
+def _fallback_download(url):
+    fallback_calls.append(url)
+    if url == _primary:
+        raise OSError("404")
+    return _png_bytes(), True
+
+
+fallback_service._download_one = _fallback_download
+check("a broken primary URL retries the OOB/body fallback",
+      bool(fallback_service._download(_primary))
+      and fallback_calls == [_primary, _fallback])
+
+fallback_calls.clear()
+fallback_service.register_media({
+    "url": _primary, "fallback_urls": [_fallback],
+    "hashes": {"sha-256": "not-the-fallback-hash"}})
+
+
+def _bad_fallback_download(url):
+    fallback_calls.append(url)
+    if url == _primary:
+        raise OSError("404")
+    return _png_bytes(), False
+
+
+fallback_service._download_one = _bad_fallback_download
+_fallback_failed = False
+try:
+    fallback_service._download(_primary)
+except Exception:
+    _fallback_failed = True
+check("a fallback with a mismatching hash is rejected",
+      _fallback_failed and fallback_calls == [_primary, _fallback])
+
+# A SIMS message keeps its source URL primary but exposes the OOB/body URL.
+import xml.etree.ElementTree as ET  # noqa: E402
+
+_sims_xml = ET.fromstring(
+    '<message xmlns="jabber:client">'
+    '<body>https://h/p/fallback.jpg</body>'
+    '<reference xmlns="urn:xmpp:reference:0" type="data">'
+    '<media-sharing xmlns="urn:xmpp:sims:1"><sources>'
+    '<reference xmlns="urn:xmpp:reference:0" type="data" '
+    'uri="https://h/p/primary.jpg"/>'
+    '</sources><file xmlns="urn:xmpp:jingle:apps:file-transfer:5">'
+    '<media-type>image/jpeg</media-type><name>x.jpg</name><size>1</size>'
+    '</file></media-sharing></reference>'
+    '<x xmlns="jabber:x:oob"><url>https://h/p/fallback.jpg</url></x>'
+    '</message>')
+
+
+class _SimsMsg:
+    def __init__(self, xml):
+        self.xml = xml
+
+    def get(self, _key, _default=None):
+        return None
+
+
+_sims_media = message_media(_SimsMsg(_sims_xml)) or {}
+check("SIMS keeps its source URL and records the OOB/body fallback",
+      _sims_media.get("url") == _primary
+      and _sims_media.get("fallback_urls") == [_fallback])
 
 # Inline-video click handling: the class is on the wrapper, so the JS branch
 # must look the video up from .stanza-media-video (regression: it used
