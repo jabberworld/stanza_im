@@ -308,6 +308,26 @@ QtCore.QMetaObject.invokeMethod(
 _stale_height = float(_stale_root.property("listContentHeight"))
 check("an exact materialized range shrinks with its content",
       float(_stale_root.property("_scrollExtent")) <= _stale_height + 1.0)
+# A stale footer pad must not survive as an empty strip below the newest
+# message: the effective range ends at the real last delegate.
+stale_extent_view.scroll_to_bottom()
+for _ in range(5):
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+_stale_root.setProperty("_bottomPad", 446.0)
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+_stale_last_bottom = float(_stale_root.property("lastItemBottomPx"))
+QtCore.QMetaObject.invokeMethod(
+    _stale_root, "_acceptScrollExtent",
+    QtCore.Qt.ConnectionType.DirectConnection,
+    QtCore.Q_ARG("QVariant", False))
+check("a stale footer pad is trimmed to the last delegate",
+      _stale_last_bottom > 0
+      and float(_stale_root.property("_scrollExtent"))
+          <= _stale_last_bottom + 1.0
+      and float(_stale_root.property("_bottomPad")) <= 1.0)
 stale_extent_view.shutdown()
 stale_extent_view.deleteLater()
 app.processEvents()
@@ -509,22 +529,24 @@ check("QML near-top only fires from user scroll",
       "_triggerNearTop(\"wheel\")" in chat_qml
       and "_triggerNearTop(\"thumb\")" in chat_qml
       and "nearTopReached()" in chat_qml)
-check("the QML scrollbar size follows a stable extent",
+check("the QML scrollbar size follows a stable effective extent",
       "_scrollExtent" in chat_qml
       and "extentTimer.restart()" in chat_qml
-      and "var rangeBottom = root._scrollExtent" in chat_qml)
-check("a stale last delegate cannot poison the scroll range",
+      and "var rangeBottom = root._rangeBottom()" in chat_qml
+      and "function _rangeBottom()" in chat_qml)
+check("a stale footer pad cannot poison the scroll range",
       "var height = Math.max(0, list.contentHeight)" in chat_qml
-      and "root._scrollExtent = actualBottom" not in chat_qml
-      and "root.lastVisibleIndex >= list.count - 1" not in
-      chat_qml.split("function atRealBottom", 1)[-1].split("}", 1)[0])
+      and "actual < height - 0.5" in chat_qml
+      and "root._bottomPad = 0" in chat_qml
+      and "root._scrollExtent = actualBottom" not in chat_qml)
 check("QML wheel and scrollbar use the contentHeight range",
       "var contentMaxY" in chat_qml
       and "Math.min(\n                    contentMaxY, oldY - delta)"
       in chat_qml
       and "bottomMaxY" not in chat_qml.split("WheelHandler", 1)[-1])
-check("QML wheel leaves lastItemBottomPx to bottom detection",
-      "lastItemBottomPx is for atRealBottom" in chat_qml
+check("QML wheel follows the effective range cap",
+      "root._maxScrollY()" in chat_qml
+      and "var real = root.lastItemReady ? root.lastItemBottomPx : 0" in chat_qml
       and "root.lastItemBottomPx = bottom > 0 ? bottom : 0" in chat_qml)
 check("QML preserve clamps without overwriting contentY",
       "function _clampScrollY()" in chat_qml
@@ -549,8 +571,9 @@ check("a delegate above the viewport is not a ready bottom",
       "root.lastItemReady = bottom > 0 && bottom >= list.contentY - 0.5"
       in chat_qml
       and '_scrollToLastItem("stale-bottom")' in chat_qml)
-check("the scroll extent never shrinks below the last delegate",
+check("the scroll extent uses the last delegate for both ranges",
       "var actual = root._lastItemBottom()" in chat_qml
+      and "actual < height - 0.5" in chat_qml
       and "actual <= height + 0.5" in chat_qml)
 check("atBottom requires the last model row",
       "root.lastVisibleIndex >= 0" in chat_qml

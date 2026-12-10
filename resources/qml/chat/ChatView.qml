@@ -227,12 +227,24 @@ Rectangle {
         })
     }
 
-    function _maxScrollY() {
+    function _rangeBottom() {
         if (!list)
             return 0
         var extent = root._scrollExtent > 0
             ? root._scrollExtent : list.contentHeight
-        return Math.max(0, extent - list.height)
+        // A stale footer pad or an inflated ListView estimate must never
+        // expose a blank strip below the real last delegate.  Only trim the
+        // range: an underestimated contentHeight may still need its pad.
+        var real = root.lastItemReady ? root.lastItemBottomPx : 0
+        if (real > 0 && real < extent - 0.5)
+            return real
+        return extent
+    }
+
+    function _maxScrollY() {
+        if (!list)
+            return 0
+        return Math.max(0, root._rangeBottom() - list.height)
     }
 
     function _scrollToY(target) {
@@ -261,10 +273,16 @@ Rectangle {
         var height = Math.max(0, list.contentHeight)
         var actual = root._lastItemBottom()
         var actualValid = actual > 0 && actual >= list.contentY - 0.5
-        var lastRowVisible = list.count > 0
-            && root.lastVisibleIndex >= list.count - 1
         var grow = Math.max(height, actualValid ? actual : 0)
-        if (!force && actualValid && lastRowVisible) {
+        if (!force && !root._pinning && !root._padChanging
+                && actualValid && actual < height - 0.5) {
+            // The final delegate is materialized and ends above the reported
+            // contentHeight.  A stale footer pad or an inflated estimate would
+            // otherwise leave an empty strip below the newest message.
+            root._scrollExtent = actual
+            root._bottomPad = 0
+            root._clampScrollY()
+        } else if (!force && actualValid && root.lastVisibleIndex >= list.count - 1) {
             // The final delegate is materialized.  Trust its real bottom over
             // a stale/inflated ListView contentHeight (which otherwise leaves
             // the scrollbar in the middle and lets the wheel bounce).
@@ -305,13 +323,11 @@ Rectangle {
         // repositioned the old last delegate yet.  Do not let that value claim
         // the real bottom or suppress the next settle.
         root.lastItemReady = bottom > 0 && bottom >= list.contentY - 0.5
-        // lastItemBottomPx is bottom/read-state information only.  The
-        // scrollbar and the wheel must both follow the same content range;
-        // _scrollExtent keeps the thumb stable while ListView re-estimates
-        // the heights of not-yet-realised delegates during scrolling.
+        // lastItemBottomPx feeds both bottom detection and the effective
+        // range cap; _scrollExtent keeps the thumb stable while ListView
+        // re-estimates not-yet-realised delegates during scrolling.
         root.lastItemBottomPx = bottom > 0 ? bottom : 0
-        var rangeBottom = root._scrollExtent > 0
-            ? root._scrollExtent : list.contentHeight
+        var rangeBottom = root._rangeBottom()
         var view = Math.max(1, list.height)
         if (rangeBottom > view) {
             root.scrollBarSize = Math.max(0.04,
@@ -333,12 +349,13 @@ Rectangle {
         if (root.lastVisibleIndex >= 0
                 && root.lastVisibleIndex < list.count - 1)
             return false
-        if (root.lastItemReady && root.lastItemBottomPx > 0)
-            return list.contentY + list.height >= root.lastItemBottomPx - 2
-        var extent = root._scrollExtent > 0
-            ? root._scrollExtent : list.contentHeight
+        var extent = root._rangeBottom()
         if (extent <= list.height)
             return true
+        if (root.lastItemReady && root.lastItemBottomPx > 0
+                && root.lastItemBottomPx <= extent + 0.5)
+            return Math.abs(list.contentY + list.height
+                - root.lastItemBottomPx) <= 2
         return list.contentY + list.height >= extent - 2
     }
 
@@ -354,7 +371,8 @@ Rectangle {
         if (!root.atRealBottom() || !root.lastItemReady
                 || root.lastItemBottomPx < list.contentY - 0.5
                 || root.lastItemBottomPx > list.contentY + list.height + 2
-                || root.lastVisibleIndex < list.count - 1) {
+                || (root.lastVisibleIndex >= 0
+                    && root.lastVisibleIndex < list.count - 1)) {
             root._bottomHit = false
             return
         }
@@ -457,8 +475,7 @@ Rectangle {
             list.contentY = target
         root._updateScrollMetrics()
         if (root.lastItemReady
-                && Math.abs(root.lastItemBottomPx - needed) <= 2
-                && root.lastVisibleIndex >= list.count - 1) {
+                && Math.abs(root.lastItemBottomPx - needed) <= 2) {
             // contentHeight may still carry phantom space after an
             // over-estimate; the real last delegate is the scroll range.
             root._scrollExtent = Math.max(0, needed)
@@ -1198,8 +1215,8 @@ Rectangle {
                 var contentMaxY = root._maxScrollY()
                 var oldY = list.contentY
                 // One range for both directions, matching the custom
-                // scrollbar thumb.  lastItemBottomPx is for atRealBottom/
-                // read-state, never for clamping the wheel.
+                // scrollbar thumb.  _maxScrollY() also trims a stale footer
+                // pad/inflated estimate down to the real last delegate.
                 var target = Math.max(0, Math.min(
                     contentMaxY, oldY - delta))
                 root._lastUserScrollAt = Date.now()
@@ -1238,7 +1255,8 @@ Rectangle {
                                 || root.lastItemBottomPx < list.contentY - 0.5
                                 || root.lastItemBottomPx
                                     > list.contentY + list.height + 2
-                                || root.lastVisibleIndex < list.count - 1)
+                                || (root.lastVisibleIndex >= 0
+                                    && root.lastVisibleIndex < list.count - 1))
                             root._scrollToLastItem("wheel")
                         Qt.callLater(root.reportBottomIfAtEnd)
                     }
@@ -2365,7 +2383,8 @@ Rectangle {
                 && (!root.lastItemReady
                     || root.lastItemBottomPx < contentY - 0.5
                     || root.lastItemBottomPx > contentY + height + 2
-                    || root.lastVisibleIndex < list.count - 1)
+                    || (root.lastVisibleIndex >= 0
+                        && root.lastVisibleIndex < list.count - 1))
             if (!root.scrollSuspended && !root.anchorRestorePending) {
                 if (realBottom && !staleBottom) {
                     root._stickBottom = true
