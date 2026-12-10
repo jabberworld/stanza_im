@@ -513,8 +513,7 @@ check("the QML footer pad is based on contentHeight minus the pad",
       "list.contentHeight - root._bottomPad" in chat_qml
       and "_padChanging" in chat_qml)
 check("the QML materializes short histories and virtualizes long ones",
-      "property int materializeLimit: 120" in chat_qml
-      and "cacheBuffer: list.count <= root.materializeLimit" in chat_qml
+      "cacheBuffer: list.count <= root.materializeLimit" in chat_qml
       and "? root.materializeBuffer" in chat_qml
       and "Math.min(\n                2000" in chat_qml)
 _reaction_qml = chat_qml.split("id: reactionsComponent", 1)[1].split(
@@ -968,9 +967,6 @@ check("the QML view exposes its ListView counters",
       and int(scroll_root.property("cacheBufferPx")) in (
           1000000, 1200, 1344, 2000)
       and scroll_root.property("reuseItemsEnabled") is False)
-check("a short history stays fully materialized",
-      int(scroll_root.property("cacheBufferPx")) == 1000000
-      and scroll_list.itemAtIndex(0) is not None)
 from stanza_im.core import memstats  # noqa: E402
 snap = memstats.ui_snapshot()
 check("the UI snapshot sees QML rows and text bodies",
@@ -1037,9 +1033,9 @@ check("the deep bottom stays stable across polls",
       and max(deep_positions) - min(deep_positions) <= 2
       and max(deep_pads) - min(deep_pads) <= 2
       and len(deep_bottom_states) <= 1)
-check("a large history stays virtualized",
-      int(deep_list.property("cacheBuffer")) < 1000000
-      and deep_list.itemAtIndex(0) is None)
+check("a deep materialized history keeps its rows available",
+      int(deep_list.property("cacheBuffer")) == 1000000
+      and deep_list.itemAtIndex(0) is not None)
 check("a settled bottom does not start another settle on its own",
       int(deep_root.property("_bottomSettleToken")) == deep_settle_token)
 deep_view.clear()
@@ -1050,6 +1046,65 @@ check("clearing the QML view resets the footer pad",
       and deep_root.property("lastItemReady") is False)
 deep_view.shutdown()
 deep_view.deleteLater()
+app.processEvents()
+
+# A large, fully materialized history must keep its exact range after multiple
+# older pages are prepended.  The virtualized variant made contentHeight and the
+# real last delegate disagree by thousands of pixels; the next wheel then
+# yanked the reading position back to 2026-12-06.
+paging_view = QmlChatView(ChatThemeFactory())
+paging_view.resize(500, 320)
+paging_view.show()
+for index in range(300):
+    paging_view.add_message(
+        sender="Alice", body="paging %d " % index + "text " * 6,
+        timestamp="12:11", direction="incoming",
+        message_id="paging-%03d" % index,
+        raw_timestamp="2026-12-10T12:11:%02dZ" % (index % 60))
+paging_view.scroll_to_bottom()
+for _ in range(12):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+for page in range(2):
+    older = [{
+        "sender": "Bob", "body": "older page %d %d" % (page, index),
+        "timestamp": "11:00", "direction": "incoming",
+        "message_id": "older-%d-%02d" % (page, index),
+        "raw_timestamp": "2026-12-09T11:%02d:%02dZ"
+                          % (page, index % 60),
+    } for index in range(50)]
+    paging_view.prepend_messages(older, keep_position=True)
+    for _ in range(12):
+        app.processEvents()
+        QtTest.QTest.qWait(25)
+paging_view.scroll_to_bottom()
+for _ in range(12):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+paging_root = paging_view.rootObject()
+paging_list = _find_class(paging_root, "QQuickListView")
+paging_before = float(paging_list.property("contentY"))
+QtWidgets.QApplication.sendEvent(
+    paging_view,
+    QtGui.QWheelEvent(
+        QtCore.QPointF(250, 150), QtCore.QPointF(250, 150),
+        QtCore.QPoint(0, 0), QtCore.QPoint(0, 120),
+        QtCore.Qt.MouseButton.NoButton,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.Qt.ScrollPhase.ScrollUpdate, False))
+for _ in range(5):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+paging_after = float(paging_list.property("contentY"))
+check("large prepends keep the QML range exact",
+      int(paging_root.property("cacheBufferPx")) == 1000000
+      and abs(float(paging_root.property("_scrollExtent"))
+              - float(paging_root.property("lastItemBottomPx"))) <= 2
+      and float(paging_root.property("_bottomPad")) <= 2)
+check("a wheel can move upward after large prepends",
+      paging_after < paging_before - 2)
+paging_view.shutdown()
+paging_view.deleteLater()
 app.processEvents()
 
 follow_view = QmlChatView(ChatThemeFactory())

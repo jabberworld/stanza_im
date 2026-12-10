@@ -1429,8 +1429,8 @@ shared QML selection controller tracks an anchor/focus
 `(row, segment, character)` triple: sender, timestamp, reply quote and body are
 separate selectable segments, each with a lazy `TextEdit` that exists only while
 a selection is active **and its row is in the visible range**; offscreen rows
-fall back to the model's plain text, so a fully materialized short history does
-not create one editor per message segment. Selected segments are applied through `TextEdit.select()`
+fall back to the model's plain text, so a materialized 2000-row history does not
+create 8000 text editors. Selected segments are applied through `TextEdit.select()`
 and offscreen rows through the model's plain-text segment accessor, so a
 selection can cross messages and still reaches the context menu, Forward and
 «В заметки»; `selectionText()` copies them in visual order (`sender time`,
@@ -1457,17 +1457,16 @@ when the model does, so a short chat can never inherit a longer chat's scroll
 range or show blank space below the last message. Delegate height comes from
 the body
 `Text.implicitHeight` (never volatile
-`TextEdit.contentHeight`), so no hidden measurement copy is needed. Histories
-up to 120 rows (`materializeLimit`) are fully materialized
-(`materializeBuffer` 1 000 000 px), so `contentHeight`/`lastItemBottomPx` are
-exact and the custom scrollbar does not use stale estimates; larger histories
-use the bounded 1200–2000 px cache, so a 540-row chat builds only the visible
-delegates instead of thousands of QML items. A long chat above that limit still
-keeps the last delegate reachable without a full-list layout. The effective
-scroll range is capped at the real `lastItemBottomPx` whenever it is ready, so a
-stale footer pad or an inflated `contentHeight` cannot expose a blank strip
-below the newest message; `_acceptScrollExtent` trims that range even when
-`lastVisibleIndex` is -1 and clears the stale pad.
+`TextEdit.contentHeight`), so no hidden measurement copy is needed, and the list
+materialises every delegate for histories up to 2000 rows (`materializeLimit`,
+`materializeBuffer` 1 000 000 px), so `contentHeight`/`lastItemBottomPx` are
+exact and the custom scrollbar does not use stale virtualized estimates; only
+larger histories fall back to the bounded 1200–2000 px cache. A long chat above
+that limit still keeps the last delegate reachable without a full-list layout.
+The effective scroll range is capped at the real `lastItemBottomPx` whenever it
+is ready, so a stale footer pad or an inflated `contentHeight` cannot expose a
+blank strip below the newest message; `_acceptScrollExtent` trims that range
+even when `lastVisibleIndex` is -1 and clears the stale pad.
 Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so
