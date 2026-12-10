@@ -513,7 +513,8 @@ check("the QML footer pad is based on contentHeight minus the pad",
       "list.contentHeight - root._bottomPad" in chat_qml
       and "_padChanging" in chat_qml)
 check("the QML materializes short histories and virtualizes long ones",
-      "cacheBuffer: list.count <= root.materializeLimit" in chat_qml
+      "property int materializeLimit: 120" in chat_qml
+      and "cacheBuffer: list.count <= root.materializeLimit" in chat_qml
       and "? root.materializeBuffer" in chat_qml
       and "Math.min(\n                2000" in chat_qml)
 _reaction_qml = chat_qml.split("id: reactionsComponent", 1)[1].split(
@@ -967,6 +968,9 @@ check("the QML view exposes its ListView counters",
       and int(scroll_root.property("cacheBufferPx")) in (
           1000000, 1200, 1344, 2000)
       and scroll_root.property("reuseItemsEnabled") is False)
+check("a short history stays fully materialized",
+      int(scroll_root.property("cacheBufferPx")) == 1000000
+      and scroll_list.itemAtIndex(0) is not None)
 from stanza_im.core import memstats  # noqa: E402
 snap = memstats.ui_snapshot()
 check("the UI snapshot sees QML rows and text bodies",
@@ -1033,9 +1037,9 @@ check("the deep bottom stays stable across polls",
       and max(deep_positions) - min(deep_positions) <= 2
       and max(deep_pads) - min(deep_pads) <= 2
       and len(deep_bottom_states) <= 1)
-check("a deep materialized history keeps its rows available",
-      int(deep_list.property("cacheBuffer")) == 1000000
-      and deep_list.itemAtIndex(0) is not None)
+check("a large history stays virtualized",
+      int(deep_list.property("cacheBuffer")) < 1000000
+      and deep_list.itemAtIndex(0) is None)
 check("a settled bottom does not start another settle on its own",
       int(deep_root.property("_bottomSettleToken")) == deep_settle_token)
 deep_view.clear()

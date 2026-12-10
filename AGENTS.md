@@ -1429,8 +1429,8 @@ shared QML selection controller tracks an anchor/focus
 `(row, segment, character)` triple: sender, timestamp, reply quote and body are
 separate selectable segments, each with a lazy `TextEdit` that exists only while
 a selection is active **and its row is in the visible range**; offscreen rows
-fall back to the model's plain text, so a materialized 2000-row history does not
-create 8000 text editors. Selected segments are applied through `TextEdit.select()`
+fall back to the model's plain text, so a fully materialized short history does
+not create one editor per message segment. Selected segments are applied through `TextEdit.select()`
 and offscreen rows through the model's plain-text segment accessor, so a
 selection can cross messages and still reaches the context menu, Forward and
 «В заметки»; `selectionText()` copies them in visual order (`sender time`,
@@ -1457,12 +1457,17 @@ when the model does, so a short chat can never inherit a longer chat's scroll
 range or show blank space below the last message. Delegate height comes from
 the body
 `Text.implicitHeight` (never volatile
-`TextEdit.contentHeight`), so no hidden measurement copy is needed, and the list
-materialises every delegate for histories up to 2000 rows (`materializeLimit`,
-`materializeBuffer` 1 000 000 px), so `contentHeight`/`lastItemBottomPx` are
-exact and the custom scrollbar does not use stale virtualized estimates; only
-larger histories fall back to the bounded 1200–2000 px cache. A long chat above
-that limit still keeps the last delegate reachable without a full-list layout.
+`TextEdit.contentHeight`), so no hidden measurement copy is needed. Histories
+up to 120 rows (`materializeLimit`) are fully materialized
+(`materializeBuffer` 1 000 000 px), so `contentHeight`/`lastItemBottomPx` are
+exact and the custom scrollbar does not use stale estimates; larger histories
+use the bounded 1200–2000 px cache, so a 540-row chat builds only the visible
+delegates instead of thousands of QML items. A long chat above that limit still
+keeps the last delegate reachable without a full-list layout. The effective
+scroll range is capped at the real `lastItemBottomPx` whenever it is ready, so a
+stale footer pad or an inflated `contentHeight` cannot expose a blank strip
+below the newest message; `_acceptScrollExtent` trims that range even when
+`lastVisibleIndex` is -1 and clears the stale pad.
 Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so
@@ -1716,10 +1721,11 @@ instead of treating the whole history as visible. Content growth does not clear
 pin after an active `_settleBottom`, so a live message in a focused tab keeps
 following the bottom. A wheel or scrollbar held at the real bottom reports it
 once: a repeated tick does not reset `_bottomHit` or re-run the bottom/read
-work. Wheel-up and wheel-down both use the whole ListView content range
-(`contentHeight`), exactly like the attached scrollbar; `lastItemBottomPx` is
-used only for `atRealBottom`/bottom reporting and is cleared when the last
-delegate is absent. A programmatic preserve clamps `contentY` to a
+work. Wheel-up and wheel-down both use the effective range
+(`_rangeBottom()`: `_scrollExtent` capped by a ready `lastItemBottomPx`),
+exactly like the attached scrollbar; `lastItemBottomPx` also feeds
+`atRealBottom`/bottom reporting and is cleared when the last delegate is
+absent. A programmatic preserve clamps `contentY` to a
 non-negative value, so prepends cannot leave the view above the scroll range. The view defers `bottom_reached` by one event-loop turn and coalesces it,
 so the last-message frame paints before the MainWindow read-state/digest/tray/
 MDS work; `_reset_unread` returns early when the counters are already zero and
@@ -1741,12 +1747,11 @@ position with the pre-layout value; wheel and the custom thumb share
 never by a programmatic preserve. The attached `ScrollBar` is replaced by a
 custom track/thumb with a debounced, `contentHeight`-based `_scrollExtent`, so
 the thumb no longer oscillates while scrolling. The last delegate is never used
-as the initial scroll range (it can be a stale cached item); it is consulted
-only when `lastVisibleIndex` is the final model row, to settle the actual end,
-and it still feeds the bottom/read checks. When that final row is visible, its
-real bottom is authoritative over an inflated `contentHeight`: the extent is
-trimmed to it, so the thumb reaches the end and the wheel cannot bounce between
-the phantom range and the settled position.
+as the initial scroll range (it can be a stale cached item); once it is
+materialized and ready, its real bottom is authoritative over an inflated
+`contentHeight` and overrides a stale footer pad, even when
+`lastVisibleIndex` is -1, so the thumb reaches the end and the wheel cannot
+bounce between a phantom range and the settled position.
 A terminal/empty older page calls `rearmNearTop()` so the next wheel/thumb
 gesture can retry; a duplicate/empty page marks the local range exhausted
 instead of leaving paging half-open. The QML first frame is primed once after `showEvent` and the

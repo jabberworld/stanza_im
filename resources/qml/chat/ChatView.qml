@@ -102,7 +102,7 @@ Rectangle {
     property real listContentHeight: list ? list.contentHeight : 0
     property int cacheBufferPx: list ? list.cacheBuffer : 0
     property bool reuseItemsEnabled: list ? list.reuseItems : false
-    property int materializeLimit: 2000
+    property int materializeLimit: 120
     property int materializeBuffer: 1000000
     property color actionBgColor: "#ececec"
     property color actionHoverColor: "#d5d5d5"
