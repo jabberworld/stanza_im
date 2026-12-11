@@ -1,12 +1,16 @@
 """Custom-painted roster widget (QPainter-based, no QTreeView)."""
 from __future__ import annotations
 
+import logging
+
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from stanza_im.include.enumerators import SHOW_ORDER
 from stanza_im.ui import tooltip as tooltip_mod
 from stanza_im.ui.font_zoom import FontZoomMixin, wheel_font_size
 from stanza_im.ui.roster_style import RosterStyle, GroupItem, UserItem
+
+logger = logging.getLogger(__name__)
 
 
 class RosterWidget(FontZoomMixin, QtWidgets.QWidget):
@@ -556,11 +560,27 @@ class RosterWidget(FontZoomMixin, QtWidgets.QWidget):
             # change, so hovering a nick/status could silently do nothing until
             # the pointer crossed a row boundary.
             if (self._tooltip_provider is not None
-                    and (changed or not tooltip_mod.is_visible())):
-                html, avatar = self._tooltip_provider(jid)
+                    and (changed
+                         or (not tooltip_mod.is_visible()
+                             and not tooltip_mod.is_pending(jid)))):
+                try:
+                    html, avatar = self._tooltip_provider(jid)
+                except Exception:  # noqa: BLE001 - hover must keep working
+                    logger.exception("ROSTER[tooltip] provider failed jid=%s",
+                                     jid)
+                    html, avatar = "", None
+                if changed and logger.isEnabledFor(logging.DEBUG):
+                    logger.debug(
+                        "ROSTER[tooltip] jid=%s len=%d",
+                        jid, len(str(html or "")))
                 if html:
                     tooltip_mod.show(event.globalPosition().toPoint(),
-                                     html, avatar)
+                                     html, avatar, key=jid)
+                else:
+                    # The rich popup needs content; a broken provider must
+                    # still leave the basic address discoverable.
+                    QtWidgets.QToolTip.showText(
+                        event.globalPosition().toPoint(), str(jid))
         elif self._hover_jid is not None:
             self._hover_jid = None
             tooltip_mod.hide()

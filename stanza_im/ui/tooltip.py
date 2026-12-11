@@ -112,6 +112,10 @@ _WINDOW: _ToolTipWindow | None = None
 _TIMER: QtCore.QTimer | None = None
 # global_pos, html, avatar_path, wrap, max_width
 _PENDING: list = [QtCore.QPoint(), "", None, False, 0]
+# The row/widget that owns the pending popup.  Re-arming the same owner on
+# every mouse-move event must not restart the delay, otherwise a slightly
+# jittery pointer can keep a tooltip from ever appearing.
+_PENDING_KEY: list = [None]
 
 
 def _window() -> _ToolTipWindow:
@@ -163,8 +167,11 @@ def _show_now(global_pos: QtCore.QPoint, html: str,
 
 def show(global_pos: QtCore.QPoint, html: str,
          avatar_path: str | None = None, wrap: bool = False,
-         max_width: int = 0) -> None:
-    """Schedule a popup near *global_pos* (restarting the delay timer).
+         max_width: int = 0, key=None) -> None:
+    """Schedule a popup near *global_pos*.
+
+    *key* identifies the hovered owner (e.g. a roster JID).  Repeated calls
+    for the same key keep the already running delay instead of restarting it.
 
     *wrap* breaks long lines at *max_width* px (0 = leave the label's own
     maximum), which keeps a long conference subject readable instead of
@@ -176,6 +183,10 @@ def show(global_pos: QtCore.QPoint, html: str,
         _TIMER.setSingleShot(True)
         _TIMER.timeout.connect(
             lambda: _show_now(*_PENDING))
+    if (key is not None and _PENDING_KEY[0] == key
+            and _TIMER.isActive()):
+        return
+    _PENDING_KEY[0] = key
     _PENDING[:] = [global_pos, html, avatar_path, bool(wrap), int(max_width)]
     _TIMER.start(_SHOW_DELAY_MS)
 
@@ -183,6 +194,12 @@ def show(global_pos: QtCore.QPoint, html: str,
 def is_visible() -> bool:
     """Whether the rich-text popup is currently on screen."""
     return bool(_WINDOW is not None and _WINDOW.isVisible())
+
+
+def is_pending(key) -> bool:
+    """Whether *key* still owns the running show-delay timer."""
+    return bool(_TIMER is not None and _TIMER.isActive()
+                and _PENDING_KEY[0] == key)
 
 
 def hide() -> None:

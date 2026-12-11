@@ -16,11 +16,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
 from stanza_im.i18n import load as i18n_load
 from stanza_im.i18n import tr
 from stanza_im.ui.main_window import MainWindow
+from stanza_im.ui.roster_style import UserItem
+from stanza_im.ui.roster_widget import RosterWidget
+from stanza_im.ui import tooltip as tooltip_mod
 
 i18n_load("en")
 
@@ -48,9 +51,21 @@ class _Contact:
         self.avatar_path = None
 
 
+class _FakeOmemo:
+    available = False
+    alias_sync = False
+
+
 class _FakeClient:
     def __init__(self):
         self.pep_data = {"bob@example.com": {"mood": {"key": "happy"}}}
+        self.omemo = _FakeOmemo()
+
+    def set_pep_sweep_paused(self, paused):
+        self.pep_sweep_paused = bool(paused)
+
+    def send_presence(self, **kwargs):
+        return True
 
     def get_contact(self, jid):
         return _Contact()
@@ -94,6 +109,54 @@ check("client line after the resource line",
       html.index("<b>laptop</b>") < html.index("Gajim 1.5.0"))
 check("status after the client line",
       html.index("Gajim 1.5.0") < html.index("Working now"))
+
+# Conference rows with a Cyrillic-only display name must get the same hover
+# tooltip as every other row.  This used to be reported as "no tooltip" only
+# for names like «Общение» and «Тренировка».
+tooltip_mod.hide()
+roster = RosterWidget()
+roster.resize(320, 240)
+roster.add_group("Conferences")
+for jid, name in (
+        ("obshenie@conference.jabberworld.info", "Общение"),
+        ("tren@conference.jabberworld.info", "Тренировка")):
+    roster.add_user(UserItem(jid=jid, name=name, group="Conferences",
+                             status="online", icon_key="online"))
+roster._rebuild_sorted()
+_names = {item.jid: item.name for item in roster._users}
+roster.set_tooltip_provider(
+    lambda jid: (f"<b>{_names.get(jid, jid)}</b><br>JID: {jid}", None))
+roster.show()
+app.processEvents()
+
+
+def _hover_roster(y: int) -> None:
+    local = QtCore.QPointF(24, y)
+    global_pos = QtCore.QPointF(roster.mapToGlobal(local.toPoint()))
+    event = QtGui.QMouseEvent(
+        QtCore.QEvent.Type.MouseMove, local, global_pos,
+        QtCore.Qt.MouseButton.NoButton, QtCore.Qt.MouseButton.NoButton,
+        QtCore.Qt.KeyboardModifier.NoModifier)
+    app.sendEvent(roster, event)
+
+
+item_index = next(
+    index for index, (kind, item) in enumerate(roster._visible_items())
+    if kind == "user" and item.name == "Общение")
+row_y = roster._item_rect(item_index).center().y()
+for _ in range(6):
+    _hover_roster(row_y)
+    app.processEvents()
+    QtTest.QTest.qWait(80)
+QtTest.QTest.qWait(250)
+app.processEvents()
+check("a Cyrillic-only conference row shows a tooltip",
+      tooltip_mod.is_visible()
+      and "Общение" in tooltip_mod._WINDOW._label.text())
+tooltip_mod.hide()
+roster.close()
+roster.deleteLater()
+app.processEvents()
 
 print()
 if FAILURES:
