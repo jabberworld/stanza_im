@@ -1,7 +1,11 @@
 """Signals/slots exposed to the QML chat delegate."""
 from __future__ import annotations
 
+import logging
+
 from PyQt6 import QtCore
+
+logger = logging.getLogger(__name__)
 
 
 class ChatQmlBridge(QtCore.QObject):
@@ -77,6 +81,7 @@ class ChatQmlBridge(QtCore.QObject):
 
     @QtCore.pyqtSlot()
     def mention(self) -> None:
+        logger.debug("QMLBRIDGE[mention] clicked")
         self.mentionClicked.emit()
 
     @QtCore.pyqtSlot()

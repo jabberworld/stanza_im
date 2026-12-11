@@ -1819,7 +1819,10 @@ local archive). The ref stays at the front until the view confirms it is
 visible (`_confirm_mention_visible`, retried a couple of times); a confirmed
 mention is removed and reported through `_on_last_seen(..., force=True)`, so a
 QML view that claims to be at the bottom cannot freeze the `@` counter, and a
-failed jump remains retryable instead of becoming a no-op.
+failed jump remains retryable instead of becoming a no-op. The floating count
+is owned by MainWindow, so a click with an empty local list but a positive
+count rebuilds the list from the loaded unread block (or the messages after the
+seen point) before it can return; the bridge and rebuild path log their state.
 `_drop_seen_mentions` removes the ones already shown;
 `_on_chat_reached_bottom` (reaching the newest message, see the unread
 paragraph below) calls `mark_mentions_read`, which clears the rest. The list is

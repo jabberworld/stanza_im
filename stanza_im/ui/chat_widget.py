@@ -3942,7 +3942,8 @@ class ChatWidget(QtWidgets.QWidget):
         if ref_id not in self._mention_refs:
             self._mention_refs.append(ref_id)
 
-    def refresh_unread_mentions(self, entries=None, limit: int = 50) -> None:
+    def refresh_unread_mentions(self, entries=None, limit: int = 50,
+                                force: bool = False) -> None:
         """Rebuild the ``@`` list of a conversation opened with unread mentions.
 
         The owner can only hand out a live ref-id while the tab exists, so a
@@ -3955,12 +3956,27 @@ class ChatWidget(QtWidgets.QWidget):
         the list.
         """
         if (self._released or not self.is_muc
-                or not self._self_nick or self._unread_resolving
-                or not self._unread_boundary):
+                or not self._self_nick):
             return
+        if not force and (self._unread_resolving
+                          or not self._unread_boundary):
+            return
+        source = self._ordered_entries() if entries is None else entries
+        if self._unread_boundary:
+            block = self._unread_block_entries(source)
+        else:
+            # The pushed mention counter can outlive the rendered boundary
+            # (e.g. a partial-read update); the owner still has unseen
+            # mentions, so rebuild from everything past the seen point.
+            seen_ts = str(self._seen_ts or self._last_seen_ts or "")
+            block = []
+            for entry in source or []:
+                ts = str(entry.get("timestamp") or "")
+                if seen_ts and ts and ts <= seen_ts:
+                    continue
+                block.append(entry)
         refs = []
-        for entry in self._unread_block_entries(
-                self._ordered_entries() if entries is None else entries):
+        for entry in block:
             if not mentions_nick(str(entry.get("body") or ""), self._self_nick):
                 continue
             ref = self._reply_target_id(entry)
@@ -3968,6 +3984,11 @@ class ChatWidget(QtWidgets.QWidget):
                 refs.append(ref)
         for ref in refs[-limit:]:
             self.note_unread_mention(ref)
+        if force:
+            logger.debug(
+                "MENTION[rebuild] jid=%s refs=%d block=%d boundary=%s "
+                "seen=%r", self.jid, len(refs), len(block),
+                bool(self._unread_boundary), self._seen_ts)
 
     def mark_mentions_read(self) -> None:
         """The conversation was marked read — forget the pending mentions."""
@@ -3984,6 +4005,15 @@ class ChatWidget(QtWidgets.QWidget):
         successful jump must advance the seen/mention state even when QML
         reports the bottom for that row.
         """
+        if not self._mention_refs and self._mention_count > 0:
+            # The QML button count is owned by MainWindow and can briefly
+            # outlive the local target list.  Rebuild it before treating the
+            # click as a no-op.
+            self.refresh_unread_mentions(self._ordered_entries(), force=True)
+        logger.debug(
+            "MENTION[jump] jid=%s count=%d refs=%d self_nick=%r boundary=%s",
+            self.jid, self._mention_count, len(self._mention_refs),
+            self._self_nick, bool(self._unread_boundary))
         if not self._mention_refs:
             return
         ref = self._mention_refs[0]
@@ -6369,4 +6399,7 @@ class ChatWidget(QtWidgets.QWidget):
                 continue
             kept.append(ref)
         if len(kept) != len(self._mention_refs):
+            logger.debug(
+                "MENTION[drop-seen] jid=%s before=%d after=%d seen=%r",
+                self.jid, len(self._mention_refs), len(kept), self._seen_ts)
             self._mention_refs = kept
