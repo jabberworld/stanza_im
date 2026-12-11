@@ -757,7 +757,10 @@ does not abort the first pick (a regression from moving the SQLite I/O off the
 event loop). The dialog is a **reused singleton** (`MainWindow._history_manager`),
 so closing it marks it released (`done()`) while `showEvent`/`open_for` revive
 it — otherwise every async load would bail on `_released` and the reopened
-manager would stay empty until a client restart. Clicking a calendar day that is
+manager would stay empty until a client restart. Media tabs release their
+`MediaCard` widgets (and pixmaps) when the dialog closes or another tab is
+activated, while keeping the loaded item list; the cards are rebuilt only when
+the tab is shown again. Clicking a calendar day that is
 not yet among the cached `_dates` re-reads `history.dates_async` first
 (`_recheck_date_async`), so a day added to SQLite by a MAM backfill after the
 manager opened is highlighted and loads its messages instead of showing the
@@ -1466,7 +1469,14 @@ that limit still keeps the last delegate reachable without a full-list layout.
 The effective scroll range is capped at the real `lastItemBottomPx` whenever it
 is ready, so a stale footer pad or an inflated `contentHeight` cannot expose a
 blank strip below the newest message; `_acceptScrollExtent` trims that range
-even when `lastVisibleIndex` is -1 and clears the stale pad.
+even when `lastVisibleIndex` is -1 and clears the stale pad. Chat tabs use a
+250-row sliding QML render window (`QmlChatView.set_window_rows`): the complete
+Python history stays available for unread/read-anchor/jump logic, while only
+the visible slice plus 50-row margins is materialized. Near the top/bottom the
+window slides within the loaded source; only at the source edge does it ask
+ChatWidget for an older/newer page. This bounds delegate memory without an
+estimated-height virtual list, so reactions and other row-height changes keep
+working naturally (all rows in the window remain materialized).
 Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so

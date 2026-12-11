@@ -1048,6 +1048,67 @@ deep_view.shutdown()
 deep_view.deleteLater()
 app.processEvents()
 
+window_view = QmlChatView(ChatThemeFactory())
+window_view.set_window_rows(250)
+window_view.resize(500, 320)
+window_view.show()
+window_rows = [{
+    "sender": "Alice", "body": "window %d " % index + "text " * 5,
+    "timestamp": "12:12", "direction": "incoming",
+    "ref": "window-%03d" % index,
+    "raw_timestamp": "2026-12-10T12:12:%02dZ" % (index % 60),
+} for index in range(300)]
+window_view.replace_messages(window_rows)
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+window_root = window_view.rootObject()
+window_near = []
+window_bottom = []
+window_view.near_top.connect(lambda: window_near.append(True))
+window_view.bottom_reached.connect(lambda: window_bottom.append(True))
+check("the sliding window materializes only its tail",
+      window_view._model.rowCount() == 250
+      and window_view._model.row(0)["ref"] == "window-050")
+window_view._on_near_top_bridge()
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("near-top first slides within the loaded source",
+      window_view._model.rowCount() == 250
+      and window_view._model.row(0)["ref"] == "window-000"
+      and not window_near)
+window_view._on_near_top_bridge()
+check("near-top reaches the history loader at the source start",
+      window_near)
+window_view._on_bottom_reached_bridge()
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("the bottom first slides within the loaded source",
+      window_view._model.rowCount() == 250
+      and window_view._model.row(249)["ref"] == "window-299"
+      and not window_bottom)
+window_view.scroll_to_bottom()
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+window_view._on_bottom_reached_bridge()
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("the bottom reaches the real tail", window_bottom)
+window_view.update_reactions_data(
+    "window-010", [{"by": "Bob", "emojis": ["👍"]}])
+window_view._on_near_top_bridge()
+app.processEvents()
+check("a reaction outside the window survives a slide",
+      any(row.get("ref") == "window-010"
+          and row.get("reactions") for row in window_view._model.rows()))
+window_view.shutdown()
+window_view.deleteLater()
+app.processEvents()
+
 # A large, fully materialized history must keep its exact range after multiple
 # older pages are prepended.  The virtualized variant made contentHeight and the
 # real last delegate disagree by thousands of pixels; the next wheel then

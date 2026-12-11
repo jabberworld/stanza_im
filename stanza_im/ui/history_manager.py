@@ -170,6 +170,8 @@ class HistoryManagerDialog(QtWidgets.QDialog):
 
     def done(self, result):
         self._released = True
+        for view in self._media_views.values():
+            view.release()
         super().done(result)
 
     def showEvent(self, event):
@@ -762,6 +764,10 @@ class HistoryManagerDialog(QtWidgets.QDialog):
         return {1: "image", 2: "video", 3: "audio"}.get(index, "")
 
     def _on_tab_changed(self, index: int) -> None:
+        active_kind = {1: "image", 2: "video", 3: "audio"}.get(index, "")
+        for kind, view in self._media_views.items():
+            if kind != active_kind:
+                view.release()
         if index <= 0:
             self._refresh_calendar_highlight()
             self._search.setFocus()

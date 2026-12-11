@@ -625,6 +625,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._last_view_h = 0
         self._suspended = False
         self._suspended_fraction = 1.0
+        self._suspended_ref = ""
         # True only after the *user* scrolled up; a transient "not at the
         # bottom" while the page loads must not block the history tail refresh.
         self._user_scrolled_up = False
@@ -801,8 +802,11 @@ class ChatWidget(QtWidgets.QWidget):
             return
         try:
             self._suspended_fraction = view.scroll_fraction()
+            refs = view.visible_refs()
+            self._suspended_ref = refs[0] if refs else ""
         except (AttributeError, RuntimeError):
             self._suspended_fraction = 1.0
+            self._suspended_ref = ""
         self._disconnect_view_signals()
         try:
             view.hide()
@@ -818,7 +822,9 @@ class ChatWidget(QtWidgets.QWidget):
         if self._renderer == "qml":
             try:
                 from stanza_im.ui.chat_view_qml import QmlChatView
-                return QmlChatView(theme)
+                view = QmlChatView(theme)
+                view.set_window_rows(250)
+                return view
             except Exception:
                 logger.exception("Could not create the QML chat view; "
                                  "falling back to WebEngine")
@@ -2881,6 +2887,15 @@ class ChatWidget(QtWidgets.QWidget):
         timer = self.__dict__.get("_resume_render_timer")
         if timer is not None:
             timer.stop()
+        bulk_qml = (bool(getattr(self._view, "is_qml", False))
+                    and callable(getattr(self._view, "replace_messages", None)))
+        qml_keep_ref = ""
+        if bulk_qml:
+            qml_keep_ref = (self.__dict__.get("_suspended_ref") or "")
+            if not qml_keep_ref:
+                refs = self._view.visible_refs()
+                qml_keep_ref = refs[0] if refs else ""
+            self._suspended_ref = ""
         keep = self._preserve_fraction if self._preserve_fraction is not None \
             else self._view.scroll_fraction()
         if logger.isEnabledFor(logging.DEBUG):
@@ -2906,8 +2921,6 @@ class ChatWidget(QtWidgets.QWidget):
                 prepare()
             else:
                 self._view.suspend_scroll_reports()
-        bulk_qml = (bool(getattr(self._view, "is_qml", False))
-                    and callable(getattr(self._view, "replace_messages", None)))
         bulk_messages: list[dict] | None = [] if bulk_qml else None
         if self._cleared:
             marker = (f'<a class="stanza-load" href="stanza:load:" '
@@ -3014,6 +3027,8 @@ class ChatWidget(QtWidgets.QWidget):
             # The scheduled anchor scroll owns the viewport; keep the
             # previous reading window until it lands.
             pass
+        elif bulk_qml and qml_keep_ref:
+            view.scroll_to_message(qml_keep_ref, highlight=False)
         else:
             view.set_scroll_fraction(keep)
         if self._unread_boundary and anchor_restore:
@@ -3272,6 +3287,10 @@ class ChatWidget(QtWidgets.QWidget):
         """
         if not entry:
             return False
+        view = getattr(self, "_view", None)
+        ensure = getattr(view, "ensure_ref_window", None)
+        if callable(ensure):
+            return bool(ensure(self._render_ref(entry)))
         key = self._entry_key(entry)
         keys = self.__dict__.setdefault("_rendered_keys", set())
         if key in keys:

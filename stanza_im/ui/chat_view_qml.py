@@ -142,6 +142,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._reaction_count = 0
         self.highlight_nick = ""
         self.mention_senders = False
+        # Sliding render window over the complete Python-side window. 0 keeps
+        # every row materialized (direct QmlChatView tests and tiny chats).
+        self._window_rows = 0
+        self._source_rows: list[dict] = []
+        self._window_start = 0
+        self._window_end = 0
 
         self._model = MessageListModel(self)
         self._bridge = ChatQmlBridge(self)
@@ -206,8 +212,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.jumpClicked.connect(self._jump_to_unseen_or_bottom)
         b.reactionAnchor.connect(self.reaction_anchor)
         b.messageContextRequested.connect(self._show_message_context)
-        b.nearTop.connect(self.near_top)
-        b.bottomReached.connect(self._on_bottom_reached)
+        b.nearTop.connect(self._on_near_top_bridge)
+        b.bottomReached.connect(self._on_bottom_reached_bridge)
         b.scrollPositionChanged.connect(self._on_scroll_state)
         b.visibleRefsChanged.connect(self._on_visible_refs)
         b.anchorVisible.connect(self.anchor_visible)
@@ -687,61 +693,260 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return {"sender": str(sender or ""), "snippet": str(snippet or ""),
                 "target": str(target or "")}
 
+    # ── sliding render window ────────────────────────────────────
+
+    def set_window_rows(self, rows: int) -> None:
+        """Limit how many prepared rows are materialized in the QML model.
+
+        0 disables the window (all source rows are rendered).  The Python
+        source list is never truncated, so unread state and history paging
+        remain unchanged; only QML delegate memory is bounded.
+        """
+        try:
+            limit = max(0, int(rows or 0))
+        except (TypeError, ValueError):
+            limit = 0
+        if limit == self._window_rows:
+            return
+        self._window_rows = limit
+        if not self._source_rows:
+            return
+        total = len(self._source_rows)
+        if limit <= 0:
+            start, end = 0, total
+        else:
+            start = max(0, total - limit)
+            end = total
+        self._apply_window(start, end, preserve=False)
+
+    def _first_window_ref(self) -> str:
+        for ref in self._visible_refs:
+            if ref and self._source_ref_index(ref) >= 0:
+                return ref
+        if self._root is not None:
+            try:
+                first = int(self._root.property("firstVisibleIndex") or 0)
+            except (TypeError, ValueError):
+                first = 0
+            if first >= 0 and self._model.rowCount() > first:
+                return self._model.refAt(first)
+        if self._model.rowCount():
+            return self._model.refAt(0)
+        return ""
+
+    def _source_ref_index(self, ref: str) -> int:
+        ref = str(ref or "")
+        if not ref:
+            return -1
+        for index, row in enumerate(self._source_rows):
+            if str(row.get("ref") or "") == ref:
+                return index
+        return -1
+
+    def _source_update(self, ref: str, values: dict) -> bool:
+        index = self._source_ref_index(ref)
+        if index < 0:
+            return False
+        row = self._source_rows[index]
+        changed = False
+        for key, value in (values or {}).items():
+            if row.get(key) != value:
+                row[key] = value
+                changed = True
+        return changed
+
+    def _apply_window(self, start: int, end: int, anchor_ref: str = "",
+                      preserve: bool = True) -> bool:
+        total = len(self._source_rows)
+        if not total:
+            self._model.clear()
+            self._window_start = self._window_end = 0
+            return False
+        start = max(0, min(int(start), total))
+        end = max(start, min(int(end), total))
+        if self._window_rows > 0:
+            if end - start > self._window_rows:
+                end = start + self._window_rows
+            if end > total:
+                end = total
+                start = max(0, end - self._window_rows)
+        old_start, old_end = self._window_start, self._window_end
+        if (start, end) == (old_start, old_end):
+            return False
+        overlap = start < old_end and end > old_start
+        if not overlap:
+            self._model.replace_rows(self._source_rows[start:end])
+        else:
+            if start < old_start:
+                self._model.prepend(self._source_rows[start:old_start])
+            if start > old_start:
+                self._model.remove_prefix(start - old_start)
+            if end > old_end:
+                self._model.append_rows(self._source_rows[old_end:end])
+            if end < old_end:
+                self._model.remove_suffix(old_end - end)
+        self._window_start, self._window_end = start, end
+        if preserve and anchor_ref:
+            index = self._model.find_index(anchor_ref)
+            if index < 0:
+                index = min(max(0, index),
+                            max(0, self._model.rowCount() - 1))
+            if index >= 0:
+                QtCore.QTimer.singleShot(
+                    0, lambda target=index: self._call(
+                        "preserveAtIndex", max(0, target)))
+        return True
+
+    def _slide_window(self, direction: int, step: int = 50) -> bool:
+        if self._window_rows <= 0:
+            return False
+        total = len(self._source_rows)
+        if total <= self._window_rows:
+            return False
+        start, end = self._window_start, self._window_end
+        if direction < 0:
+            if start <= 0:
+                return False
+            new_start = max(0, start - step)
+            new_end = min(total, new_start + self._window_rows)
+        else:
+            if end >= total:
+                return False
+            new_end = min(total, end + step)
+            new_start = max(0, new_end - self._window_rows)
+        anchor = self._first_window_ref()
+        return self._apply_window(new_start, new_end, anchor)
+
+    def _on_near_top_bridge(self) -> None:
+        if self._slide_window(-1):
+            return
+        self.near_top.emit()
+
+    def _on_bottom_reached_bridge(self) -> None:
+        if self._slide_window(1):
+            return
+        self._on_bottom_reached()
+
     def add_message(self, **kwargs) -> str:
-        self._model.append(self._row(kwargs))
+        row = self._row(kwargs)
+        if self._window_rows <= 0:
+            self._source_rows.append(row)
+            self._window_end = len(self._source_rows)
+            self._model.append(row)
+            return ""
+        at_tail = self._window_end >= len(self._source_rows)
+        self._source_rows.append(row)
+        if at_tail:
+            self._model.append(row)
+            if (self._window_end - self._window_start
+                    > self._window_rows):
+                drop = (self._window_end - self._window_start
+                        - self._window_rows)
+                self._model.remove_prefix(drop)
+                self._window_start += drop
+            self._window_end = len(self._source_rows)
+        else:
+            self._window_end = min(self._window_end, len(self._source_rows))
         return ""
 
     def prepend_messages(self, messages: list[dict],
                          keep_position: bool = True) -> None:
         rows = [self._row(entry) for entry in (messages or [])]
-        first = 0
-        anchor_ref = ""
-        if keep_position:
-            # Prefer the first ref the view actually reported.  A deferred
-            # preserve from a previous page can leave firstVisibleIndex stale;
-            # using that index here moved the next page back to the top.
-            for ref in self._visible_refs:
-                if ref and self._model.find_index(ref) >= 0:
-                    anchor_ref = ref
-                    break
-            if self._root is not None:
-                try:
-                    first = int(self._root.property("firstVisibleIndex") or 0)
-                except (TypeError, ValueError):
+        if not rows:
+            return
+        anchor = self._first_window_ref() if keep_position else ""
+        old_start, old_end = self._window_start, self._window_end
+        self._source_rows[0:0] = rows
+        n = len(rows)
+        if self._window_rows <= 0:
+            first = 0
+            anchor_ref = ""
+            if keep_position:
+                for ref in self._visible_refs:
+                    if ref and self._model.find_index(ref) >= 0:
+                        anchor_ref = ref
+                        break
+                if self._root is not None:
+                    try:
+                        first = int(
+                            self._root.property("firstVisibleIndex") or 0)
+                    except (TypeError, ValueError):
+                        first = 0
+                if first < 0:
                     first = 0
-            if first < 0:
-                first = 0
-            if not anchor_ref:
-                row_count = self._model.rowCount()
-                if row_count:
-                    anchor_ref = self._model.refAt(
-                        min(first, row_count - 1))
+                if not anchor_ref:
+                    row_count = self._model.rowCount()
+                    if row_count:
+                        anchor_ref = self._model.refAt(
+                            min(first, row_count - 1))
+                self._preserve_pending = True
+                self._preserve_seq += 1
+                seq = self._preserve_seq
+                QtCore.QTimer.singleShot(
+                    1500, lambda: self._preserve_timeout(seq))
+            self._model.prepend(rows)
+            self._window_start, self._window_end = (
+                0, len(self._source_rows))
+            if keep_position:
+                index = (self._model.find_index(anchor_ref)
+                         if anchor_ref else -1)
+                if index < 0:
+                    index = min(first + n,
+                                max(0, self._model.rowCount() - 1))
+                QtCore.QTimer.singleShot(
+                    0, lambda target=index: self._call(
+                        "preserveAtIndex", max(0, target)))
+            return
+        start = max(0, old_start - n)
+        end = min(len(self._source_rows), start + self._window_rows)
+        if keep_position:
             self._preserve_pending = True
             self._preserve_seq += 1
             seq = self._preserve_seq
             QtCore.QTimer.singleShot(
                 1500, lambda: self._preserve_timeout(seq))
-        self._model.prepend(rows)
-        if keep_position:
-            index = self._model.find_index(anchor_ref) if anchor_ref else -1
-            if index < 0:
-                index = min(first + len(rows),
-                            max(0, self._model.rowCount() - 1))
-            QtCore.QTimer.singleShot(
-                0, lambda target=index: self._call("preserveAtIndex",
-                                                    max(0, target)))
+        changed = self._apply_window(start, end, anchor,
+                                     preserve=keep_position)
+        if not changed:
+            # The source list changed even though the numeric window indices
+            # came back to the same values (e.g. a prepend at the tail).  The
+            # model still holds the old source slice, so refresh it.
+            self._model.replace_rows(self._source_rows[start:end])
+            self._window_start, self._window_end = start, end
+            if keep_position and anchor:
+                index = self._model.find_index(anchor)
+                if index >= 0:
+                    QtCore.QTimer.singleShot(
+                        0, lambda target=index: self._call(
+                            "preserveAtIndex", max(0, target)))
 
     def add_status(self, text: str, timestamp: str = "") -> None:
-        self._model.append(self._row(
-            {"body": text, "bodyHtml": text, "time": timestamp,
-             "kind": "status"}))
+        self.add_message(body=text, bodyHtml=text, time=timestamp,
+                         kind="status")
 
     def replace_messages(self, messages: list[dict]) -> None:
-        """Replace a whole prepared window in one QML model reset."""
+        """Replace the source window and render its tail in one reset."""
         self._call("beginModelReplace")
         self._call("clearSelection")
-        self._model.replace_rows([self._row(values)
-                                  for values in (messages or [])])
+        self._source_rows = [self._row(values)
+                             for values in (messages or [])]
+        total = len(self._source_rows)
+        if self._window_rows > 0 and total > self._window_rows:
+            start = total - self._window_rows
+        else:
+            start = 0
+        end = total
+        window = self._source_rows[start:end]
+        if (start > 0 and window
+                and any(row.get("unreadMarker")
+                        for row in self._source_rows[:start])):
+            # The unread separator fell outside the rendered tail.  Keep the
+            # block visible by marking the first rendered row instead of
+            # silently dropping the separator.
+            window = [dict(row) for row in window]
+            window[0]["unreadMarker"] = True
+        self._model.replace_rows(window)
+        self._window_start, self._window_end = start, end
         self._call("finishModelReplace")
 
     def add_prepared(self, html_node: str) -> None:
@@ -749,6 +954,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def clear(self) -> None:
         self._call("clearSelection")
+        self._source_rows = []
+        self._window_start = self._window_end = 0
         self._model.clear()
         self._visible_refs = []
         self._last_seen_sig = ("", "", "")
@@ -759,13 +966,17 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def update_reactions_data(self, ref_id: str,
                               reactions: list[dict]) -> bool:
-        return self._model.update_ref(str(ref_id or ""),
-                                      {"reactions": list(reactions or [])})
+        ref = str(ref_id or "")
+        values = {"reactions": list(reactions or [])}
+        self._source_update(ref, values)
+        return self._model.update_ref(ref, values)
 
     def update_message(self, ref_id: str, values: dict) -> bool:
         """Replace a rendered row from a ChatWidget entry payload."""
+        ref = str(ref_id or "")
         row = self._row(values)
-        return self._model.update_ref(str(ref_id or ""), row)
+        self._source_update(ref, row)
+        return self._model.update_ref(ref, row)
 
     def replace_message_ref(self, ref_id: str, html_node: str) -> None:
         return
@@ -775,6 +986,9 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         path = str(path or "")
         if not sender:
             return
+        for row in self._source_rows:
+            if str(row.get("sender") or "") == sender:
+                row["avatar"] = path
         for row in self._model.rows():
             if str(row.get("sender") or "") != sender:
                 continue
@@ -800,14 +1014,23 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             logger.debug("QMLTHUMB url=%s uri=%s file=%s", url,
                          _image_source_debug(data_uri),
                          _image_source_debug(values.get("thumbnailFile")))
+        for row in self._source_rows:
+            media = row.get("media") or {}
+            if str(media.get("url") or "") == url:
+                media.update(values)
+                row["media"] = media
         self._model.update_media(url, values)
 
     def mark_message_delivered(self, message_id: str) -> None:
-        self._model.update_ref(str(message_id or ""), {"delivered": True})
+        ref = str(message_id or "")
+        self._source_update(ref, {"delivered": True})
+        self._model.update_ref(ref, {"delivered": True})
 
     def mark_message_read(self, ref_id: str, title: str = "") -> None:
-        self._model.update_ref(str(ref_id or ""),
-                               {"readTitle": str(title or "")})
+        ref = str(ref_id or "")
+        values = {"readTitle": str(title or "")}
+        self._source_update(ref, values)
+        self._model.update_ref(ref, values)
 
     def set_typing_indicator(self, text: str = "") -> None:
         self._set_property("typingText", str(text or ""))
@@ -820,6 +1043,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def set_quick_responses(self, active_refs) -> None:
         refs = {str(ref) for ref in (active_refs or []) if ref}
+        for row in self._source_rows:
+            ref = str(row.get("quickResponseRef") or "")
+            active = bool(ref and ref in refs)
+            if bool(row.get("quickResponseActive")) != active:
+                row["quickResponseActive"] = active
         for row in self._model.rows():
             ref = str(row.get("quickResponseRef") or "")
             active = bool(ref and ref in refs)
@@ -834,9 +1062,30 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._call("scrollToBottom")
         QtCore.QTimer.singleShot(0, lambda: self._call("sendVisibleRefsNow"))
 
+    def ensure_ref_window(self, message_id: str) -> bool:
+        """Make *message_id* part of the rendered window (for jumps)."""
+        ref = str(message_id or "")
+        if self._model.find_index(ref) >= 0:
+            return True
+        self._ensure_window_ref(ref)
+        return self._model.find_index(ref) >= 0
+
+    def _ensure_window_ref(self, message_id: str) -> None:
+        if self._window_rows <= 0:
+            return
+        index = self._source_ref_index(message_id)
+        if index < 0:
+            return
+        total = len(self._source_rows)
+        start = max(0, min(index - self._window_rows // 2,
+                           total - self._window_rows))
+        end = min(total, start + self._window_rows)
+        self._apply_window(start, end, preserve=False)
+
     def scroll_to_message(self, message_id: str, highlight: bool = True,
                           timestamp: str = "", anchor_restore: bool = False,
                           pin: bool = False) -> None:
+        self._ensure_window_ref(message_id)
         index = self._model.find_index(message_id)
         if index < 0 and timestamp:
             index = self._index_for_time(timestamp)
@@ -864,9 +1113,29 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             self._arm_anchor_watchdog()
             QtCore.QTimer.singleShot(0, lambda: self._call("sendVisibleRefsNow"))
 
+    def _ensure_window_time(self, timestamp: str) -> None:
+        if self._window_rows <= 0:
+            return
+        stamp = str(timestamp or "")
+        if not stamp:
+            return
+        best = -1
+        for index, row in enumerate(self._source_rows):
+            value = str(row.get("rawTime") or "")
+            if value and value <= stamp:
+                best = index
+        if best < 0:
+            return
+        total = len(self._source_rows)
+        start = max(0, min(best - self._window_rows // 2,
+                           total - self._window_rows))
+        end = min(total, start + self._window_rows)
+        self._apply_window(start, end, preserve=False)
+
     def scroll_to_time(self, timestamp: str,
                        anchor_restore: bool = False) -> None:
         stamp = str(timestamp or "")
+        self._ensure_window_time(stamp)
         index = self._index_for_time(stamp)
         if index < 0:
             if anchor_restore:

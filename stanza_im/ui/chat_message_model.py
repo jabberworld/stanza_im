@@ -143,10 +143,49 @@ class MessageListModel(QtCore.QAbstractListModel):
             return
         self.beginInsertRows(QtCore.QModelIndex(), 0, len(rows) - 1)
         self._rows[0:0] = rows
+        self._rebuild_index()
+        self.endInsertRows()
+
+    def append_rows(self, rows: list[dict]) -> None:
+        """Append several rows in one model notification."""
+        rows = [dict(row) for row in (rows or [])]
+        if not rows:
+            return
+        start = len(self._rows)
+        self.beginInsertRows(QtCore.QModelIndex(), start,
+                             start + len(rows) - 1)
+        self._rows.extend(rows)
+        self._rebuild_index()
+        self.endInsertRows()
+
+    def remove_prefix(self, count: int) -> int:
+        """Remove *count* rows from the start; return the removed count."""
+        count = max(0, min(int(count or 0), len(self._rows)))
+        if not count:
+            return 0
+        self.beginRemoveRows(QtCore.QModelIndex(), 0, count - 1)
+        del self._rows[:count]
+        self._rebuild_index()
+        self.endRemoveRows()
+        return count
+
+    def remove_suffix(self, count: int) -> int:
+        """Remove *count* rows from the end; return the removed count."""
+        count = max(0, min(int(count or 0), len(self._rows)))
+        if not count:
+            return 0
+        start = len(self._rows) - count
+        self.beginRemoveRows(QtCore.QModelIndex(), start,
+                             len(self._rows) - 1)
+        del self._rows[start:]
+        self._rebuild_index()
+        self.endRemoveRows()
+        return count
+
+    def _rebuild_index(self) -> None:
         self._index = {}
         for index, row in enumerate(self._rows):
             self._remember(index, row)
-        self.endInsertRows()
 
     @QtCore.pyqtSlot(int, result=str)
     def refAt(self, index: int) -> str:

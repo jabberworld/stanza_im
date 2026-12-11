@@ -178,6 +178,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         if self._qml_host is None:
             from stanza_im.ui.chat_view_qml import QmlChatView
             self._qml_host = QmlChatView(self._theme)
+            self._qml_host.set_window_rows(250)
         return self._qml_host
 
     def _bind_qml_widget(self, widget) -> None:

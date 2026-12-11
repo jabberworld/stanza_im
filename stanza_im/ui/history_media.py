@@ -226,7 +226,22 @@ class HistoryMediaView(QtWidgets.QWidget):
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
+        # A released tab keeps its loaded items but not its QWidget cards.
+        # Rebuild only when it becomes visible again.
+        if self._items and not self._cards:
+            self._render()
         QtCore.QTimer.singleShot(250, self._fill_viewport)
+
+    def release(self) -> None:
+        """Drop card widgets/pixmaps while keeping the loaded item list.
+
+        The History Manager is a long-lived singleton and all media tabs are
+        built up front.  Keeping every card (and its labels/pixmaps) alive for
+        tabs the user is not looking at was a large QWidget memory cost.
+        """
+        self._clear_layout()
+        self._cards = {}
+        self._render_limit = _PAGE_SIZE
 
     def _fill_viewport(self) -> None:
         """Grow the first page until the grid actually has a scrollbar."""
