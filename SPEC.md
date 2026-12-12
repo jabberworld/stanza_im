@@ -3726,8 +3726,9 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   as the `<video poster>` and keep inline playback for decodable codecs; when
   QtWebEngine reports `videoWidth === 0`/an error (HEVC/H.265), `_ACTION_JS`
   replaces the player with a clickable poster card. A click pauses inline chat
-  media and opens `MediaViewer` immediately; the viewer resolves/decrypts the
-  original itself (audio has an
+  media and opens `MediaViewer` immediately; closing a viewer opened from the
+  chat returns focus to the active composer (History Manager viewers do not);
+  the viewer resolves/decrypts the original itself (audio has an
   in-app Qt Multimedia mode) and reports a real download failure through
   `load_failed`, shown as «Файл не найден» in the tab. A video codec/decode
   error retries with a downloaded local file in Qt Multimedia and otherwise

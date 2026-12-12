@@ -2382,7 +2382,9 @@ from the extension); `_send_share` passes it as `media=` to
 `send_message`/`send_muc_message`. Previews are
 off when QtWebEngine is unavailable. Settings changes re-render open chats via
 `ChatWindow.rerender_messages()`. The `MediaViewer` window pauses every inline chat/video/audio player
-(`ChatWindow.pause_media`) before it opens, and fits the image after
+(`ChatWindow.pause_media`) before it opens; a viewer opened from the chat
+restores the active composer focus when it closes (a History Manager viewer
+does not), and fits the image after
 `showEvent` (a cached original returns before layout, so the initial fit is
 deferred) and persists its geometry/position in the shared `media_viewer`
 config section (image, video and audio viewers share it). Video/audio media

@@ -554,6 +554,45 @@ v3.closed.connect(lambda: closed.append(True))
 v3.close()
 check("viewer closed signal", closed == [True])
 
+# A viewer opened from a chat must hand focus back to that chat's composer.
+class _FocusChat:
+    def __init__(self):
+        self.focused = 0
+
+    def focus_input(self):
+        self.focused += 1
+
+
+class _FocusWindow:
+    def __init__(self, chat):
+        self.chat = chat
+
+    def current_jid(self):
+        return "room@conference.example"
+
+    def get_chat(self, jid):
+        return self.chat
+
+    def activateWindow(self):
+        return
+
+
+from stanza_im.ui.main_window import MainWindow  # noqa: E402
+
+_focus_chat = _FocusChat()
+_focus_window = _FocusWindow(_focus_chat)
+_focus_win = MainWindow.__new__(MainWindow)
+_focus_win._unified = False
+_focus_win._chat_window = _focus_window
+_focus_win._raise_chat_area = lambda: None
+MainWindow._restore_chat_input_focus(_focus_win)
+check("closing a chat media viewer restores the composer focus",
+      _focus_chat.focused == 1)
+check("chat media view requests focus restoration",
+      "restore_chat_focus=True" in _mw_src
+      and "self._restore_chat_input_focus" in _mw_src
+      and "_on_media_viewer_closed(v)" in _mw_src)
+
 # 13b. Esc closes the media viewer -------------------------------------------
 v4 = MediaViewer("https://h/p/photo.png", "image", _StubService())
 _shortcuts = v4.findChildren(QtGui.QShortcut)

@@ -796,7 +796,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._chat_window.window_closed.connect(self._on_chat_window_closed)
         self._chat_window.window_title_changed.connect(self.setWindowTitle)
         self._chat_window.media_view_requested.connect(
-            self._on_media_view_requested)
+            lambda u, k, fs: self._on_media_view_requested(
+                u, k, fs, restore_chat_focus=True))
         self._chat_window.image_load_requested.connect(
             self._on_image_load_requested)
         self._chat_window.media_save_requested.connect(
@@ -12094,7 +12095,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 win.mark_track_final()
 
     def _on_media_view_requested(self, url: str, kind: str,
-                                 fullscreen: bool = False):
+                                 fullscreen: bool = False,
+                                 restore_chat_focus: bool = False):
         if not url:
             return
         # Opening the external viewer takes over playback from the inline chat
@@ -12105,10 +12107,12 @@ class MainWindow(QtWidgets.QMainWindow):
         viewer = MediaViewer(url, kind, self._media_service, self,
                              geometry_cfg=self._config.media_viewer)
         viewer_id = id(viewer)
+        viewer._restore_chat_focus = bool(restore_chat_focus)
         self._media_viewers[viewer_id] = viewer
         viewer.destroyed.connect(
             lambda *_, vid=viewer_id: self._media_viewers.pop(vid, None))
-        viewer.closed.connect(self._on_media_viewer_closed)
+        viewer.closed.connect(
+            lambda v=viewer: self._on_media_viewer_closed(v))
         # Parent the save/share dialogs to the viewer, not the main window.
         viewer.save_requested.connect(
             lambda url, v=viewer: self._on_media_save_requested(url, parent=v))
@@ -12132,8 +12136,36 @@ class MainWindow(QtWidgets.QMainWindow):
         if local:
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(local))
 
-    def _on_media_viewer_closed(self):
+    def _on_media_viewer_closed(self, viewer=None):
         self._config.save()
+        if viewer is None or not getattr(
+                viewer, "_restore_chat_focus", False):
+            return
+        if (QtWidgets.QApplication.applicationState()
+                != QtCore.Qt.ApplicationState.ApplicationActive):
+            return
+        # The viewer is a separate top-level window; let its close finish
+        # before activating the chat and restoring the composer focus.
+        QtCore.QTimer.singleShot(0, self._restore_chat_input_focus)
+
+    def _restore_chat_input_focus(self) -> None:
+        """Return focus to the active chat composer after a chat media view."""
+        chat_window = getattr(self, "_chat_window", None)
+        if chat_window is None:
+            return
+        self._raise_chat_area()
+        try:
+            jid = chat_window.current_jid()
+            chat = chat_window.get_chat(jid) if jid else None
+        except (AttributeError, RuntimeError):
+            chat = None
+        if chat is not None:
+            chat.focus_input()
+        else:
+            try:
+                chat_window.activateWindow()
+            except (AttributeError, RuntimeError):
+                pass
 
     def _on_media_save_requested(self, url: str, parent=None):
         if not url:
