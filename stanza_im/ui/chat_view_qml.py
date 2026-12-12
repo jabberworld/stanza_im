@@ -207,6 +207,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.addContactRequested.connect(self.add_contact_requested)
         b.noteRequested.connect(self.note_requested)
         b.copyTextRequested.connect(self._copy_text)
+        b.primarySelectionRequested.connect(self._set_primary_selection)
         b.mentionClicked.connect(self.mention_jump_requested)
         b.reactionClicked.connect(self.reaction_jump_requested)
         b.jumpClicked.connect(self._jump_to_unseen_or_bottom)
@@ -420,6 +421,17 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         value = str(text or "")
         if value:
             QtWidgets.QApplication.clipboard().setText(value)
+
+    def _set_primary_selection(self, text: str) -> None:
+        value = str(text or "")
+        if not value:
+            return
+        try:
+            QtWidgets.QApplication.clipboard().setText(
+                value, QtGui.QClipboard.Mode.Selection)
+            logger.debug("QMLSELECT[primary] chars=%d", len(value))
+        except (AttributeError, RuntimeError, TypeError):
+            logger.debug("QMLSELECT[primary] unavailable")
 
     def copy_selection(self) -> str:
         """Copy the current QML selection and return the copied text."""
@@ -755,6 +767,24 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 changed = True
         return changed
 
+    def _replace_window_rows(self, rows: list[dict], anchor_ref: str = "") -> None:
+        """Replace the whole QML window with the model-reset settle path."""
+        anchor_index = -1
+        if anchor_ref:
+            anchor_index = next(
+                (index for index, row in enumerate(rows)
+                 if str(row.get("ref") or "") == anchor_ref), -1)
+        self._call("beginModelReplace")
+        self._model.replace_rows(rows)
+        if anchor_index >= 0:
+            self._call("finishModelReplacePreserve", anchor_index)
+        else:
+            self._call("finishModelReplace")
+        logger.debug(
+            "QMLWINDOW rows=%d start=%s end=%s anchor=%r/%d",
+            len(rows), self._window_start, self._window_end,
+            anchor_ref, anchor_index)
+
     def _apply_window(self, start: int, end: int, anchor_ref: str = "",
                       preserve: bool = True) -> bool:
         total = len(self._source_rows)
@@ -775,7 +805,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             return False
         overlap = start < old_end and end > old_start
         if not overlap:
-            self._model.replace_rows(self._source_rows[start:end])
+            self._window_start, self._window_end = start, end
+            self._replace_window_rows(
+                self._source_rows[start:end],
+                anchor_ref if preserve else "")
+            return True
         else:
             if start < old_start:
                 self._model.prepend(self._source_rows[start:old_start])
@@ -910,15 +944,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if not changed:
             # The source list changed even though the numeric window indices
             # came back to the same values (e.g. a prepend at the tail).  The
-            # model still holds the old source slice, so refresh it.
-            self._model.replace_rows(self._source_rows[start:end])
+            # model still holds the old source slice, so refresh it through
+            # the model-replace settle path instead of leaving a stale range.
             self._window_start, self._window_end = start, end
-            if keep_position and anchor:
-                index = self._model.find_index(anchor)
-                if index >= 0:
-                    QtCore.QTimer.singleShot(
-                        0, lambda target=index: self._call(
-                            "preserveAtIndex", max(0, target)))
+            self._replace_window_rows(
+                self._source_rows[start:end],
+                anchor if keep_position else "")
 
     def add_status(self, text: str, timestamp: str = "") -> None:
         self.add_message(body=text, bodyHtml=text, time=timestamp,

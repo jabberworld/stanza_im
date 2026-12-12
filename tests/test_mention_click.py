@@ -78,6 +78,38 @@ widget._jump_to_next_mention()
 check("a boundary-less stale count still finds the mention after seen",
       widget._view.scrolled == ["m-mention"])
 
+# A deliberate mention jump also clears the older unread rows it skipped.
+widget = ChatWidget.__new__(ChatWidget)
+widget.jid = "room@conference.example"
+widget.is_muc = True
+widget._self_nick = "me"
+widget._released = False
+widget._messages = []
+widget._order_revision = 0
+widget._seen_unread_refs = set()
+widget._seen_mention_refs = set()
+widget._seen_ref = ""
+widget._seen_ts = ""
+widget._seen_sid = ""
+widget._unread_boundary = {"ts": "2026-10-02T10:00:00Z", "ref": ""}
+widget._unread_armed = False
+widget._unread_passed = False
+widget._unread_marker_shown = False
+widget._history = [{
+    "timestamp": "2026-10-02T10:%02d:00Z" % index,
+    "origin_id": "m-%02d" % index,
+    "direction": "incoming",
+    "body": "message %d" % index,
+} for index in range(1, 10)]
+remaining = widget.mark_unread_through(ts="2026-10-02T10:08:00Z")
+check("a deliberate mention jump clears older unread rows", remaining == 1)
+widget._seen_unread_refs = set()
+widget._seen_ref = ""
+widget._seen_ts = ""
+widget._seen_sid = ""
+remaining = widget.mark_unread_through(ref="m-08")
+check("a mention ref also clears older unread rows", remaining == 1)
+
 print()
 if FAILURES:
     print("FAILURES:", FAILURES)

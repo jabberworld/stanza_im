@@ -708,6 +708,13 @@ check("the model exposes plain text for offscreen selection",
 sel_view._call("clearSelection")
 check("selection can be cleared",
       root3.property("selectionActive") is False)
+primary_events = []
+sel_view._bridge.primarySelectionRequested.connect(primary_events.append)
+sel_view._bridge.primarySelection("selected text")
+check("the QML primary selection reaches Python",
+      primary_events == ["selected text"])
+check("mouse selection publishes the Linux PRIMARY selection",
+      "chatBridge.primarySelection(root.selectionText())" in chat_qml)
 
 # Sender, timestamp, quote and body are one selectable block.
 seg_view = QmlChatView(ChatThemeFactory())
@@ -1107,6 +1114,47 @@ check("a reaction outside the window survives a slide",
           and row.get("reactions") for row in window_view._model.rows()))
 window_view.shutdown()
 window_view.deleteLater()
+app.processEvents()
+
+# Repeated older pages with the sliding window must leave a coherent scroll
+# range.  The old path replaced the model without resetting the extent and
+# exposed a blank field above the loaded window.
+paging_window = QmlChatView(ChatThemeFactory())
+paging_window.set_window_rows(250)
+paging_window.resize(500, 320)
+paging_window.show()
+paging_rows = [{
+    "sender": "Alice", "body": "paging-window %d " % index + "text " * 4,
+    "timestamp": "12:13", "direction": "incoming",
+    "ref": "paging-window-%03d" % index,
+    "raw_timestamp": "2026-12-12T12:13:%02dZ" % (index % 60),
+} for index in range(445)]
+paging_window.replace_messages(paging_rows)
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+older_page = [{
+    "sender": "Bob", "body": "older %d" % index,
+    "timestamp": "11:00", "direction": "incoming",
+    "ref": "older-%03d" % index,
+    "raw_timestamp": "2026-12-12T11:00:%02dZ" % (index % 60),
+} for index in range(60)]
+paging_window.prepend_messages(older_page, keep_position=True)
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+paging_root = paging_window.rootObject()
+paging_list = _find_class(paging_root, "QQuickListView")
+paging_height = float(paging_list.property("contentHeight"))
+paging_y = float(paging_list.property("contentY"))
+paging_view = float(paging_list.property("height"))
+paging_last = float(paging_root.property("lastItemBottomPx"))
+check("a windowed prepend keeps a coherent scroll range",
+      paging_window._model.rowCount() == 250
+      and paging_height >= paging_last - 2
+      and paging_y <= max(0.0, paging_height - paging_view) + 2)
+paging_window.shutdown()
+paging_window.deleteLater()
 app.processEvents()
 
 # A large, fully materialized history must keep its exact range after multiple

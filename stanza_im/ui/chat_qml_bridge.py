@@ -21,6 +21,7 @@ class ChatQmlBridge(QtCore.QObject):
     addContactRequested = QtCore.pyqtSignal(str)
     noteRequested = QtCore.pyqtSignal(str)
     copyTextRequested = QtCore.pyqtSignal(str)
+    primarySelectionRequested = QtCore.pyqtSignal(str)
     mentionClicked = QtCore.pyqtSignal()
     reactionClicked = QtCore.pyqtSignal()
     jumpClicked = QtCore.pyqtSignal()
@@ -78,6 +79,11 @@ class ChatQmlBridge(QtCore.QObject):
     @QtCore.pyqtSlot(str)
     def copyText(self, text: str) -> None:
         self.copyTextRequested.emit(str(text or ""))
+
+    @QtCore.pyqtSlot(str)
+    def primarySelection(self, text: str) -> None:
+        """Publish the Linux PRIMARY selection after a mouse drag."""
+        self.primarySelectionRequested.emit(str(text or ""))
 
     @QtCore.pyqtSlot()
     def mention(self) -> None:

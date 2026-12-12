@@ -1446,8 +1446,11 @@ and a subtle theme-derived background (the WebEngine CSS border-left is not
 rendered by QML `Text`); nested quotes use an inline `▍` marker instead of a
 nested table, which would lose the outer bar. Ctrl+C
 copies the selection through
-`ChatQmlBridge.copyText`/`QmlChatView.copy_selection`; clicking the composer
-clears the QML selection so its own copy shortcut is not stolen. A
+`ChatQmlBridge.copyText`/`QmlChatView.copy_selection`; releasing a mouse drag
+also publishes the selected text as the Linux PRIMARY selection
+(`QmlChatView._set_primary_selection`), so middle-click paste works without
+overwriting the normal clipboard. Clicking the composer clears the QML
+selection so its own copy shortcut is not stolen. A
 `ChatWindow` owns **one shared QML scene** for all QML tabs: the scene is
 moved to the active tab and repopulated from that tab's Python history, while
 inactive tabs keep no `QQuickWidget`/QML scene; switching no longer creates a
@@ -1819,10 +1822,12 @@ local archive). The ref stays at the front until the view confirms it is
 visible (`_confirm_mention_visible`, retried a couple of times); a confirmed
 mention is removed and reported through `_on_last_seen(..., force=True)`, so a
 QML view that claims to be at the bottom cannot freeze the `@` counter, and a
-failed jump remains retryable instead of becoming a no-op. The floating count
-is owned by MainWindow, so a click with an empty local list but a positive
-count rebuilds the list from the loaded unread block (or the messages after the
-seen point) before it can return; the bridge and rebuild path log their state.
+failed jump remains retryable instead of becoming a no-op. A deliberate @
+jump also marks the unread rows it skipped before the target as seen, so the
+badge reflects only the messages after the mention. The floating count is owned
+by MainWindow, so a click with an empty local list but a positive count rebuilds
+the list from the loaded unread block (or the messages after the seen point)
+before it can return; the bridge and rebuild path log their state.
 `_drop_seen_mentions` removes the ones already shown;
 `_on_chat_reached_bottom` (reaching the newest message, see the unread
 paragraph below) calls `mark_mentions_read`, which clears the rest. The list is

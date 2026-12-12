@@ -2012,6 +2012,47 @@ class ChatWidget(QtWidgets.QWidget):
                 "ts": getattr(self, "_seen_ts", ""),
                 "sid": getattr(self, "_seen_sid", "")}
 
+    def mark_unread_through(self, ts: str = "", ref: str = "") -> int:
+        """Mark every unread entry up to *ts*/*ref* as seen.
+
+        A deliberate jump (the floating @ button) can skip over older unread
+        rows.  Those rows are above the new viewport and ``mark_visible_unread``
+        would otherwise keep them in the badge forever, even though the user
+        intentionally jumped past them.
+        """
+        block = self.unread_block()
+        if not block:
+            return 0
+        target_index = -1
+        if ref:
+            for index, entry in enumerate(block):
+                if ref in self._unread_entry_refs(entry):
+                    target_index = index
+                    break
+        if target_index < 0 and ts:
+            for index, entry in enumerate(block):
+                entry_ts = str(entry.get("timestamp") or "")
+                if entry_ts and entry_ts <= ts:
+                    target_index = index
+        if target_index < 0:
+            return len(block)
+        for entry in block[:target_index + 1]:
+            self._seen_unread_refs.update(self._unread_entry_refs(entry))
+        last = block[target_index]
+        self._seen_ref = self._reply_target_id(last)
+        self._seen_ts = str(last.get("timestamp") or "")
+        self._seen_sid = str(last.get("stanza_id")
+                             or last.get("archive_id") or "")
+        remaining = [
+            entry for entry in block
+            if not (self._unread_entry_refs(entry)
+                    & self._seen_unread_refs)]
+        logger.debug(
+            "MENTION[seen-through] jid=%s ts=%r target=%d block=%d "
+            "remaining=%d", self.jid, ts, target_index, len(block),
+            len(remaining))
+        return len(remaining)
+
     def mark_visible_mentions(self) -> int:
         """The mention counterpart of :meth:`mark_visible_unread`."""
         if not self._self_nick:
@@ -4067,6 +4108,7 @@ class ChatWidget(QtWidgets.QWidget):
                               if item != ref]
         ts = str(entry.get("timestamp") or "")
         sid = str(entry.get("stanza_id") or entry.get("archive_id") or "")
+        self.mark_unread_through(ts=ts, ref=ref)
         logger.debug("MENTION[visible] jid=%s ref=%r ts=%r", self.jid, ref, ts)
         # Bypass the "bottom means read" shortcut: the QML view can be at the
         # bottom without having emitted a user bottom report, and the mention

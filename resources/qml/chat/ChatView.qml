@@ -77,6 +77,7 @@ Rectangle {
     property int _modelReplaceStable: 0
     property bool _pendingBottom: false
     property real _pendingFraction: -1
+    property int _pendingPreserveIndex: -1
     property int _preserveToken: 0
     property int _jumpToken: 0
     property int _bottomSettleToken: 0
@@ -161,6 +162,7 @@ Rectangle {
         root._modelReplaceStable = 0
         root._pendingBottom = false
         root._pendingFraction = -1
+        root._pendingPreserveIndex = -1
         root._scrollExtent = 0
         root._bottomPad = 0
         root.lastItemBottomPx = 0
@@ -183,6 +185,11 @@ Rectangle {
 
     function finishModelReplace() {
         root._settleModelReplace(root._modelReplaceToken, 0)
+    }
+
+    function finishModelReplacePreserve(index) {
+        root._pendingPreserveIndex = Number(index)
+        root.finishModelReplace()
     }
 
     function _settleModelReplace(token, attempt) {
@@ -215,12 +222,16 @@ Rectangle {
             root._lastContentY = list.contentY
             var pendingBottom = root._pendingBottom
             var pendingFraction = root._pendingFraction
+            var pendingPreserve = root._pendingPreserveIndex
             root._pendingBottom = false
             root._pendingFraction = -1
+            root._pendingPreserveIndex = -1
             if (pendingBottom) {
                 root.scrollToBottom()
             } else if (pendingFraction >= 0) {
                 root.scrollToFraction(pendingFraction)
+            } else if (pendingPreserve >= 0) {
+                root.preserveAtIndex(pendingPreserve)
             } else {
                 root.sendVisibleRefsNow()
             }
@@ -1018,6 +1029,9 @@ Rectangle {
             return
         }
         root.applyVisibleSelection()
+        // Linux PRIMARY selection: selecting text makes it available for
+        // middle-click paste without touching the normal clipboard.
+        chatBridge.primarySelection(root.selectionText())
     }
 
     function selectionText() {
