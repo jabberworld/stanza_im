@@ -2105,7 +2105,11 @@ the last message the user read without flashing that old message. The request
 is retained until the view confirms the target is visible, so a slow first
 render cannot lose the parked scroll; `_apply_visible_unread` does not clear
 unread before the initial window exists, and the render keeps at most one
-unread divider. `ChatWidget._flash_first_unread` then flashes only the
+unread divider. Once the visible reconciliation leaves no unread after an
+automatic anchor restore, the tab snaps to the real bottom
+(`_anchor_bottom_snap`), so the floating `▼` disappears without a manual nudge;
+a restored anchor that still has unread rows does not snap. `ChatWidget.
+_flash_first_unread` then flashes only the
 `.stanza-unread` divider in place (no scroll, via
 `ChatView.flash_unread_separator`), so the following message and its links are
 not covered by the animation. A legacy row

@@ -640,6 +640,9 @@ class ChatWidget(QtWidgets.QWidget):
         self._anchor_page_running = False
         self._anchor_watchdog_ticks = 0
         self._anchor_fallback_attempted = False
+        # A restored anchor with no remaining unread should end at the real
+        # bottom, not a few pixels above it with the floating ▼ still visible.
+        self._anchor_bottom_snap = False
         self._near_top_pending = False
         self._unread_boundary: dict = {}
         self._unread_marker_shown = False
@@ -2005,7 +2008,21 @@ class ChatWidget(QtWidgets.QWidget):
             target = self._reply_target_id(remaining[0])
             if callable(move) and target:
                 move(target)
-        return len(remaining)
+        count = len(remaining)
+        if count == 0 and self._anchor_bottom_snap:
+            self._anchor_bottom_snap = False
+            logger.debug("ANCHOR[bottom-snap] jid=%s", self.jid)
+            QtCore.QTimer.singleShot(0, self._snap_anchor_to_bottom)
+        elif count:
+            # The restored view still has unread rows below it; do not snap on
+            # a later scroll after the initial reconciliation.
+            self._anchor_bottom_snap = False
+        return count
+
+    def _snap_anchor_to_bottom(self) -> None:
+        if self._released:
+            return
+        self.jump_to_bottom()
 
     def seen_anchor(self) -> dict:
         return {"ref": getattr(self, "_seen_ref", ""),
@@ -3585,6 +3602,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._initial_load_done = True
         self._user_scrolled_up = False
         self._anchor_fallback_attempted = False
+        self._anchor_bottom_snap = False
         self._window_size = max(50, int(window_size))
         self._db_exhausted = bool(exhausted)
         self._server_exhausted = False
@@ -4216,6 +4234,7 @@ class ChatWidget(QtWidgets.QWidget):
         entry = self._find_message(ref) if ref else None
         if entry is not None and self._scroll_to_entry(
                 entry, anchor_restore=True, highlight=False):
+            self._anchor_bottom_snap = bool(self._unread_boundary)
             self._flash_first_unread()
             return
         # The anchor id is outside the loaded window.  Walk the local archive
@@ -5023,6 +5042,8 @@ class ChatWidget(QtWidgets.QWidget):
             # A fallback scroll is terminal: it must not emit the same
             # anchor_scroll_failed again if its target is also unavailable
             # (that used to recurse until RecursionError/abort).
+            if self._unread_boundary:
+                self._anchor_bottom_snap = True
             self._scroll_to_entry(entry, pin=pin,
                                   anchor_restore=False,
                                   highlight=not fallback_unread)
@@ -6377,6 +6398,8 @@ class ChatWidget(QtWidgets.QWidget):
             scrolled_up = self._view.is_scrolled_up()
             if scrolled_up:
                 self._user_scrolled_up = True
+                if not self.anchor_restore_pending():
+                    self._anchor_bottom_snap = False
             same = (ref, ts, sid) == (
                 self._last_seen_ref, self._last_seen_ts, self._last_seen_sid)
             not_newer = bool(ts) and bool(self._last_seen_ts) \

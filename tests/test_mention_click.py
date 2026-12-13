@@ -110,6 +110,26 @@ widget._seen_sid = ""
 remaining = widget.mark_unread_through(ref="m-08")
 check("a mention ref also clears older unread rows", remaining == 1)
 
+# After a restored anchor has no unread left, the chat should finish at the
+# real bottom instead of leaving the ▼ button a few pixels above it.
+snap_widget = ChatWidget.__new__(ChatWidget)
+snap_widget.jid = "room@conference.example"
+snap_widget._released = False
+snap_widget._anchor_bottom_snap = True
+snap_widget._unread_boundary = {}
+snap_widget._history = []
+snap_widget._messages = []
+snap_widget._order_revision = 0
+snap_widget._seen_unread_refs = set()
+snap_widget._view = _View()
+snap_calls = []
+snap_widget.jump_to_bottom = lambda: snap_calls.append(True)
+count = snap_widget.mark_visible_unread()
+check("an empty anchor block clears the snap flag",
+      count == 0 and snap_widget._anchor_bottom_snap is False)
+snap_widget._snap_anchor_to_bottom()
+check("an empty anchor block snaps to the bottom", snap_calls == [True])
+
 print()
 if FAILURES:
     print("FAILURES:", FAILURES)

@@ -2166,7 +2166,10 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   first render cannot lose the parked scroll; a timestamp-only anchor pages
   the local archive back before a fallback. Unread reconciliation never runs
   before the initial history window exists, and a render keeps at most one
-  unread divider.
+  unread divider. Once an automatic anchor restore's visible reconciliation
+  leaves no unread, the tab snaps to the real bottom (`_anchor_bottom_snap`),
+  so the floating bottom button disappears without a manual nudge; a restored
+  anchor with remaining unread does not snap.
 - Chat timestamps are formatted by `include/utils.ts_to_time`: a row from the
   current local day shows only `hh:mm:ss`, any other local day carries the full
   `YYYY-MM-DD hh:mm:ss` date. An open tab re-renders once on its next show after
