@@ -1476,8 +1476,10 @@ even when `lastVisibleIndex` is -1 and clears the stale pad. Chat tabs use a
 250-row sliding QML render window (`QmlChatView.set_window_rows`): the complete
 Python history stays available for unread/read-anchor/jump logic, while only
 the visible slice plus 50-row margins is materialized. Near the top/bottom the
-window slides within the loaded source; only at the source edge does it ask
-ChatWidget for an older/newer page. This bounds delegate memory without an
+window slides within the loaded source (a near-bottom scroll starts the slide
+before `bottom_reached`); only at the source edge does it ask ChatWidget for an
+older/newer page. A window slide clears any active QML selection, so stale row
+indexes cannot publish a huge selection. This bounds delegate memory without an
 estimated-height virtual list, so reactions and other row-height changes keep
 working naturally (all rows in the window remain materialized).
 Message action buttons use the WebEngine geometry (17×14 in a 16 px

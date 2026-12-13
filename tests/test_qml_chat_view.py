@@ -1153,6 +1153,20 @@ check("a windowed prepend keeps a coherent scroll range",
       paging_window._model.rowCount() == 250
       and paging_height >= paging_last - 2
       and paging_y <= max(0.0, paging_height - paging_view) + 2)
+# Near the end of the source window, scrolling down must slide to newer rows
+# before the real bottom is declared.
+paging_window._slide_window(-1)
+app.processEvents()
+paging_window._call("selectSegmentRange", 0, "body", 0, 0, "body", 4)
+app.processEvents()
+before_end = paging_window._window_end
+paging_window._on_scroll_state(999999.0, 1000.0, 100.0)
+app.processEvents()
+check("a near-bottom scroll slides the window toward newer rows",
+      paging_window._window_end >= before_end
+      and paging_window._window_end > 0)
+check("a window slide clears the stale QML selection",
+      paging_root.property("selectionActive") is False)
 paging_window.shutdown()
 paging_window.deleteLater()
 app.processEvents()

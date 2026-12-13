@@ -148,6 +148,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._source_rows: list[dict] = []
         self._window_start = 0
         self._window_end = 0
+        self._sliding_window = False
 
         self._model = MessageListModel(self)
         self._bridge = ChatQmlBridge(self)
@@ -769,6 +770,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def _replace_window_rows(self, rows: list[dict], anchor_ref: str = "") -> None:
         """Replace the whole QML window with the model-reset settle path."""
+        self._call("clearSelection")
         anchor_index = -1
         if anchor_ref:
             anchor_index = next(
@@ -803,6 +805,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         old_start, old_end = self._window_start, self._window_end
         if (start, end) == (old_start, old_end):
             return False
+        # A slide invalidates the row indexes used by the QML selection
+        # controller; never let it publish a stale multi-thousand-character
+        # selection after the window has moved.
+        self._call("clearSelection")
         overlap = start < old_end and end > old_start
         if not overlap:
             self._window_start, self._window_end = start, end
@@ -888,6 +894,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         rows = [self._row(entry) for entry in (messages or [])]
         if not rows:
             return
+        self._call("clearSelection")
         anchor = self._first_window_ref() if keep_position else ""
         old_start, old_end = self._window_start, self._window_end
         self._source_rows[0:0] = rows
@@ -1378,6 +1385,24 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 "QMLSCROLL[blocked] y=%.1f h=%.1f view=%.1f suspended=%s "
                 "pending=%s", content_y, content_height, view_height,
                 self._scroll_suspended, self._anchor_restore_pending)
+        else:
+            # Near the end of the current window, move to newer source rows
+            # before the actual bottom.  Waiting for bottom_reached is too late
+            # when the old window still has a stale contentHeight.
+            try:
+                near_bottom = (content_height > 0
+                               and content_y + view_height
+                               >= content_height - 8)
+            except TypeError:
+                near_bottom = False
+            if (near_bottom and not self._sliding_window
+                    and self._window_rows > 0
+                    and self._window_end < len(self._source_rows)):
+                self._sliding_window = True
+                try:
+                    self._slide_window(1)
+                finally:
+                    self._sliding_window = False
         try:
             self._last_scroll_fraction = (
                 1.0 if content_height <= view_height
