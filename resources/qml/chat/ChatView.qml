@@ -54,11 +54,19 @@ Rectangle {
     property int lastVisibleIndex: {
         if (!list || list.count <= 0)
             return -1
-        var y = Math.max(0, Math.min(list.contentHeight - 1,
+        // ListView.contentHeight can underestimate the real end after rows
+        // grow (avatars/reactions/media).  Use the effective range, which is
+        // capped by the real last delegate when it is ready.
+        var bottom = root._rangeBottom()
+        var y = Math.max(0, Math.min(bottom - 1,
             list.contentY + list.height - 1))
         var index = list.indexAt(1, y)
         if (index < 0 && y > 0)
             index = list.indexAt(1, y - 1)
+        if (index < 0 && root.lastItemReady
+                && root.lastItemBottomPx > 0
+                && y >= root.lastItemBottomPx - 2)
+            return list.count - 1
         return index
     }
 

@@ -529,6 +529,10 @@ check("QML near-top only fires from user scroll",
       "_triggerNearTop(\"wheel\")" in chat_qml
       and "_triggerNearTop(\"thumb\")" in chat_qml
       and "nearTopReached()" in chat_qml)
+check("the QML last visible index uses the effective range",
+      "property int lastVisibleIndex" in chat_qml
+      and "var bottom = root._rangeBottom()" in chat_qml
+      and "list.contentHeight - 1,\n            list.contentY" not in chat_qml)
 check("the QML scrollbar size follows a stable effective extent",
       "_scrollExtent" in chat_qml
       and "extentTimer.restart()" in chat_qml
