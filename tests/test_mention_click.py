@@ -130,6 +130,27 @@ check("an empty anchor block clears the snap flag",
 snap_widget._snap_anchor_to_bottom()
 check("an empty anchor block snaps to the bottom", snap_calls == [True])
 
+# A forced MAM/MDS reload resets the flag in set_history; a timestamp-only
+# anchor restore must arm it again (the second restore has no ref).
+ts_widget = ChatWidget.__new__(ChatWidget)
+ts_widget.jid = "room@conference.example"
+ts_widget._released = False
+ts_widget._restore_anchor = {
+    "ref": "", "ts": "2026-12-14T09:38:35.480655Z"}
+ts_widget._anchor_restore_queued = False
+ts_widget._unread_boundary = {"ts": "2026-12-14T09:38:35.480655Z"}
+ts_widget._anchor_bottom_snap = False
+ts_widget._history = []
+ts_widget._messages = []
+ts_widget._order_revision = 0
+ts_widget._view = _View()
+ts_widget._entry_before_or_at = lambda ts: {"timestamp": ts}
+ts_widget._scroll_to_entry = lambda *args, **kwargs: True
+ts_widget._flash_first_unread = lambda: None
+ts_widget._restore_from_anchor()
+check("a timestamp-only anchor restore re-arms the bottom snap",
+      ts_widget._anchor_bottom_snap is True)
+
 print()
 if FAILURES:
     print("FAILURES:", FAILURES)

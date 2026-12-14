@@ -4217,6 +4217,11 @@ class ChatWidget(QtWidgets.QWidget):
         self._anchor_page_running = False
         self._anchor_watchdog_ticks = 0
 
+    def _mark_anchor_restore_scrolled(self) -> None:
+        """Arm the bottom snap once an automatic anchor restore has scrolled."""
+        if self._unread_boundary:
+            self._anchor_bottom_snap = True
+
     def _restore_from_anchor(self) -> None:
         """Jump to the stored read anchor.
 
@@ -4234,7 +4239,7 @@ class ChatWidget(QtWidgets.QWidget):
         entry = self._find_message(ref) if ref else None
         if entry is not None and self._scroll_to_entry(
                 entry, anchor_restore=True, highlight=False):
-            self._anchor_bottom_snap = bool(self._unread_boundary)
+            self._mark_anchor_restore_scrolled()
             self._flash_first_unread()
             return
         # The anchor id is outside the loaded window.  Walk the local archive
@@ -4249,6 +4254,7 @@ class ChatWidget(QtWidgets.QWidget):
         entry = self._entry_before_or_at(ts)
         if entry is not None and self._scroll_to_entry(
                 entry, anchor_restore=True, highlight=False):
+            self._mark_anchor_restore_scrolled()
             self._flash_first_unread()
             return
         if ts:
@@ -5042,8 +5048,7 @@ class ChatWidget(QtWidgets.QWidget):
             # A fallback scroll is terminal: it must not emit the same
             # anchor_scroll_failed again if its target is also unavailable
             # (that used to recurse until RecursionError/abort).
-            if self._unread_boundary:
-                self._anchor_bottom_snap = True
+            self._mark_anchor_restore_scrolled()
             self._scroll_to_entry(entry, pin=pin,
                                   anchor_restore=False,
                                   highlight=not fallback_unread)
