@@ -781,7 +781,10 @@ class ChatWidget(QtWidgets.QWidget):
             return
         if self._view_slot_layout is None:
             return
+        view.bind_scene()
         self._view = view
+        # addWidget() reparents the scene directly from the previous slot.
+        # Do not make it a temporary top-level window first.
         self._view_slot_layout.addWidget(view, stretch=1)
         view.show()
         view.set_avatar_radius(self._avatar_radius)
@@ -798,7 +801,7 @@ class ChatWidget(QtWidgets.QWidget):
         except (AttributeError, RuntimeError):
             pass
 
-    def detach_shared_view(self) -> None:
+    def detach_shared_view(self, unparent: bool = False) -> None:
         """Move the shared QML scene out of this tab without deleting it."""
         view = self._shared_qml
         if view is None or self._view is not view:
@@ -813,11 +816,16 @@ class ChatWidget(QtWidgets.QWidget):
         self._disconnect_view_signals()
         try:
             view.hide()
+            view.unbind_scene()
             if self._view_slot_layout is not None:
                 self._view_slot_layout.removeWidget(view)
-            view.setParent(None)
+            # A tab switch reparents the scene through addWidget() on the next
+            # tab; only a real teardown should park it as a top-level widget.
+            if unparent:
+                view.setParent(None)
         except (AttributeError, RuntimeError):
             pass
+        logger.debug("QML[detach] jid=%s unparent=%s", self.jid, unparent)
         self._view = _NullView()
 
     def _make_view(self, theme: ChatThemeFactory):
@@ -2021,6 +2029,12 @@ class ChatWidget(QtWidgets.QWidget):
 
     def _snap_anchor_to_bottom(self) -> None:
         if self._released:
+            return
+        view = self.__dict__.get("_view")
+        shared = self.__dict__.get("_shared_qml")
+        if shared is not None and view is not shared:
+            return
+        if self._suspended or not self.isVisible():
             return
         self.jump_to_bottom()
 
@@ -3416,7 +3430,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._released = True
         self._log_memory("detach-before")
         if self._shared_qml is not None and self._view is self._shared_qml:
-            self.detach_shared_view()
+            self.detach_shared_view(unparent=True)
         try:
             self._typing_timer.stop()
         except RuntimeError:

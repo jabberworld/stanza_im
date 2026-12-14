@@ -254,6 +254,8 @@ app.processEvents()
 check("a shared QML scene repopulates the selected tab",
       shared_window._qml_host._model.rowCount() == 1
       and "hello B" in shared_window._qml_host._model.row(0)["body"])
+check("the second switch keeps the scene in its new slot",
+      shared_window._qml_host.parent() is shared_b._view_slot)
 long_rows = [{
     "body": "long %d" % i, "sender": "A",
     "timestamp": "2026-01-01T13:%02d:00Z" % (i % 60),

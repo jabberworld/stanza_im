@@ -138,6 +138,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._preserve_pending = False
         self._preserve_seq = 0
         self._shutting_down = False
+        self._scene_bound = True
         self._mention_count = 0
         self._reaction_count = 0
         self.highlight_nick = ""
@@ -180,6 +181,42 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             os.environ.get("QSG_RHI_BACKEND", ""))
 
     # ── setup ────────────────────────────────────────────────────
+
+    def bind_scene(self) -> None:
+        """Mark this shared scene as owned by the active tab."""
+        self._scene_bound = True
+
+    def unbind_scene(self) -> None:
+        """Drop transient state so a moved scene cannot feed the next tab.
+
+        The QML object itself survives the tab switch, but its pending settle,
+        bottom, anchor and preserve callbacks belong to the old conversation.
+        Invalidate them while the scene is parked between tabs.
+        """
+        self._scene_bound = False
+        root = self._root
+        if root is not None:
+            try:
+                token = int(root.property("_modelReplaceToken") or 0) + 1
+                root.setProperty("_modelReplaceToken", token)
+                root.setProperty("_modelReplacing", False)
+            except (AttributeError, TypeError, RuntimeError):
+                pass
+        self._bottom_emit_pending = False
+        self._preserve_pending = False
+        self._preserve_seq += 1
+        self._anchor_watchdog_token += 1
+        self._anchor_restore_pending = False
+        self._scroll_suspended = False
+        self._bottom_locked = False
+        self._pending_anchor_ref = ""
+        self._pending_anchor_ts = ""
+        self._visible_refs = []
+        self._last_seen_sig = ("", "", "")
+        self._unseen_target = ""
+        self._unseen_anchor = ""
+        self._sliding_window = False
+        logger.debug("QML[unbind] rows=%d", self._model.rowCount())
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -858,11 +895,15 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return self._apply_window(new_start, new_end, anchor)
 
     def _on_near_top_bridge(self) -> None:
+        if not self._scene_bound:
+            return
         if self._slide_window(-1):
             return
         self.near_top.emit()
 
     def _on_bottom_reached_bridge(self) -> None:
+        if not self._scene_bound:
+            return
         if self._slide_window(1):
             return
         self._on_bottom_reached()
@@ -1225,6 +1266,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self.viewport_settled.emit()
 
     def _finish_anchor_visible(self, ref: str = "") -> None:
+        if not self._scene_bound:
+            return
         target = str(ref or self._pending_anchor_ref or "")
         self._pending_anchor_ref = ""
         self._pending_anchor_ts = ""
@@ -1318,7 +1361,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         bottom can therefore raise many QML events with only one Python
         bottom report.
         """
-        if self._shutting_down:
+        if self._shutting_down or not self._scene_bound:
             return
         self._unseen_target = ""
         self._unseen_anchor = ""
@@ -1329,7 +1372,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         QtCore.QTimer.singleShot(0, self._flush_bottom_reached)
 
     def _flush_bottom_reached(self) -> None:
-        if self._shutting_down or not self._bottom_emit_pending:
+        if (self._shutting_down or not self._scene_bound
+                or not self._bottom_emit_pending):
             return
         self._bottom_emit_pending = False
         if self._root is None or not self.at_bottom():
@@ -1355,7 +1399,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self.zoom_changed.emit(factor)
 
     def _on_preserve_settled(self) -> None:
-        if self._shutting_down or not self._preserve_pending:
+        if (self._shutting_down or not self._scene_bound
+                or not self._preserve_pending):
             return
         self._preserve_pending = False
         logger.debug("QMLPRESERVE[settled]")
@@ -1369,7 +1414,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._call("rearmNearTop")
 
     def _preserve_timeout(self, seq: int) -> None:
-        if (self._shutting_down or seq != self._preserve_seq
+        if (self._shutting_down or not self._scene_bound
+                or seq != self._preserve_seq
                 or not self._preserve_pending):
             return
         logger.debug("QMLPRESERVE[timeout]")
@@ -1378,7 +1424,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def _on_scroll_state(self, content_y: float, content_height: float,
                          view_height: float) -> None:
-        if self._shutting_down:
+        if self._shutting_down or not self._scene_bound:
             return
         if self._scroll_suspended or self._anchor_restore_pending:
             logger.debug(
@@ -1412,7 +1458,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             pass
 
     def _on_visible_refs(self, refs_json: str) -> None:
-        if self._shutting_down:
+        if self._shutting_down or not self._scene_bound:
             return
         try:
             values = json.loads(refs_json)

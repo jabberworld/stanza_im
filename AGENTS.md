@@ -1454,7 +1454,11 @@ selection so its own copy shortcut is not stolen. A
 `ChatWindow` owns **one shared QML scene** for all QML tabs: the scene is
 moved to the active tab and repopulated from that tab's Python history, while
 inactive tabs keep no `QQuickWidget`/QML scene; switching no longer creates a
-new QML engine, and the scene is released once no QML tab remains. A model
+new QML engine, and the scene is released once no QML tab remains. A switch
+reparents the scene directly through the next tab's layout slot (never through
+a temporary top-level `setParent(None)`) and `QmlChatView.unbind_scene()`
+invalidates the old tab's pending settle/bottom/anchor/preserve callbacks, so a
+moving `QQuickWidget` cannot feed stale events into the next conversation. A model
 replacement resets the old `_scrollExtent`/footer pad, `lastItemBottomPx` and
 `contentY`, then waits for two equal `contentHeight` measurements before it
 accepts the new extent and clamps `contentY`; a deferred bottom/fraction scroll

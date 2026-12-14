@@ -6,6 +6,8 @@ Supports two modes:
 """
 from __future__ import annotations
 
+import logging
+
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from stanza_im.include.constants import APP_NAME
@@ -13,6 +15,8 @@ from stanza_im.include.enumerators import show_to_icon_key
 from stanza_im.i18n import tr
 from stanza_im.ui.chat_widget import ChatWidget
 from stanza_im.ui.chat_themes import ChatThemeFactory
+
+logger = logging.getLogger(__name__)
 
 
 class _TabBar(QtWidgets.QTabBar):
@@ -185,6 +189,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         if widget is not None and getattr(widget, "_shared_qml", None) is not None:
             if self._qml_bound_widget is widget:
                 return
+            previous = self._qml_bound_widget
             self._unbind_qml_widget()
             host = widget._shared_qml
             host.set_theme(self._muc_theme if widget.is_muc else self._theme)
@@ -197,16 +202,19 @@ class ChatWindow(QtWidgets.QMainWindow):
                     pass
             widget.attach_shared_view(host)
             self._qml_bound_widget = widget
+            logger.debug(
+                "QML[bind] from=%s to=%s rows=%d",
+                getattr(previous, "jid", ""), widget.jid, host._model.rowCount())
         else:
             self._unbind_qml_widget()
 
-    def _unbind_qml_widget(self) -> None:
+    def _unbind_qml_widget(self, unparent: bool = False) -> None:
         widget = self._qml_bound_widget
         self._qml_bound_widget = None
         if widget is None:
             return
         try:
-            widget.detach_shared_view()
+            widget.detach_shared_view(unparent=unparent)
         except (AttributeError, RuntimeError):
             pass
 
@@ -217,9 +225,10 @@ class ChatWindow(QtWidgets.QMainWindow):
         if any(getattr(widget, "_shared_qml", None) is not None
                for widget in self._tabs.values()):
             return
-        self._unbind_qml_widget()
+        self._unbind_qml_widget(unparent=True)
         host, self._qml_host = self._qml_host, None
         try:
+            host.setParent(None)
             host.shutdown()
             host.deleteLater()
         except (AttributeError, RuntimeError):
@@ -432,7 +441,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         if jid in self._tabs:
             widget = self._tabs[jid]
             if self._qml_bound_widget is widget:
-                self._unbind_qml_widget()
+                self._unbind_qml_widget(unparent=True)
             widget.detach()
             idx = self._tab_widget.indexOf(widget)
             if idx >= 0:
