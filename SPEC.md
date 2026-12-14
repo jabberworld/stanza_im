@@ -1845,8 +1845,9 @@ quote is already in the body no automatic XEP-0421 fallback is prepended.
 - Replyable ids: 1:1 messages use the local `origin-id` when present, else the
   message `id`; MUC messages use the server-assigned `stanza-id` (by the room's
   bare JID). Rendering falls back through `origin_id` → `archive_id` →
-  `message_id` (`ChatWidget._reply_target_id`), so the action is never a silent
-  no-op.
+  `message_id` → `stanza_id` (`ChatWidget._reply_target_id`), and a QML row
+  `ref` also falls back to `stanzaId`, so a server-only id is still tracked as
+  visible/unread; the action is never a silent no-op.
 - When no reference id can be resolved the reply is still composed: the quote
   goes into the input and the message goes out as a plain `chat`/`groupchat`
   body (no `<reply/>` element). `_send` attaches the reply reference only while
@@ -1872,7 +1873,7 @@ quote is already in the body no automatic XEP-0421 fallback is prepended.
   cannot revert the jump, and the target node is matched by `data-reply-id` or
   `data-stanza-id`. `ChatWidget._reply_reference` returns
   `(sender, snippet, target_id)`, where *target_id* is `_reply_target_id`
-  (`origin_id` → `archive_id` → `message_id`).
+  (`origin_id` → `archive_id` → `message_id` → `stanza_id`).
 
 ### 11.6 MUC Mentions & Nick Completion
 

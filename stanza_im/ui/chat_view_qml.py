@@ -608,7 +608,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             values.get("quickResponseActive",
                        values.get("quick_response_active")))
         row["ref"] = (str(values.get("ref") or row["replyAbleId"]
-                         or row["messageId"] or ""))
+                         or row["messageId"] or row["stanzaId"] or ""))
         if logger.isEnabledFor(logging.DEBUG):
             media = row.get("media") or {}
             logger.debug(

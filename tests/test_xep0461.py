@@ -359,6 +359,9 @@ check("reply_target_id archive", ChatWidget._reply_target_id(
     {"origin_id": "", "archive_id": "a", "message_id": "m"}) == "a")
 check("reply_target_id message", ChatWidget._reply_target_id(
     {"origin_id": "", "archive_id": "", "message_id": "m"}) == "m")
+check("reply_target_id stanza", ChatWidget._reply_target_id(
+    {"origin_id": "", "archive_id": "", "message_id": "",
+     "stanza_id": "s"}) == "s")
 check("reply_target_id empty", ChatWidget._reply_target_id({}) == "")
 
 # 12. stanza:reply URI drives the banner + input quote ---------------------

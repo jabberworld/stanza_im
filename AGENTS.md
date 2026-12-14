@@ -1701,8 +1701,10 @@ remains as an indicator and `×` cancels (removing the inserted quote).
 as the first child of `<message>` for messages with a resolvable reference; the
 quote is already in the body, so no automatic fallback is prepended. Replyable
 ids come from `origin-id`/`id` (1:1) and the server `stanza-id` (MUC, by the
-room's bare JID), falling back to `archive_id` then `message_id`
-(`ChatWidget._reply_target_id`); a message with no resolvable reference still
+room's bare JID), falling back to `archive_id`, `message_id` and finally
+`stanza_id` (`ChatWidget._reply_target_id`; the QML row `ref` falls back to
+`stanzaId` too, so a server-only id can still be tracked as visible/unread); a
+message with no resolvable reference still
 gets the quote and is sent as a plain message. Received replies are parsed in
 `client._on_message`/`_on_groupchat_message`, stored in history
 (`origin_id`/`reply_to`/`reply_id`, see `core/history.py`) and rendered with the

@@ -1524,11 +1524,23 @@ app.processEvents()
 model = MessageListModel()
 model.append({"ref": "a", "message_id": "a", "body": "one"})
 model.append({"ref": "b", "message_id": "b", "body": "two"})
+model.append({"ref": "sid-only", "stanzaId": "sid-only", "body": "three"})
 check("the model finds a stable ref",
       model.find_index("b") == 1)
+check("the model indexes a stanza-only row",
+      model.find_index("sid-only") == 2)
 check("the model updates a row by ref",
       model.update_ref("a", {"body": "changed"})
       and model.row(0)["body"] == "changed")
+_ref_view = QmlChatView(ChatThemeFactory())
+_ref_row = _ref_view._row(
+    {"sender": "JabRSS", "body": "next", "stanza_id": "sid-only",
+     "timestamp": "20:30:21"})
+check("a QML row falls back to its server stanza id",
+      _ref_row["ref"] == "sid-only")
+_ref_view.shutdown()
+_ref_view.deleteLater()
+app.processEvents()
 
 # Rapid suspend/destroy cycles: the retired QQuickWidget must not take the
 # process down or touch a root after shutdown().

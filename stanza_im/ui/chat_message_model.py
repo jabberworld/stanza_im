@@ -50,7 +50,10 @@ _ROLE_NAMES = (
 _ROLE_OFFSET = int(QtCore.Qt.ItemDataRole.UserRole) + 1
 _ROLE_BY_NAME = {name: _ROLE_OFFSET + index
                  for index, name in enumerate(_ROLE_NAMES)}
-_REF_KEYS = ("ref", "origin_id", "message_id", "stanza_id", "archive_id")
+_REF_KEYS = (
+    "ref", "replyAbleId", "messageId", "stanzaId",
+    "origin_id", "message_id", "stanza_id", "archive_id",
+)
 
 
 def _reply_quote(value):

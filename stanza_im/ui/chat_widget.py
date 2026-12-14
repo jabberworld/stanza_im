@@ -2124,12 +2124,14 @@ class ChatWidget(QtWidgets.QWidget):
     def _reply_target_id(entry: dict) -> str:
         """Stable id a XEP-0461 ``<reply/>`` can reference for *entry*.
 
-        Falls back through ``origin_id`` → ``archive_id`` → ``message_id`` so
-        messages persisted before the reply feature (or without an
-        ``origin-id``) still expose a replyable target when possible.
+        Falls back through ``origin_id`` → ``archive_id`` → ``message_id`` →
+        ``stanza_id`` so messages persisted before the reply feature (or
+        without an ``origin-id``) still expose a replyable target when
+        possible.
         """
         return (entry.get("origin_id") or entry.get("archive_id")
-                or entry.get("message_id") or "")
+                or entry.get("message_id") or entry.get("stanza_id")
+                or "")
 
     def _reply_reference(self, entry: dict):
         """Resolve a reply reference to (sender_name, body_quote, target_id).
