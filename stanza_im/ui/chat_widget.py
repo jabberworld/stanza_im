@@ -832,9 +832,10 @@ class ChatWidget(QtWidgets.QWidget):
         """Build the selected message renderer, keeping WebEngine as fallback."""
         if self._renderer == "qml":
             try:
-                from stanza_im.ui.chat_view_qml import QmlChatView
+                from stanza_im.ui.chat_view_qml import (
+                    QML_WINDOW_ROWS, QmlChatView)
                 view = QmlChatView(theme)
-                view.set_window_rows(250)
+                view.set_window_rows(QML_WINDOW_ROWS)
                 return view
             except Exception:
                 logger.exception("Could not create the QML chat view; "

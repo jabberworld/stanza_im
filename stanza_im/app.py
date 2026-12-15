@@ -229,20 +229,47 @@ class _ConsoleFilter(logging.Filter):
 
 
 class _XmlRedactFilter(logging.Filter):
-    """Keep binary vCard payloads out of the diagnostic file log.
+    """Keep bulky binary payloads out of the diagnostic file log.
 
-    A roster refresh can log hundreds of vCards with base64 PHOTO data; this
-    dominated the 32-81 MiB startup logs and added NFS I/O without helping
-    protocol diagnosis.
+    A roster refresh can log hundreds of vCards with base64 PHOTO data, and
+    message previews carry base64 images in ``data:`` URIs.  Those blocks
+    dominate diagnostic logs and add disk I/O without helping protocol
+    diagnosis; replace only large payloads so ordinary short values stay
+    readable.
     """
 
     _binval = re.compile(r"<BINVAL>.*?</BINVAL>", re.DOTALL)
+    _data_uri = re.compile(
+        r"(data:[^;,\s<>]+(?:;[^,<>\s]+)*;base64,)"
+        r"([A-Za-z0-9+/=\s]{512,})", re.IGNORECASE)
+
+    @classmethod
+    def _redact_text(cls, text: str) -> str:
+        if "<BINVAL>" in text:
+            text = cls._binval.sub("<BINVAL>[omitted]</BINVAL>", text)
+        if "base64," in text:
+            text = cls._data_uri.sub(
+                lambda m: m.group(1) + "[omitted %d chars]"
+                % len(m.group(2)), text)
+        return text
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str) and "<BINVAL>" in record.msg:
-            record.msg = self._binval.sub("<BINVAL>[omitted]</BINVAL>",
-                                          record.msg)
-            record.args = ()
+        msg = record.msg
+        needs = isinstance(msg, str) and (
+            "<BINVAL>" in msg or "base64," in msg)
+        if not needs and isinstance(record.args, tuple):
+            needs = any(
+                isinstance(value, str)
+                and ("<BINVAL>" in value or "base64," in value)
+                for value in record.args)
+        if needs:
+            # Format once so a header in msg and a payload in args are
+            # redacted together, then keep the already-redacted text.
+            text = record.getMessage()
+            redacted = self._redact_text(text)
+            if redacted != text:
+                record.msg = redacted
+                record.args = ()
         return True
 
 

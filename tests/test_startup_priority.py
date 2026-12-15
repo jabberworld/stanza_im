@@ -118,6 +118,16 @@ check("BINVAL is omitted from the diagnostic log",
       "<BINVAL>[omitted]</BINVAL>" in record.getMessage()
       and "AAAA" not in record.getMessage())
 
+image_record = logging.LogRecord(
+    "slixmpp.xmlstream.xmlstream", logging.DEBUG, __file__, 1,
+    "RECV: <message><Description><image>data:image/jpeg;base64,%s"
+    "</image></Description></message>",
+    ("A" * 5000,), None)
+_XmlRedactFilter().filter(image_record)
+check("large base64 image payloads are omitted from the diagnostic log",
+      "[omitted 5000 chars]" in image_record.getMessage()
+      and "AAAA" not in image_record.getMessage())
+
 binary = logging.LogRecord(
     "qasync._QThreadWorker", logging.DEBUG, __file__, 1,
     "Setting Future result: %s", (b"\xff" * 4096,), None)

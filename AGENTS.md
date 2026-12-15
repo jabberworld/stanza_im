@@ -1476,16 +1476,24 @@ that limit still keeps the last delegate reachable without a full-list layout.
 The effective scroll range is capped at the real `lastItemBottomPx` whenever it
 is ready, so a stale footer pad or an inflated `contentHeight` cannot expose a
 blank strip below the newest message; `_acceptScrollExtent` trims that range
-even when `lastVisibleIndex` is -1 and clears the stale pad. Chat tabs use a
-250-row sliding QML render window (`QmlChatView.set_window_rows`): the complete
-Python history stays available for unread/read-anchor/jump logic, while only
-the visible slice plus 50-row margins is materialized. Near the top/bottom the
-window slides within the loaded source (a near-bottom scroll starts the slide
-before `bottom_reached`); only at the source edge does it ask ChatWidget for an
-older/newer page. A window slide clears any active QML selection, so stale row
-indexes cannot publish a huge selection. This bounds delegate memory without an
-estimated-height virtual list, so reactions and other row-height changes keep
-working naturally (all rows in the window remain materialized).
+even when `lastVisibleIndex` is -1 and clears the stale pad. Chat tabs use a 100-row sliding QML render window (`QML_WINDOW_ROWS`,
+`QmlChatView.set_window_rows`): the complete Python history stays available for
+unread/read-anchor/jump logic, while only the visible slice plus margins is
+materialized. Near the top/bottom the window slides within the loaded source (a
+near-bottom scroll starts the slide before `bottom_reached`); only at the source
+edge does it ask ChatWidget for an older/newer page. A live tail may grow by a
+small slack (`QML_WINDOW_SLACK`, capped at half the window) before trimming back
+to the window, so every incoming message does not drop a prefix row and cause a
+second count change/layout. A window slide clears any active QML selection, so
+stale row indexes cannot publish a huge selection. This bounds delegate memory
+without an estimated-height virtual list, so reactions and other row-height
+changes keep working naturally (all rows in the window remain materialized).
+QML image previews reserve one fixed slot height (`mediaPreviewHeight`) for the
+fallback card and the loaded thumbnail, so a preview arriving only swaps the
+image source instead of changing the delegate height and forcing a full
+`forceLayout`/bottom settle; bottom pins from `count`/`content-height`/typing
+changes are coalesced through an 80–100 ms single-shot timer (`_schedulePin`/
+`_flushPendingPin`) and explicit wheel/jump actions still settle immediately.
 Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so
@@ -1514,7 +1522,10 @@ lazy (`InlineMediaPlayer.qml` after a click) and its controls provide
 seek/volume/open-viewer. QML rows never start downloads while the model is
 built: `_row()` only reads an already cached thumbnail (and registers media),
 and `_on_visible_refs()` requests the image/video preview only for rows that
-are actually visible (and skips images over the per-chat limit).
+are actually visible (and skips images over the per-chat limit). When the
+cached thumbnail file exists, the QML model keeps only `thumbnailFile` and
+drops the duplicate base64 `thumbnail` value, so every row does not retain a
+second copy of the preview payload.
 When previews are off the ordinary link stays.
 the `ListView` is non-interactive for drags and wheel scrolling (2× step) always
 goes through the list handler. Edge auto-scroll starts only when the pointer
@@ -4761,8 +4772,10 @@ Ctrl+C forces `os._exit(130)`.
 Command-line keys: `-d/--debug` (console debug output), `-x/--xml` (raw
 SEND/RECV XML), `-l/--log` (full debug log), `--log-suffix NAME` (log-name
 suffix; `STANZA_LOG_SUFFIX` is also honoured); the file logger redacts
-`<BINVAL>…</BINVAL>` PHOTO payloads so a roster refresh cannot create a
-30–80 MiB base64 log. `-m/--memstat` (periodic memory
+`<BINVAL>…</BINVAL>` PHOTO payloads and large `data:…;base64,…` image
+payloads (`_XmlRedactFilter`) so vCards/OGP previews cannot create a huge
+base64 log; QML debug no longer hashes image data URIs per row. `-m/--memstat`
+(periodic memory
 statistics; repeat as `-mm` for the deep Python-heap breakdown),
 `-C/--cpustat` (periodic CPU statistics; repeat as `-CC` for per-child process
 detail), `-h/--help`.

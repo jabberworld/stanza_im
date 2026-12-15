@@ -463,6 +463,15 @@ check("QML hides the image URL behind its preview",
       and pic_media.get("preview") is True)
 check("the QML media card still carries the thumbnail file",
       bool(pic_media.get("thumbnailFile")))
+check("a cached thumbnail does not duplicate its data URI in the QML model",
+      not pic_media.get("thumbnail"))
+media_view.set_media_thumbnail(
+    "https://example.com/pic.png",
+    "data:image/png;base64,AAAA")
+updated_media = media_view._model.row(0)["media"]
+check("a thumbnail update keeps the cached file without the data URI",
+      bool(updated_media.get("thumbnailFile"))
+      and not updated_media.get("thumbnail"))
 # QML rows request previews lazily for visible rows only, and respect the
 # per-chat image limit before starting a download.
 _lazy_service = MediaPreviewService(cache)
@@ -619,6 +628,14 @@ check("atBottom requires the last model row",
       and "root.lastVisibleIndex < list.count - 1" in chat_qml)
 _widget_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_widget.py"),
                    encoding="utf-8").read()
+_window_src = open(os.path.join(_ROOT, "stanza_im/ui/chat_window.py"),
+                   encoding="utf-8").read()
+check("the default QML window is smaller than the old 250-row scene",
+      "QML_WINDOW_ROWS = 100" in _qml_view_src
+      and "set_window_rows(QML_WINDOW_ROWS)" in _widget_src
+      and "set_window_rows(QML_WINDOW_ROWS)" in _window_src
+      and "set_window_rows(250)" not in _widget_src
+      and "set_window_rows(250)" not in _window_src)
 check("a boundary re-render resumes scroll reports",
       "RENDER[resume]" in _widget_src
       and "_resume_render_scroll_reports" in _widget_src)
@@ -715,6 +732,16 @@ check("the QML media card exposes a pause operation",
       and "function pauseMedia()" in chat_qml)
 check("QML media cards are gated on the preview flag",
       "model.media.preview" in chat_qml)
+check("QML reserves the image slot height before the preview arrives",
+      "height: mediaImage.visible" not in chat_qml
+      and chat_qml.count("height: root.mediaPreviewHeight") >= 3)
+check("QML coalesces bottom pins into one deferred layout",
+      "id: pinTimer" in chat_qml
+      and "function _schedulePin(trigger)" in chat_qml
+      and "onTriggered: root._flushPendingPin()" in chat_qml
+      and "Qt.callLater(function() {\n                        if (root)\n"
+          "                            root._pinBottom(\"content-height\")"
+      not in chat_qml)
 check("the QML media player has seek and volume controls",
       "Slider {" in player_src and "setPosition" in player_src
       and "audioOut.volume" in player_src)
@@ -1092,6 +1119,29 @@ check("clearing the QML view resets the footer pad",
       and deep_root.property("lastItemReady") is False)
 deep_view.shutdown()
 deep_view.deleteLater()
+app.processEvents()
+
+slack_view = QmlChatView(ChatThemeFactory())
+slack_view.set_window_rows(10)
+for index in range(12):
+    slack_view.add_message(
+        sender="Alice", body="slack %d" % index, timestamp="12:12",
+        direction="incoming", ref="slack-%03d" % index,
+        raw_timestamp="2026-12-10T12:12:%02dZ" % (index % 60))
+check("a live tail can use window slack before trimming",
+      slack_view._model.rowCount() == 12
+      and slack_view._model.row(0)["ref"] == "slack-000")
+for index in range(12, 16):
+    slack_view.add_message(
+        sender="Alice", body="slack %d" % index, timestamp="12:12",
+        direction="incoming", ref="slack-%03d" % index,
+        raw_timestamp="2026-12-10T12:12:%02dZ" % (index % 60))
+check("a full live tail trims a batch back to the window",
+      slack_view._model.rowCount() == 10
+      and slack_view._model.row(0)["ref"] == "slack-006"
+      and slack_view._model.row(9)["ref"] == "slack-015")
+slack_view.shutdown()
+slack_view.deleteLater()
 app.processEvents()
 
 window_view = QmlChatView(ChatThemeFactory())

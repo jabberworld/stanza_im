@@ -33,6 +33,10 @@ Rectangle {
     property int reactionCount: 0
     property string unreadLabel: "Unread messages"
     property string mediaPlaceholder: ""
+    property real mediaPreviewWidth: Math.min(260,
+        Math.max(80, root.width - 50))
+    property real mediaPreviewHeight: Math.min(260,
+        Math.max(120, root.height - 80))
     property string highlightRef: ""
     property string typingText: ""
     property real typingHeight: root.typingText && typingMetrics
@@ -80,6 +84,7 @@ Rectangle {
     property bool _followPending: false
     property bool _padChanging: false
     property bool _bottomRevalidatePending: false
+    property string _pendingPinTrigger: ""
     property real _lastContentY: 0
     property bool _modelReplacing: false
     property int _modelReplaceToken: 0
@@ -185,6 +190,8 @@ Rectangle {
         root._pinning = false
         root._padChanging = false
         root._bottomRevalidatePending = false
+        root._pendingPinTrigger = ""
+        pinTimer.stop()
         root._programmatic = true
         root._lastContentY = 0
         root._nearTopHit = false
@@ -422,10 +429,7 @@ Rectangle {
         root._updateScrollMetrics()
         if (root._stickBottom && !root._pinning && !root._padChanging
                 && !root.anchorRestorePending && !root.scrollSuspended) {
-            Qt.callLater(function() {
-                if (root)
-                    root._pinBottom("typing")
-            })
+            root._schedulePin("typing")
         } else if (root._scrollExtent > 0) {
             root._acceptScrollExtent(false)
             root._clampScrollY()
@@ -459,7 +463,7 @@ Rectangle {
                 root._padChanging = false
                 if (root._followPending && root._stickBottom) {
                     root._followPending = false
-                    Qt.callLater(function() { root._pinBottom("follow") })
+                    root._schedulePin("follow")
                 }
             }
             return
@@ -547,13 +551,41 @@ Rectangle {
         root.reportBottomIfAtEnd()
         if (root._followPending && root._stickBottom) {
             root._followPending = false
-            Qt.callLater(function() { root._pinBottom("follow") })
+            root._schedulePin("follow")
+        }
+    }
+
+    function _schedulePin(trigger) {
+        if (!root._stickBottom || !list || list.count <= 0)
+            return
+        if (root.anchorRestorePending || root.scrollSuspended
+                || root.bottomLocked || root._modelReplacing)
+            return
+        root._pendingPinTrigger = trigger || "auto"
+        if (!pinTimer.running)
+            pinTimer.restart()
+    }
+
+    function _flushPendingPin() {
+        var trigger = root._pendingPinTrigger || "auto"
+        root._pendingPinTrigger = ""
+        if (!root._stickBottom || !list || list.count <= 0)
+            return
+        if (root.anchorRestorePending || root.scrollSuspended
+                || root.bottomLocked || root._modelReplacing)
+            return
+        if (trigger === "content-height") {
+            root._pinBottom("content-height")
+        } else {
+            root._pinBottom(trigger)
         }
     }
 
     function _scrollToLastItem(trigger) {
         if (!list || list.count <= 0)
             return 0
+        pinTimer.stop()
+        root._pendingPinTrigger = ""
         root._settleTrigger = trigger || "auto"
         root._settleStarted = Date.now()
         root._bottomSettleToken += 1
@@ -1204,6 +1236,13 @@ Rectangle {
         interval: 80
         repeat: false
         onTriggered: root.sendVisibleRefsNow()
+    }
+
+    Timer {
+        id: pinTimer
+        interval: 90
+        repeat: false
+        onTriggered: root._flushPendingPin()
     }
 
     Timer {
@@ -2279,14 +2318,13 @@ Rectangle {
                             id: mediaImageComponent
                             Item {
                                 width: mediaImageLoader.width
-                                height: mediaImage.visible
-                                    ? mediaImage.height : mediaFallback.height
+                                height: root.mediaPreviewHeight
                                 Image {
                                     id: mediaImage
                                     visible: !!(model.media
                                         && root._mediaThumb(model.media))
-                                    width: Math.min(root.width - 50, 260)
-                                    height: Math.min(root.height - 80, 260)
+                                    width: root.mediaPreviewWidth
+                                    height: root.mediaPreviewHeight
                                     source: root._mediaThumb(model.media)
                                     fillMode: Image.PreserveAspectFit
                                     asynchronous: true
@@ -2303,8 +2341,8 @@ Rectangle {
                                     objectName: "mediaFallback"
                                     visible: !!(model.media && model.media.url
                                         && !root._mediaThumb(model.media))
-                                    width: Math.min(root.width - 50, 260)
-                                    height: 120
+                                    width: root.mediaPreviewWidth
+                                    height: root.mediaPreviewHeight
                                     radius: 6
                                     color: root.actionBgColor
                                     Image {
@@ -2380,10 +2418,7 @@ Rectangle {
                             + " extent=" + root._scrollExtent
                             + " lastVisible=" + root.lastVisibleIndex)
                 } else {
-                    Qt.callLater(function() {
-                        if (root)
-                            root._pinBottom("content-height")
-                    })
+                    root._schedulePin("content-height")
                 }
             }
             if (root.selectionActive) {
@@ -2410,10 +2445,7 @@ Rectangle {
             })
             root._updateScrollMetrics()
             if (root._stickBottom)
-                Qt.callLater(function() {
-                    if (root)
-                        root._pinBottom("count")
-                })
+                root._schedulePin("count")
             if (root.selectionActive) {
                 root._refreshSelectionVisibleRange()
                 root.applyVisibleSelection()

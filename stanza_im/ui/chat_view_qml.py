@@ -7,8 +7,6 @@ Qt Widgets.
 """
 from __future__ import annotations
 
-import base64
-import hashlib
 import html as html_mod
 import json
 import logging
@@ -26,6 +24,15 @@ from stanza_im.ui.chat_themes import ChatThemeFactory
 
 logger = logging.getLogger(__name__)
 
+#: Number of message rows materialized in the shared QML scene.  The complete
+#: Python-side history stays available for paging, jumps and selection; only
+#: the visible slice plus margins lives as QML delegates.
+QML_WINDOW_ROWS = 100
+#: Live messages may grow the tail window by this many rows before the oldest
+#: rows are dropped, avoiding a model count change (and full relayout) on
+#: every single incoming message.
+QML_WINDOW_SLACK = 50
+
 _QML_FILE = os.path.join(RESOURCES_DIR, "qml", "chat", "ChatView.qml")
 _ROLE_NAMES = (
     "kind", "sender", "senderColor", "body", "bodyHtml", "displayHtml",
@@ -38,7 +45,6 @@ _ROLE_NAMES = (
 )
 _VARIANT_COLOR_RE = re.compile(
     r"\.(incoming|outgoing|status|greyed)\s*\{\s*color:\s*(#[0-9a-fA-F]{3,8})")
-_IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc\s*=\s*["\']([^"\']+)', re.I)
 _QUOTE_MARKUP_RE = re.compile(
     r'<(/?)blockquote\b[^>]*>|<br\s*/?>', re.I)
 _HTML_TAG_SPLIT_RE = re.compile(r"(<[^>]*>)")
@@ -68,19 +74,14 @@ def wrap_emoji_html(html: str, family: str) -> str:
 
 
 def _image_source_debug(src) -> str:
-    """A compact, non-secret fingerprint of an image source for -l logs."""
+    """A compact, cheap description of an image source for -l logs."""
     src = str(src or "")
     if not src:
         return "empty"
     if src.startswith("data:"):
         header, _sep, payload = src.partition(",")
-        try:
-            raw = base64.b64decode(payload)
-        except Exception:
-            raw = b""
         mime = header[5:].split(";", 1)[0]
-        return (f"data:{mime} bytes={len(raw)} "
-                f"sha1={hashlib.sha1(raw).hexdigest()[:12]}")
+        return f"data:{mime} b64={len(payload)}"
     if src.startswith("file:"):
         return "file:" + QtCore.QUrl(src).toLocalFile()
     return f"src:{src[:120]} len={len(src)}"
@@ -552,13 +553,18 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             url = str(media.get("url") or "")
             if media.get("kind") == "image":
                 try:
-                    uri = service.cached_thumb_uri(url)
                     path = service.cache.thumb_path(url)
-                    if uri:
-                        media["thumbnail"] = uri
                     if path:
                         media["thumbnailFile"] = (
                             QtCore.QUrl.fromLocalFile(path).toString())
+                        # QML reads the cached file directly; keeping the
+                        # base64 copy in the model would duplicate every
+                        # preview string in memory.
+                        media["thumbnail"] = ""
+                    else:
+                        uri = service.cached_thumb_uri(url)
+                        if uri:
+                            media["thumbnail"] = uri
                 except Exception:
                     pass
             try:
@@ -609,14 +615,6 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                        values.get("quick_response_active")))
         row["ref"] = (str(values.get("ref") or row["replyAbleId"]
                          or row["messageId"] or row["stanzaId"] or ""))
-        if logger.isEnabledFor(logging.DEBUG):
-            media = row.get("media") or {}
-            logger.debug(
-                "QMLROW ref=%s sender=%s raw=%s avatar=%s thumb=%s thumbfile=%s",
-                row["ref"], row["sender"], row.get("rawTime") or "",
-                _image_source_debug(row.get("avatar")),
-                _image_source_debug(media.get("thumbnail")),
-                _image_source_debug(media.get("thumbnailFile")))
         return row
 
     def _media_image_allowed(self, media: dict) -> bool:
@@ -689,12 +687,6 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         except Exception:  # noqa: BLE001 - font probing must never break chat
             pass
         html = self._qml_quote_html(html)
-        if logger.isEnabledFor(logging.DEBUG):
-            ref = str(values.get("ref") or values.get("messageId")
-                      or values.get("message_id") or "")
-            for src in _IMG_SRC_RE.findall(html):
-                logger.debug("QMLBODY[img] ref=%s src=%s", ref,
-                             _image_source_debug(src))
         return html
 
     def _qml_quote_html(self, html: str) -> str:
@@ -941,10 +933,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._source_rows.append(row)
         if at_tail:
             self._model.append(row)
-            if (self._window_end - self._window_start
-                    > self._window_rows):
-                drop = (self._window_end - self._window_start
-                        - self._window_rows)
+            count = self._window_end - self._window_start + 1
+            slack = min(QML_WINDOW_SLACK, max(0, self._window_rows // 2))
+            cap = self._window_rows + slack
+            if count > cap:
+                drop = count - self._window_rows
                 self._model.remove_prefix(drop)
                 self._window_start += drop
             self._window_end = len(self._source_rows)
@@ -1109,6 +1102,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 if path:
                     values["thumbnailFile"] = (
                         QtCore.QUrl.fromLocalFile(path).toString())
+                    values["thumbnail"] = ""
             except Exception:
                 pass
         if logger.isEnabledFor(logging.DEBUG):

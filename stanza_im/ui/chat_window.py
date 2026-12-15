@@ -180,9 +180,10 @@ class ChatWindow(QtWidgets.QMainWindow):
     def _ensure_qml_host(self):
         """The single QML scene shared by all QML tabs in this window."""
         if self._qml_host is None:
-            from stanza_im.ui.chat_view_qml import QmlChatView
+            from stanza_im.ui.chat_view_qml import (
+                QML_WINDOW_ROWS, QmlChatView)
             self._qml_host = QmlChatView(self._theme)
-            self._qml_host.set_window_rows(250)
+            self._qml_host.set_window_rows(QML_WINDOW_ROWS)
         return self._qml_host
 
     def _bind_qml_widget(self, widget) -> None:
