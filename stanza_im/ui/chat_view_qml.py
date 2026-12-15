@@ -549,12 +549,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 str(media.get("url") or ""),
                 str(media.get("media_type") or "") or None) or "file"
         service = getattr(self._theme, "_media", None)
+        thumb_path = ""
         if service is not None and media.get("url"):
             url = str(media.get("url") or "")
             if media.get("kind") == "image":
                 try:
                     path = service.cache.thumb_path(url)
                     if path:
+                        thumb_path = path
                         media["thumbnailFile"] = (
                             QtCore.QUrl.fromLocalFile(path).toString())
                         # QML reads the cached file directly; keeping the
@@ -573,6 +575,13 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                     register(media)
             except Exception:
                 pass
+        if media.get("kind") == "image":
+            width, height = self._preview_dimensions(media, thumb_path)
+            media["previewWidth"] = width
+            media["previewHeight"] = height
+            media["previewDimsKnown"] = bool(
+                (int(media.get("width") or 0) > 0
+                 and int(media.get("height") or 0) > 0) or thumb_path)
         if not media.get("name") and media.get("url"):
             from stanza_im.include.media import filename_from_url
             media["name"] = filename_from_url(str(media.get("url") or ""))
@@ -616,6 +625,36 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         row["ref"] = (str(values.get("ref") or row["replyAbleId"]
                          or row["messageId"] or row["stanzaId"] or ""))
         return row
+
+    @staticmethod
+    def _preview_box_size(media: dict, path: str = "",
+                          max_size: int = 200) -> tuple[int, int]:
+        """Logical thumbnail box for QML, preserving the image aspect ratio."""
+        max_size = max(16, int(max_size or 200))
+        width = height = 0
+        try:
+            width = int((media or {}).get("width", 0) or 0)
+            height = int((media or {}).get("height", 0) or 0)
+        except (TypeError, ValueError):
+            width = height = 0
+        if width <= 0 or height <= 0:
+            width = height = 0
+            if path:
+                try:
+                    from stanza_im.include.images import image_file_size
+                    width, height = image_file_size(path)
+                except Exception:  # noqa: BLE001 - metadata is best effort
+                    width = height = 0
+        if width <= 0 or height <= 0:
+            return (max_size, max(1, int(round(max_size * 0.6))))
+        scale = min(1.0, max_size / float(width), max_size / float(height))
+        return (max(1, int(round(width * scale))),
+                max(1, int(round(height * scale))))
+
+    def _preview_dimensions(self, media: dict, path: str) -> tuple[int, int]:
+        service = getattr(self._theme, "_media", None)
+        max_size = int(getattr(service, "_size", 0) or 0) or 200
+        return self._preview_box_size(media, path, max_size)
 
     def _media_image_allowed(self, media: dict) -> bool:
         """Whether an image is below the per-chat preview size limit."""
@@ -1096,15 +1135,27 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def set_media_thumbnail(self, url: str, data_uri: str) -> None:
         values = {"thumbnail": data_uri}
         service = getattr(self._theme, "_media", None)
+        path = ""
         if service is not None:
             try:
-                path = service.cache.thumb_path(url)
+                path = service.cache.thumb_path(url) or ""
                 if path:
                     values["thumbnailFile"] = (
                         QtCore.QUrl.fromLocalFile(path).toString())
                     values["thumbnail"] = ""
             except Exception:
                 pass
+        if path:
+            media = {}
+            for row in self._source_rows:
+                candidate = row.get("media") or {}
+                if str(candidate.get("url") or "") == url:
+                    media = dict(candidate)
+                    break
+            width, height = self._preview_dimensions(media, path)
+            values["previewWidth"] = width
+            values["previewHeight"] = height
+            values["previewDimsKnown"] = True
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug("QMLTHUMB url=%s uri=%s file=%s", url,
                          _image_source_debug(data_uri),

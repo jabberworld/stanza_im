@@ -25,6 +25,7 @@ from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
 from stanza_im.core.storage import Config
 from stanza_im.i18n import load as i18n_load
+from stanza_im.include.images import image_file_size
 from stanza_im.include.media import MediaCache
 from stanza_im.ui.chat_themes import ChatThemeFactory
 from stanza_im.ui.chat_view_qml import QmlChatView
@@ -463,6 +464,65 @@ check("QML hides the image URL behind its preview",
       and pic_media.get("preview") is True)
 check("the QML media card still carries the thumbnail file",
       bool(pic_media.get("thumbnailFile")))
+check("the QML preview box follows the cached thumbnail aspect ratio",
+      pic_media.get("previewWidth") == 2
+      and pic_media.get("previewHeight") == 2
+      and pic_media.get("previewDimsKnown") is True)
+wide_view = QmlChatView(media_theme)
+wide_view.add_message(
+    sender="Bob", body="wide", timestamp="12:02", direction="incoming",
+    message_id="wide1", raw_timestamp="2026-11-22T12:02:00Z",
+    media={"url": "https://example.com/wide.jpg", "width": 1600,
+           "height": 800, "kind": "image", "media_type": "image/jpeg",
+           "name": "wide.jpg"})
+wide_media = wide_view._model.row(0)["media"]
+check("SIMS image dimensions reserve a proportional QML preview box",
+      wide_media.get("previewWidth") == 200
+      and wide_media.get("previewHeight") == 100
+      and wide_media.get("previewDimsKnown") is True)
+# A real wide thumbnail file gives the same compact box when SIMS dimensions
+# are absent (e.g. an older upload).
+wide_image = QtGui.QImage(80, 20, QtGui.QImage.Format.Format_RGB32)
+wide_image.fill(QtGui.QColor("#336699"))
+wide_buffer = QtCore.QBuffer()
+wide_buffer.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+wide_image.save(wide_buffer, "PNG")
+wide_bytes = bytes(wide_buffer.data())
+unknown_view = QmlChatView(media_theme)
+unknown_view.add_message(
+    sender="Bob", body="unknown", timestamp="12:03",
+    direction="incoming", message_id="wide2",
+    raw_timestamp="2026-11-22T12:03:00Z",
+    media={"url": "https://example.com/wide2.jpg", "kind": "image",
+           "media_type": "image/jpeg", "name": "wide2.jpg"})
+unknown_before = unknown_view._model.row(0)["media"]
+check("an uncached image without dimensions starts with a compact box",
+      unknown_before.get("previewDimsKnown") is False
+      and unknown_before.get("previewHeight", 0) < 200)
+cache.store("https://example.com/wide2.jpg",
+            thumb_bytes=wide_bytes, mime="image/png", kind="image")
+unknown_view.set_media_thumbnail(
+    "https://example.com/wide2.jpg", "data:image/png;base64,AAAA")
+unknown_after = unknown_view._model.row(0)["media"]
+check("a thumbnail update supplies the missing preview dimensions",
+      unknown_after.get("previewWidth") == 80
+      and unknown_after.get("previewHeight") == 20
+      and unknown_after.get("previewDimsKnown") is True)
+_tmp_wide = os.path.join(_SCRATCH, "wide-size.png")
+with open(_tmp_wide, "wb") as fh:
+    fh.write(wide_bytes)
+check("image_file_size reads dimensions from the header",
+      image_file_size(_tmp_wide) == (80, 20))
+_client_src = open(os.path.join(_ROOT, "stanza_im/core/client.py"),
+                   encoding="utf-8").read()
+check("HTTP uploads include image dimensions in the SIMS media dict",
+      "_http_upload_flow" in _client_src
+      and 'if content_type.startswith("image/"):' in _client_src
+      and '"width": int(width or 0), "height": int(height or 0)'
+      in _client_src)
+wide_view.deleteLater()
+unknown_view.deleteLater()
+app.processEvents()
 check("a cached thumbnail does not duplicate its data URI in the QML model",
       not pic_media.get("thumbnail"))
 media_view.set_media_thumbnail(
@@ -732,9 +792,14 @@ check("the QML media card exposes a pause operation",
       and "function pauseMedia()" in chat_qml)
 check("QML media cards are gated on the preview flag",
       "model.media.preview" in chat_qml)
-check("QML reserves the image slot height before the preview arrives",
+check("QML sizes image previews from their aspect ratio",
       "height: mediaImage.visible" not in chat_qml
-      and chat_qml.count("height: root.mediaPreviewHeight") >= 3)
+      and "root.mediaPreviewHeight" not in chat_qml
+      and "function _mediaBox(media)" in chat_qml
+      and "property var previewBox: root._mediaBox(model.media)"
+      in chat_qml
+      and "width: previewBox[0]" in chat_qml
+      and "height: previewBox[1]" in chat_qml)
 check("QML coalesces bottom pins into one deferred layout",
       "id: pinTimer" in chat_qml
       and "function _schedulePin(trigger)" in chat_qml

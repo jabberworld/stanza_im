@@ -127,6 +127,27 @@ def clear_invalid() -> None:
     _INVALID_LOGGED.clear()
 
 
+def image_file_size(path: str) -> tuple[int, int]:
+    """Return the header-declared ``(width, height)`` without decoding.
+
+    ``QImageReader.size()`` is cheap enough for media rows and uploads: it
+    reads only the image header (PNG/JPEG/WebP/…), unlike loading the full
+    frame.  EXIF orientation is applied when the reader supports it.
+    """
+    path = str(path or "")
+    if not path:
+        return (0, 0)
+    try:
+        reader = QtGui.QImageReader(path)
+        reader.setAutoTransform(True)
+        size = reader.size()
+        if size.isValid() and size.width() > 0 and size.height() > 0:
+            return (int(size.width()), int(size.height()))
+    except Exception:  # noqa: BLE001 - dimensions are optional metadata
+        pass
+    return (0, 0)
+
+
 def valid_image_file(path: str) -> bool:
     """Validate an image file; remove and remember a corrupt one."""
     path = str(path or "")

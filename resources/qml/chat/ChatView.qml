@@ -33,10 +33,6 @@ Rectangle {
     property int reactionCount: 0
     property string unreadLabel: "Unread messages"
     property string mediaPlaceholder: ""
-    property real mediaPreviewWidth: Math.min(260,
-        Math.max(80, root.width - 50))
-    property real mediaPreviewHeight: Math.min(260,
-        Math.max(120, root.height - 80))
     property string highlightRef: ""
     property string typingText: ""
     property real typingHeight: root.typingText && typingMetrics
@@ -824,6 +820,20 @@ Rectangle {
         if (!media)
             return ""
         return media.thumbnailFile || media.thumbnail || ""
+    }
+
+    function _mediaBox(media) {
+        var w = Number(media && media.previewWidth) || 0
+        var h = Number(media && media.previewHeight) || 0
+        if (!(w > 0))
+            w = 200
+        if (!(h > 0))
+            h = Math.max(1, Math.round(w * 0.6))
+        var maxW = Math.max(80, root.width - 50)
+        var maxH = Math.max(80, root.height - 80)
+        var scale = Math.min(1, maxW / w, maxH / h)
+        return [Math.max(1, Math.round(w * scale)),
+                Math.max(1, Math.round(h * scale))]
     }
 
     function _logImageError(tag, src) {
@@ -2317,14 +2327,16 @@ Rectangle {
                         Component {
                             id: mediaImageComponent
                             Item {
+                                id: mediaImageRoot
+                                property var previewBox: root._mediaBox(model.media)
                                 width: mediaImageLoader.width
-                                height: root.mediaPreviewHeight
+                                height: previewBox[1]
                                 Image {
                                     id: mediaImage
                                     visible: !!(model.media
                                         && root._mediaThumb(model.media))
-                                    width: root.mediaPreviewWidth
-                                    height: root.mediaPreviewHeight
+                                    width: previewBox[0]
+                                    height: previewBox[1]
                                     source: root._mediaThumb(model.media)
                                     fillMode: Image.PreserveAspectFit
                                     asynchronous: true
@@ -2341,8 +2353,8 @@ Rectangle {
                                     objectName: "mediaFallback"
                                     visible: !!(model.media && model.media.url
                                         && !root._mediaThumb(model.media))
-                                    width: root.mediaPreviewWidth
-                                    height: root.mediaPreviewHeight
+                                    width: previewBox[0]
+                                    height: previewBox[1]
                                     radius: 6
                                     color: root.actionBgColor
                                     Image {

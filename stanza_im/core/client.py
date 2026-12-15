@@ -5710,6 +5710,11 @@ class JabberClient:
         size = os.path.getsize(str(path))
         content_type = (mimetypes.guess_type(filename)[0]
                         or "application/octet-stream")
+        if (not width or not height) and content_type.startswith("image/"):
+            from stanza_im.include.images import image_file_size
+            measured_w, measured_h = image_file_size(str(path))
+            width = width or measured_w
+            height = height or measured_h
         put_url, get_url, headers = await self._http_upload_slot(
             service, filename, size, content_type)
         progress = _UploadProgress()
@@ -5731,6 +5736,10 @@ class JabberClient:
             size = os.path.getsize(str(path))
             content_type = mimetypes.guess_type(filename)[0] \
                 or "application/octet-stream"
+            width = height = 0
+            if content_type.startswith("image/"):
+                from stanza_im.include.images import image_file_size
+                width, height = image_file_size(str(path))
             put_url, get_url, headers = await self._http_upload_slot(
                 service, filename, size, content_type)
         except Exception as exc:  # noqa: BLE001 - size errors fall back to P2P
@@ -5759,7 +5768,8 @@ class JabberClient:
             target = jid.split("/")[0] if "/" in jid else jid
             media = {
                 "name": filename, "size": size, "media_type": content_type,
-                "width": 0, "height": 0, "url": get_url,
+                "width": int(width or 0), "height": int(height or 0),
+                "url": get_url,
                 "hashes": await asyncio.to_thread(file_hashes_b64, str(path)),
                 "description": str(caption or "").strip(),
                 "hide_body": None,

@@ -1488,12 +1488,16 @@ second count change/layout. A window slide clears any active QML selection, so
 stale row indexes cannot publish a huge selection. This bounds delegate memory
 without an estimated-height virtual list, so reactions and other row-height
 changes keep working naturally (all rows in the window remain materialized).
-QML image previews reserve one fixed slot height (`mediaPreviewHeight`) for the
-fallback card and the loaded thumbnail, so a preview arriving only swaps the
-image source instead of changing the delegate height and forcing a full
-`forceLayout`/bottom settle; bottom pins from `count`/`content-height`/typing
-changes are coalesced through an 80–100 ms single-shot timer (`_schedulePin`/
-`_flushPendingPin`) and explicit wheel/jump actions still settle immediately.
+QML image previews use an aspect-sized box (`previewWidth`/`previewHeight` in
+the media dict): SIMS dimensions or the cached thumbnail header (read without
+decoding) are scaled to `appearance.media_preview_size`, with a compact 3:2
+fallback only while neither is known. The fallback card and loaded thumbnail
+share that box (`_mediaBox`), so a wide screenshot no longer sits in a tall
+260 px slot and a known-size preview swaps the image source without changing
+delegate height or forcing a full `forceLayout`/bottom settle; bottom pins from
+`count`/`content-height`/typing changes are coalesced through an 80–100 ms
+single-shot timer (`_schedulePin`/`_flushPendingPin`) and explicit wheel/jump
+actions still settle immediately.
 Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so
@@ -3594,6 +3598,11 @@ messages with clickable links: in 1:1 the client displays them locally via
 (`JabberClient.take_upload_result`), so an XEP-0184 receipt matches the local
 row and the media card is rendered like any other media (no carbons echo
 reaches the sending resource), in MUC the room echo renders them.
+Image uploads fill the SIMS `width`/`height` from the local file header
+(`include.images.image_file_size`) in both `upload_http_media` and
+`_http_upload_flow`, so QML can reserve the aspect-correct preview box before
+the thumbnail exists. The 64×64 XEP-0231 `<thumbnail>` of an incoming file is
+not used as original dimensions; the generated preview thumbnail header is.
 `client.upload_http(jid, path, caption="")` discovers the `urn:xmpp:http:upload:0` service
 (cached), requests a `<slot>` and PUTs the bytes streamed in 64 KiB chunks via
 `http.client` (Content-Length + `conn.send`), reporting the progress fraction
