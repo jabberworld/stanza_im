@@ -539,6 +539,27 @@ check("viewer reports dead media to the history manager",
 check("viewer retries an undecodable video with Qt Multimedia",
       "_try_multimedia_video" in _mv_src and "QVideoWidget" in _mv_src
       and "ensure_original_async" in _mv_src)
+check("viewer detects audio-only HEVC metadata as unsupported video",
+      'addEventListener("loadedmetadata",checkVideoTrack)' in _mv_src
+      and "videoWidth<=0" in _mv_src and "checkVideoTrack" in _mv_src)
+check("viewer queues an early video failure until the WebChannel is ready",
+      "videoFailurePending" in _mv_src
+      and "if(videoFailurePending&&window.bridge" in _mv_src)
+check("viewer ignores duplicate WebEngine failures during fallback",
+      "if self._video_error_shown or self._video_retry_started:" in _mv_src)
+_fake_video_viewer = MediaViewer.__new__(MediaViewer)
+_fake_video_viewer._url = "https://example.com/test.mp4"
+_fake_video_viewer._video_error_shown = False
+_fake_video_viewer._video_retry_started = False
+_video_fallback_calls = []
+_fake_video_viewer._try_multimedia_video = (
+    lambda: _video_fallback_calls.append("fallback") or True)
+_fake_video_viewer._show_video_error = (
+    lambda **kwargs: _video_fallback_calls.append(kwargs))
+MediaViewer._video_failed(_fake_video_viewer)
+MediaViewer._video_failed(_fake_video_viewer)
+check("viewer starts Qt Multimedia fallback once per failed video",
+      _video_fallback_calls == ["fallback"])
 check("viewer separates playback errors from missing files",
       "media_playback_failed" in _mv_src
       and "media_open_external" in _mv_src

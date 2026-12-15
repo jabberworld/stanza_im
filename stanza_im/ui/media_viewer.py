@@ -397,19 +397,21 @@ class MediaViewer(QtWidgets.QMainWindow):
         label.setWordWrap(True)
         self.setCentralWidget(label)
 
-    def _video_failed(self) -> None:
+    def _video_failed(self, reason: str = "") -> None:
         """A WebEngine video error is usually a codec problem, not a 404.
 
-        QtWebEngine cannot decode HEVC/H.265; the audio track may still play.
-        Retry with the system multimedia backend (which uses FFmpeg/GStreamer)
+        QtWebEngine cannot decode HEVC/H.265; the audio track may still play
+        with ``videoWidth == 0`` instead of firing an ``error`` event.  Retry
+        with the system multimedia backend (which uses FFmpeg/GStreamer)
         before reporting a real failure.
         """
-        if self._video_error_shown:
+        if self._video_error_shown or self._video_retry_started:
             return
-        if not self._video_retry_started:
-            self._video_retry_started = True
-            if self._try_multimedia_video():
-                return
+        self._video_retry_started = True
+        logger.info("MediaViewer: WebEngine video failed for %s%s",
+                    self._url, " (%s)" % reason if reason else "")
+        if self._try_multimedia_video():
+            return
         self._show_video_error(missing=False)
 
     def _try_multimedia_video(self) -> bool:
@@ -417,15 +419,23 @@ class MediaViewer(QtWidgets.QMainWindow):
         try:
             from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer  # noqa: F401
             from PyQt6.QtMultimediaWidgets import QVideoWidget  # noqa: F401
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - optional backend
+            logger.info("MediaViewer: Qt Multimedia video unavailable for %s: %s",
+                        self._url, exc)
             return False
         self._show_video_loading()
+        logger.info("MediaViewer: retrying video with Qt Multimedia: %s",
+                    self._url)
 
         def _ready(path):
             if not path:
+                logger.info("MediaViewer: Qt Multimedia download returned no path "
+                            "for %s", self._url)
                 self._show_video_error(missing=True)
                 return
             try:
+                logger.info("MediaViewer: playing cached video %s locally",
+                            path)
                 self._render_multimedia_video(path)
             except Exception as exc:  # noqa: BLE001 - optional backend
                 logger.info("Qt Multimedia video failed for %s: %s",
@@ -433,6 +443,8 @@ class MediaViewer(QtWidgets.QMainWindow):
                 self._show_video_error(missing=False)
 
         def _error(_exc):
+            logger.info("MediaViewer: Qt Multimedia download failed for %s: %s",
+                        self._url, _exc)
             self._show_video_error(missing=True)
 
         if self._service is None or not hasattr(
@@ -602,6 +614,8 @@ class MediaViewer(QtWidgets.QMainWindow):
 
         def status_changed(status):
             if status == player.MediaStatus.InvalidMedia:
+                logger.info("MediaViewer: Qt Multimedia InvalidMedia for %s: %s",
+                            self._url, player.errorString())
                 self._show_video_error(missing=False)
                 return
             apply_pending_seek(status)
@@ -615,8 +629,12 @@ class MediaViewer(QtWidgets.QMainWindow):
         player.durationChanged.connect(duration_changed)
         player.positionChanged.connect(position_changed)
         player.playbackStateChanged.connect(state_changed)
-        player.errorOccurred.connect(
-            lambda _err, _text="": self._show_video_error(missing=False))
+        def media_error(_err, _text=""):
+            logger.info("MediaViewer: Qt Multimedia error for %s: %s",
+                        self._url, _text or _err)
+            self._show_video_error(missing=False)
+
+        player.errorOccurred.connect(media_error)
         player.mediaStatusChanged.connect(status_changed)
         self.setCentralWidget(page)
         player.setSource(QtCore.QUrl.fromLocalFile(path))
@@ -695,14 +713,27 @@ class MediaViewer(QtWidgets.QMainWindow):
             '{window.bridge.toggle_fullscreen();}'
             'else{var u=document.createElement("a");'
             'u.href="stanza:viewer-fs";u.click();}};'
+            'var videoFailurePending=false;'
+            'function reportVideoFailure(){'
+            'videoFailurePending=true;'
+            'if(window.bridge&&window.bridge.fail){window.bridge.fail();}}'
+            'function checkVideoTrack(){'
+            'if(v&&v.readyState>=1&&(v.videoWidth<=0||v.videoHeight<=0))'
+            '{reportVideoFailure();}}'
             'var v=document.querySelector("video");'
-            'if(v){v.addEventListener("click",clk);'
+            'if(v){'
+            'if(v.readyState>=1)checkVideoTrack();'
+            'v.addEventListener("click",clk);'
             'v.addEventListener("dblclick",dbl);'
+            'v.addEventListener("loadedmetadata",checkVideoTrack);'
+            'v.addEventListener("resize",checkVideoTrack);'
             'v.addEventListener("error",function(){'
-            'if(window.bridge&&window.bridge.fail){window.bridge.fail();}},true);}'
+            'reportVideoFailure();},true);}'
             'if(window.QWebChannel&&window.qt&&window.qt.webChannelTransport)'
             '{new QWebChannel(qt.webChannelTransport,function(ch){'
-            'window.bridge=ch.objects.bridge;});}'
+            'window.bridge=ch.objects.bridge;'
+            'if(videoFailurePending&&window.bridge&&window.bridge.fail)'
+            '{window.bridge.fail();}});}'
             '</script></body></html>')
         view.setHtml(page, QtCore.QUrl("about:blank"))
         self.setCentralWidget(view)

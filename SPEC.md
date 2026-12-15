@@ -3747,8 +3747,11 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   the viewer resolves/decrypts the original itself (audio has an
   in-app Qt Multimedia mode) and reports a real download failure through
   `load_failed`, shown as «Файл не найден» in the tab. A video codec/decode
-  error retries with a downloaded local file in Qt Multimedia and otherwise
-  shows «Не удалось воспроизвести видео» with an external-browser fallback.
+  error — or `loadedmetadata` with `videoWidth === 0`/`videoHeight === 0`
+  (HEVC may play audio without an `error` event), including a failure queued
+  before the QWebChannel bridge is ready — retries once with a downloaded
+  local file in Qt Multimedia and otherwise shows «Не удалось воспроизвести
+  видео» with an external-browser fallback.
   Qt Multimedia uses software HEVC/H.265 decoding by default (the hardware
   VAAPI path segfaults on seek); a seek made before `LoadedMedia` is queued,
   and the slider seeks on drag, release and keyboard actions.

@@ -2391,9 +2391,13 @@ view via `ChatView.set_media_thumbnail` (in-place `src` swap, no document
 reset). Clicking the preview emits `stanza:view:` → `MediaViewer` (image fitted
 to the window; video in a WebEngine `<video>` window with native `controls`,
 falling back to a downloaded local file played by Qt Multimedia
-`QMediaPlayer`/`QVideoWidget` when WebEngine rejects the codec (a seek before
-the file is seekable is queued and applied on `LoadedMedia`; the slider seeks
-on drag, release and keyboard actions), (a single click on the video toggles
+`QMediaPlayer`/`QVideoWidget` when WebEngine rejects the codec (the viewer also
+treats `loadedmetadata` with `videoWidth === 0`/`videoHeight === 0` as an
+unsupported codec — HEVC/H.265 may play audio without an `error` event — and
+queues a failure that arrived before the QWebChannel bridge was ready; a
+duplicate failure while fallback runs is ignored; a seek before the file is
+seekable is queued and applied on `LoadedMedia`; the slider seeks on drag,
+release and keyboard actions), (a single click on the video toggles
 play/pause via a 250 ms timer that the double click cancels, so the pair never
 fights), `F11`/double-click fullscreen —
 the double-click asks Python through a QWebChannel `bridge.toggle_fullscreen()`
