@@ -463,6 +463,39 @@ check("QML hides the image URL behind its preview",
       and pic_media.get("preview") is True)
 check("the QML media card still carries the thumbnail file",
       bool(pic_media.get("thumbnailFile")))
+# QML rows request previews lazily for visible rows only, and respect the
+# per-chat image limit before starting a download.
+_lazy_service = MediaPreviewService(cache)
+_lazy_requests = []
+_lazy_service.request = lambda url, force=False: _lazy_requests.append(url)
+_lazy_theme = ChatThemeFactory()
+_lazy_theme.set_media_preview(_lazy_service, "images", 200, 1)
+_lazy_view = QmlChatView(_lazy_theme)
+_lazy_view.add_message(
+    sender="Bob", body="small", timestamp="12:10", direction="incoming",
+    message_id="lazy-small", raw_timestamp="2026-11-22T12:10:00Z",
+    media={"url": "https://example.com/small.jpg", "size": 100000})
+_lazy_view.add_message(
+    sender="Bob", body="large", timestamp="12:11", direction="incoming",
+    message_id="lazy-large", raw_timestamp="2026-11-22T12:11:00Z",
+    media={"url": "https://example.com/large.jpg", "size": 2 * 1024 * 1024})
+_lazy_view.add_message(
+    sender="Bob", body="offscreen", timestamp="12:12", direction="incoming",
+    message_id="lazy-offscreen", raw_timestamp="2026-11-22T12:12:00Z",
+    media={"url": "https://example.com/offscreen.jpg", "size": 100000})
+check("building QML rows does not eagerly download previews",
+      _lazy_requests == [])
+_lazy_view._on_visible_refs(json.dumps(["lazy-small", "lazy-large"]))
+check("only a visible, under-limit row requests its preview",
+      _lazy_requests == ["https://example.com/small.jpg"])
+_lazy_view._on_visible_refs(json.dumps(["lazy-offscreen"]))
+check("a row requests its preview when it scrolls into view",
+      _lazy_requests == ["https://example.com/small.jpg",
+                         "https://example.com/offscreen.jpg"])
+_lazy_view.shutdown()
+_lazy_view.deleteLater()
+app.processEvents()
+
 all_theme = ChatThemeFactory()
 all_theme.set_media_preview(MediaPreviewService(cache), "all", 200)
 all_view = QmlChatView(all_theme)

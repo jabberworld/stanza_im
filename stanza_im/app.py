@@ -68,6 +68,25 @@ def chromium_flags_for(mode: str) -> tuple[str, ...]:
                                _CHROMIUM_MODERATE)
 
 
+def apply_memory_flags() -> None:
+    """Keep glibc from retaining a huge arena per worker thread.
+
+    The app runs many short Qt/asyncio/media worker threads; glibc's default
+    arena-per-thread policy can keep hundreds of MiB of freed image buffers.
+    ``mallopt(M_ARENA_MAX, 2)`` must run before those threads are created;
+    an explicit user environment setting is respected.
+    """
+    if os.environ.get("MALLOC_ARENA_MAX"):
+        return
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6")
+        libc.mallopt(-8, 2)  # M_ARENA_MAX = -8
+        logger.info("glibc arena limit: 2")
+    except Exception:  # noqa: BLE001 - optional platform tuning
+        pass
+
+
 def apply_chromium_flags(mode: str) -> None:
     """Set ``QTWEBENGINE_CHROMIUM_FLAGS`` for *mode* (before QApplication).
 
@@ -385,6 +404,7 @@ def run() -> int:
     # must be in the environment before the first QWebEngineProfile is used).
     from stanza_im.core.storage import Config
     perf = Config().performance
+    apply_memory_flags()
     apply_chromium_flags(getattr(perf, "webengine_memory_mode", "moderate"))
     apply_media_flags(bool(getattr(perf, "qtmm_hw_decode", False)))
     defer_build = bool(getattr(perf, "defer_ui_build", True))

@@ -131,6 +131,45 @@ if av is not None:
     check("audio duration is extracted in the background",
           bool(meta_seen) and meta_seen[0][1] > 0)
 
+# 3b. preview downloads are concurrency-bounded -------------------------------
+import asyncio
+import threading
+
+
+async def _concurrency_probe():
+    probe_cache = MediaCache(
+        directory=os.path.join(_SCRATCH, "mediacache-concurrency"),
+        ttl_days=30, max_bytes=10 * 1024 * 1024)
+    svc = MediaPreviewService(probe_cache)
+    lock = threading.Lock()
+    active = [0]
+    peak = [0]
+    done = []
+
+    def _slow_download(url):
+        with lock:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        time.sleep(0.05)
+        with lock:
+            active[0] -= 1
+            done.append(url)
+        return b"raw"
+
+    svc._download = _slow_download
+    svc._make_thumb = lambda _raw: _png_bytes()
+    for index in range(8):
+        svc.request("https://h/p/concurrency-%d.png" % index)
+    deadline = time.time() + 10
+    while svc._pending and time.time() < deadline:
+        await asyncio.sleep(0.02)
+    return peak[0], len(done), len(svc._pending)
+
+
+_peak, _done, _pending = asyncio.run(_concurrency_probe())
+check("preview downloads are concurrency-bounded",
+      _peak <= 2 and _done == 8 and _pending == 0)
+
 # 4. TTL pruning --------------------------------------------------------------
 old_url = "https://h/old.png"
 cache.store(old_url, original_bytes=b"OLD", thumb_bytes=_png_bytes())
@@ -289,6 +328,14 @@ check("uncached image placeholder", placeholder
       and "data:image/png;base64," not in placeholder
       and 'max-width:180px' in placeholder
       and 'max-height:180px' in placeholder)
+_fetch_calls = []
+service.request = lambda u: _fetch_calls.append(u)
+_no_fetch = service.markup("https://h/p/qml-only.png", fetch=False)
+check("fetch=False returns markup without starting a download",
+      bool(_no_fetch) and _fetch_calls == [])
+service.markup("https://h/p/qml-only.png", fetch=True)
+check("fetch=True still starts the download",
+      _fetch_calls == ["https://h/p/qml-only.png"])
 
 # Per-chat image limit: known oversized images are gated; unknown sizes load.
 _gated = service.markup("https://h/p/large.png",

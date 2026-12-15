@@ -559,21 +559,21 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                     if path:
                         media["thumbnailFile"] = (
                             QtCore.QUrl.fromLocalFile(path).toString())
-                    if not uri:
-                        service.request(url)
                 except Exception:
                     pass
             try:
-                service.markup(
-                    url, media,
-                    limit_mb=int(getattr(self._theme, "_media_limit_mb", 0)
-                                 or 0))
+                register = getattr(service, "register_media", None)
+                if callable(register):
+                    register(media)
             except Exception:
                 pass
         if not media.get("name") and media.get("url"):
             from stanza_im.include.media import filename_from_url
             media["name"] = filename_from_url(str(media.get("url") or ""))
         preview = self._media_preview_ready(media)
+        if (preview and media.get("kind") == "image"
+                and not self._media_image_allowed(media)):
+            preview = False
         media["preview"] = preview
         row["media"] = media
         body_for_html = body
@@ -618,6 +618,28 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 _image_source_debug(media.get("thumbnail")),
                 _image_source_debug(media.get("thumbnailFile")))
         return row
+
+    def _media_image_allowed(self, media: dict) -> bool:
+        """Whether an image is below the per-chat preview size limit."""
+        theme = self.__dict__.get("_theme")
+        try:
+            limit = int(getattr(theme, "_media_limit_mb", 0) or 0)
+        except (TypeError, ValueError):
+            limit = 0
+        if limit <= 0:
+            return True
+        try:
+            size = int((media or {}).get("size", 0) or 0)
+        except (TypeError, ValueError):
+            size = 0
+        service = getattr(theme, "_media", None)
+        if not size and service is not None:
+            try:
+                size = int(service.cache.info(
+                    str((media or {}).get("url") or "")).get("size", 0) or 0)
+            except Exception:
+                size = 0
+        return not size or size <= limit * 1024 * 1024
 
     def _media_preview_ready(self, media: dict) -> bool:
         """Whether a QML media card/player will be shown for *media*."""
@@ -1467,6 +1489,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if not isinstance(values, list):
             return
         self._visible_refs = [str(value) for value in values if value]
+        self._request_visible_media(values)
         if self._anchor_restore_pending and self._anchor_matches(values):
             self._finish_anchor_visible()
             return
@@ -1490,6 +1513,40 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._last_seen_sig = signature
         logger.debug("QMLSEEN[emit] ref=%r ts=%r sid=%r", ref, ts, sid)
         self.last_seen_changed.emit(ref, ts, sid)
+
+    def _request_visible_media(self, values: list) -> None:
+        """Fetch previews only for image/video rows currently on screen.
+
+        Building the 250-row model must not start hundreds of downloads: the
+        QML row keeps a cached thumbnail when available and requests the
+        remote one here, once the row is actually visible.
+        """
+        service = getattr(self._theme, "_media", None)
+        if service is None:
+            return
+        for value in values or []:
+            index = self._model.find_index(str(value))
+            if index < 0:
+                continue
+            row = self._model.row(index) or {}
+            media = row.get("media") or {}
+            if not media.get("preview"):
+                continue
+            url = str(media.get("url") or "")
+            if not url:
+                continue
+            if media.get("thumbnail") or media.get("thumbnailFile"):
+                continue
+            kind = str(media.get("kind") or "")
+            try:
+                if kind == "image":
+                    if not self._media_image_allowed(media):
+                        continue
+                    service.request(url)
+                elif kind == "video":
+                    service.request_video(url)
+            except Exception:  # noqa: BLE001 - preview policy is best effort
+                pass
 
     def _anchor_matches(self, values: list) -> bool:
         ref = str(self._pending_anchor_ref or "")

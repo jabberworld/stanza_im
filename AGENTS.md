@@ -1511,7 +1511,11 @@ text keeps the I-beam.
 When `chat.media_preview` allows a URL's kind, the QML body hides the fallback
 URL and renders the preview/player card instead; the audio/video card stays
 lazy (`InlineMediaPlayer.qml` after a click) and its controls provide
-seek/volume/open-viewer. When previews are off the ordinary link stays.
+seek/volume/open-viewer. QML rows never start downloads while the model is
+built: `_row()` only reads an already cached thumbnail (and registers media),
+and `_on_visible_refs()` requests the image/video preview only for rows that
+are actually visible (and skips images over the per-chat limit).
+When previews are off the ordinary link stays.
 the `ListView` is non-interactive for drags and wheel scrolling (2× step) always
 goes through the list handler. Edge auto-scroll starts only when the pointer
 leaves the viewport. Ordinary rows draw a thin separator, the vertical
@@ -2333,7 +2337,11 @@ cannot decode) and used as its `poster`; `_ACTION_JS` replaces a `<video>` whose
 `loadedmetadata` reports `videoWidth === 0` or that errors with a clickable
 poster card, while decodable codecs keep inline playback. Image originals
 are downloaded in a worker (`asyncio.to_thread`/thread) and resized to
-`appearance.media_preview_size`; thumbnails and originals live in
+`appearance.media_preview_size` using a scaled `QImageReader` decode (bounded
+by `_PREVIEW_CONCURRENCY = 2` active jobs and a 40 MP source limit, so a
+media-heavy chat cannot spawn hundreds of full-size `QImage` buffers at once);
+`markup(..., fetch=False)` is side-effect free for callers that request on
+visibility; thumbnails and originals live in
 `MediaCache` (`$XDG_CACHE_HOME/stanza-im/media/`, `index.json`, last-access
 tracking). A cached thumbnail is validated with `include/images.py` before it
 is handed to a view, and a corrupt PNG is removed instead of being decoded
@@ -4728,10 +4736,13 @@ text is kept. Returning activity (`eventFilter`) resumes
 8. **Housekeeping**: a 1-min `MainWindow._maybe_trim_memory` asks
    `memstats.should_trim`; when the process grew by 200 MiB since the last trim
    (rate-limited to one trim per 5 min) or by 600 MiB at once, it runs
-   `memstats.trim_heap()` (`gc.collect()` + glibc `malloc_trim(0)`) and records
-   the new RSS baseline. The same trim runs right after a tab closes or is
-   suspended. This keeps the RSS sawtooth flat with WebEngine children
-   unaffected (they are separate processes).
+   `memstats.trim_heap()` (`gc.collect()` + glibc `malloc_trim(0)`, logging
+   `MEM[trim] rss before -> after`) and records the new RSS baseline. The same
+   trim runs right after a tab closes or is suspended. `app.apply_memory_flags`
+   caps glibc arenas (`mallopt(M_ARENA_MAX, 2)`, unless `MALLOC_ARENA_MAX` is
+   set) before Qt/media worker threads exist, so freed image buffers are not
+   retained in per-thread arenas. This keeps the RSS sawtooth flat with
+   WebEngine children unaffected (they are separate processes).
 
 ## Running
 

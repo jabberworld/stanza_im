@@ -1391,9 +1391,12 @@ and Python history.
 `memstats.should_trim`: the heap is trimmed when the process grew by 200 MiB
 since the previous trim (at most once per 5 minutes) or by 600 MiB at once;
 `_trim_main_process_memory` then runs `memstats.trim_heap()` (`gc.collect()` +
-glibc `malloc_trim(0)`) and records the new baseline. The same trim runs after
-a tab closes or is suspended. This returns freed main-process heap to the OS;
-the Chromium renderer processes are unaffected.
+glibc `malloc_trim(0)`, logging `MEM[trim] rss before -> after`) and records
+the new baseline. The same trim runs after a tab closes or is suspended.
+`app.apply_memory_flags` caps glibc arenas (`mallopt(M_ARENA_MAX, 2)` unless the
+environment overrides it) before Qt/media worker threads exist, so freed image
+buffers are not retained in per-thread arenas. This returns freed main-process
+heap to the OS; the Chromium renderer processes are unaffected.
 
 ## 9. Chat Widget (`ui/chat_widget.py`)
 
@@ -3319,7 +3322,11 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   `media_preview_size`, including cached and loading placeholders; a ready
   preview has no forced `width` and uses `width:auto;height:auto`, so a cached
   thumbnail keeps its aspect ratio and an older/larger one cannot render at
-  natural/full-screen size.
+  natural/full-screen size. Settings apply live; QML rows request previews
+  only for visible rows (`markup(..., fetch=False)` is side-effect free), and
+  preview downloads/decoding are bounded to two active jobs with a scaled
+  `QImageReader` decode (40 MP source cap) so a media-heavy history cannot
+  allocate hundreds of full-size image buffers at once.
 - Sending (`JabberClient._attach_media_sharing`, from `_http_upload_flow`)
   builds the same block with XEP-0300 sha-256 + sha-1 hashes, the OOB URL,
   optional OOB/SIMS `<desc>` and the two fallback ranges; a batch caption is

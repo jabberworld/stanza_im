@@ -28,6 +28,8 @@ MODES = ("none", "images", "images_audio", "all")
 _THUMB_CACHE_BYTES = 16 << 20   # in-memory thumbnail data-URI LRU budget
 _FAILED_TTL_S = 600.0            # do not retry a dead URL for 10 minutes
 _DOWNLOAD_TIMEOUT_S = 15.0       # a preview must not pin a worker for 30 s
+_PREVIEW_CONCURRENCY = 2         # active download+decode jobs at once
+_MAX_PREVIEW_PIXELS = 40_000_000  # reject absurd originals before decoding
 
 __all__ = ["MODES", "mode_allows", "MediaPreviewService"]
 
@@ -73,6 +75,8 @@ class MediaPreviewService(QtCore.QObject):
         self._fallbacks: dict[str, list[str]] = {}
         self._fallback_order: list[str] = []
         self._MAX_FALLBACKS = 500
+        self._preview_sem = None
+        self._preview_loop = None
 
     # ── Policy ────────────────────────────────────────────────────
 
@@ -155,12 +159,14 @@ class MediaPreviewService(QtCore.QObject):
             self._thumb_bytes -= len(value)
 
     def markup(self, url: str, media: dict | None = None,
-               limit_mb: int = 0) -> str | None:
+               limit_mb: int = 0, fetch: bool = True) -> str | None:
         """Return embed HTML for *url*, or ``None`` to keep the plain link.
 
         *media* is the XEP-0385 SIMS dict (announced media-type/dimensions),
         used to classify URLs with no useful extension.  *limit_mb* gates
-        images whose announced/cached size exceeds the user limit.
+        images whose announced/cached size exceeds the user limit.  With
+        *fetch* false the markup is side-effect free: QML rows request their
+        preview only when the row becomes visible.
         """
         if media:
             self.register_media(media)
@@ -193,7 +199,8 @@ class MediaPreviewService(QtCore.QObject):
                     f'src="{uri}" '
                     f'style="max-width:{self._size}px;max-height:{self._size}px;'
                     f'width:auto;height:auto" alt=""></a>')
-            self.request(url)
+            if fetch:
+                self.request(url)
             return (
                 f'<a class="stanza-media stanza-media-image stanza-media-loading" '
                 f'href="stanza:view:image/{enc}" data-media-url="{data}">'
@@ -219,7 +226,8 @@ class MediaPreviewService(QtCore.QObject):
             # The first frame is decoded by PyAV, which handles HEVC/H.265 even
             # when QtWebEngine cannot.  It becomes the poster (and the fallback
             # card when only the audio track is playable inline).
-            self.request_video(url)
+            if fetch:
+                self.request_video(url)
             poster_attr = ""
         else:
             poster_attr = f' poster="{poster}"'
@@ -305,14 +313,22 @@ class MediaPreviewService(QtCore.QObject):
             threading.Thread(target=self._fetch_thread, args=(url,),
                              daemon=True).start()
 
+    def _preview_semaphore(self):
+        loop = asyncio.get_running_loop()
+        if self._preview_sem is None or self._preview_loop is not loop:
+            self._preview_sem = asyncio.Semaphore(_PREVIEW_CONCURRENCY)
+            self._preview_loop = loop
+        return self._preview_sem
+
     async def _fetch(self, url: str) -> None:
         try:
-            raw = await asyncio.to_thread(self._download, url)
-            thumb = await asyncio.to_thread(self._make_thumb, raw)
-            if not valid_image_bytes(thumb):
-                raise RuntimeError("invalid generated thumbnail")
-            self._cache.store(url, original_bytes=raw, thumb_bytes=thumb,
-                              kind="image")
+            async with self._preview_semaphore():
+                raw = await asyncio.to_thread(self._download, url)
+                thumb = await asyncio.to_thread(self._make_thumb, raw)
+                if not valid_image_bytes(thumb):
+                    raise RuntimeError("invalid generated thumbnail")
+                self._cache.store(url, original_bytes=raw, thumb_bytes=thumb,
+                                  kind="image")
             uri = self._data_uri(thumb)
             self._remember_thumb(url, uri)
             self.thumbnail_ready.emit(url, uri)
@@ -470,11 +486,35 @@ class MediaPreviewService(QtCore.QObject):
         return XEP_0454.decrypt(io.BytesIO(ciphertext), parts.fragment)
 
     def _make_thumb(self, raw: bytes) -> bytes:
-        image = QtGui.QImage()
-        if not image.loadFromData(raw):
-            raise RuntimeError("unsupported image data")
         size = self._size
-        if image.width() > size or image.height() > size:
+        buffer = QtCore.QBuffer()
+        buffer.setData(QtCore.QByteArray(raw))
+        buffer.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
+        reader = QtGui.QImageReader(buffer)
+        reader.setAutoTransform(True)
+        source = reader.size()
+        if source.isValid():
+            if source.width() * source.height() > _MAX_PREVIEW_PIXELS:
+                raise RuntimeError("image too large")
+            if source.width() > size or source.height() > size:
+                reader.setScaledSize(source.scaled(
+                    size, size,
+                    QtCore.Qt.AspectRatioMode.KeepAspectRatio))
+        image = reader.read()
+        if image.isNull():
+            # Some readers/formats cannot scale during decode; fall back to a
+            # guarded full decode (still rejecting huge sources above).
+            image = QtGui.QImage()
+            if not image.loadFromData(raw):
+                raise RuntimeError("unsupported image data")
+            if image.width() * image.height() > _MAX_PREVIEW_PIXELS:
+                raise RuntimeError("image too large")
+            if image.width() > size or image.height() > size:
+                image = image.scaled(
+                    size, size,
+                    QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                    QtCore.Qt.TransformationMode.SmoothTransformation)
+        elif image.width() > size or image.height() > size:
             image = image.scaled(
                 size, size,
                 QtCore.Qt.AspectRatioMode.KeepAspectRatio,
