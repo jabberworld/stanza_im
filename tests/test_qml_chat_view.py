@@ -542,7 +542,7 @@ check("the QML scrollbar size follows a stable effective extent",
       and "function _rangeBottom()" in chat_qml)
 check("a stale footer pad cannot poison the scroll range",
       "var height = Math.max(0, list.contentHeight)" in chat_qml
-      and "actual < height - 0.5" in chat_qml
+      and "actualTail < height - 0.5" in chat_qml
       and "root._bottomPad = 0" in chat_qml
       and "root._scrollExtent = actualBottom" not in chat_qml)
 check("QML wheel and scrollbar use the contentHeight range",
@@ -552,7 +552,7 @@ check("QML wheel and scrollbar use the contentHeight range",
       and "bottomMaxY" not in chat_qml.split("WheelHandler", 1)[-1])
 check("QML wheel follows the effective range cap",
       "root._maxScrollY()" in chat_qml
-      and "var real = root.lastItemReady ? root.lastItemBottomPx : 0" in chat_qml
+      and "root.lastItemBottomPx + root.typingHeight" in chat_qml
       and "root.lastItemBottomPx = bottom > 0 ? bottom : 0" in chat_qml)
 check("QML preserve clamps without overwriting contentY",
       "function _clampScrollY()" in chat_qml
@@ -579,8 +579,8 @@ check("a delegate above the viewport is not a ready bottom",
       and '_scrollToLastItem("stale-bottom")' in chat_qml)
 check("the scroll extent uses the last delegate for both ranges",
       "var actual = root._lastItemBottom()" in chat_qml
-      and "actual < height - 0.5" in chat_qml
-      and "actual <= height + 0.5" in chat_qml)
+      and "actualTail < height - 0.5" in chat_qml
+      and "actualTail <= height + 0.5" in chat_qml)
 check("atBottom requires the last model row",
       "root.lastVisibleIndex >= 0" in chat_qml
       and "root.lastVisibleIndex < list.count - 1" in chat_qml)
@@ -1519,6 +1519,78 @@ check("QML moderation disabling clears existing rows",
       and not bool(mod_view._model.row(1)["moderatable"]))
 mod_view.shutdown()
 mod_view.deleteLater()
+app.processEvents()
+
+# Typing indicator lives in the scrollable footer, not over the messages.
+typing_view = QmlChatView(ChatThemeFactory())
+typing_view.resize(320, 200)
+typing_view.show()
+for index in range(20):
+    typing_view.add_message(
+        sender="Alice", body="typing row %d " % index + "text " * 18,
+        timestamp="12:30", direction="incoming",
+        message_id="ty-%d" % index,
+        raw_timestamp="2026-11-22T12:30:%02dZ" % index)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+typing_view.scroll_to_bottom()
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+typing_root = typing_view.rootObject()
+typing_list = _find_class(typing_root, "QQuickListView")
+typing_view.set_typing_indicator("Alice is typing…")
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+typing_h = float(typing_root.property("typingHeight"))
+typing_last = float(typing_root.property("lastItemBottomPx"))
+typing_bottom = (float(typing_list.property("contentY"))
+                 + float(typing_list.property("height")))
+typing_item = typing_root.findChild(QtCore.QObject, "typingIndicator")
+check("the typing indicator reserves scrollable footer height",
+      typing_h > 0
+      and abs(typing_bottom - (typing_last + typing_h)) <= 4.0
+      and typing_root.property("atBottom") is True)
+check("the typing indicator is a ListView footer child, not an overlay",
+      typing_item is not None
+      and typing_item.parentItem() is not typing_root)
+typing_view.set_typing_indicator("")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+typing_bottom = (float(typing_list.property("contentY"))
+                 + float(typing_list.property("height")))
+check("hiding the typing indicator restores the message tail",
+      float(typing_root.property("typingHeight")) == 0
+      and abs(typing_bottom
+              - float(typing_root.property("lastItemBottomPx"))) <= 4.0
+      and typing_root.property("atBottom") is True)
+typing_view.scroll_to_message("ty-2", highlight=False)
+for _ in range(5):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+before_y = float(typing_list.property("contentY"))
+typing_view.set_typing_indicator("Alice is typing…")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+check("a typing footer does not move a scrolled-up view",
+      abs(float(typing_list.property("contentY")) - before_y) <= 1.5
+      and float(typing_root.property("typingHeight")) > 0)
+typing_view.scroll_to_bottom()
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+typing_bottom = (float(typing_list.property("contentY"))
+                 + float(typing_list.property("height")))
+check("scrolling to the end reveals the typing footer",
+      abs(typing_bottom
+          - (float(typing_root.property("lastItemBottomPx"))
+             + float(typing_root.property("typingHeight")))) <= 4.0)
+typing_view.shutdown()
+typing_view.deleteLater()
 app.processEvents()
 
 model = MessageListModel()

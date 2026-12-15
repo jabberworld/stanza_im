@@ -35,6 +35,8 @@ Rectangle {
     property string mediaPlaceholder: ""
     property string highlightRef: ""
     property string typingText: ""
+    property real typingHeight: root.typingText && typingMetrics
+        ? Math.ceil(typingMetrics.implicitHeight) + 8 : 0
     property bool scrollSuspended: false
     property bool anchorRestorePending: false
     property bool bottomLocked: false
@@ -252,9 +254,11 @@ Rectangle {
         var extent = root._scrollExtent > 0
             ? root._scrollExtent : list.contentHeight
         // A stale footer pad or an inflated ListView estimate must never
-        // expose a blank strip below the real last delegate.  Only trim the
-        // range: an underestimated contentHeight may still need its pad.
-        var real = root.lastItemReady ? root.lastItemBottomPx : 0
+        // expose a blank strip below the real last delegate.  The typing
+        // indicator lives in the scrollable footer, so its height is part of
+        // the real tail.
+        var real = root.lastItemReady
+            ? root.lastItemBottomPx + root.typingHeight : 0
         if (real > 0 && real < extent - 0.5)
             return real
         return extent
@@ -292,30 +296,32 @@ Rectangle {
         var height = Math.max(0, list.contentHeight)
         var actual = root._lastItemBottom()
         var actualValid = actual > 0 && actual >= list.contentY - 0.5
-        var grow = Math.max(height, actualValid ? actual : 0)
+        var actualTail = actualValid
+            ? actual + Math.max(0, root.typingHeight) : 0
+        var grow = Math.max(height, actualTail)
         if (!force && !root._pinning && !root._padChanging
-                && actualValid && actual < height - 0.5) {
+                && actualValid && actualTail < height - 0.5) {
             // The final delegate is materialized and ends above the reported
             // contentHeight.  A stale footer pad or an inflated estimate would
             // otherwise leave an empty strip below the newest message.
-            root._scrollExtent = actual
+            root._scrollExtent = actualTail
             root._bottomPad = 0
             root._clampScrollY()
         } else if (!force && actualValid && root.lastVisibleIndex >= list.count - 1) {
             // The final delegate is materialized.  Trust its real bottom over
             // a stale/inflated ListView contentHeight (which otherwise leaves
             // the scrollbar in the middle and lets the wheel bounce).
-            root._scrollExtent = actual
+            root._scrollExtent = actualTail
         } else if (force || root._scrollExtent <= 0) {
             root._scrollExtent = height
         } else if (list.count <= root.materializeLimit
                    && height < root._scrollExtent - 0.5
-                   && (!actualValid || actual <= height + 0.5)) {
+                   && (!actualValid || actualTail <= height + 0.5)) {
             root._scrollExtent = height
             root._bottomPad = 0
             root._clampScrollY()
         } else if (grow > root._scrollExtent + 0.5
-                   && ((actualValid && actual > root._scrollExtent + 0.5)
+                   && ((actualValid && actualTail > root._scrollExtent + 0.5)
                        || height > root._scrollExtent + 24)) {
             root._scrollExtent = grow
         }
@@ -371,10 +377,10 @@ Rectangle {
         var extent = root._rangeBottom()
         if (extent <= list.height)
             return true
+        var tail = root.lastItemBottomPx + Math.max(0, root.typingHeight)
         if (root.lastItemReady && root.lastItemBottomPx > 0
-                && root.lastItemBottomPx <= extent + 0.5)
-            return Math.abs(list.contentY + list.height
-                - root.lastItemBottomPx) <= 2
+                && tail <= extent + 0.5)
+            return Math.abs(list.contentY + list.height - tail) <= 2
         return list.contentY + list.height >= extent - 2
     }
 
@@ -408,6 +414,23 @@ Rectangle {
                 + " suspended=" + root.scrollSuspended
                 + " locked=" + root.bottomLocked)
         chatBridge.atBottom()
+    }
+
+    onTypingHeightChanged: {
+        if (!list || root._modelReplacing)
+            return
+        root._updateScrollMetrics()
+        if (root._stickBottom && !root._pinning && !root._padChanging
+                && !root.anchorRestorePending && !root.scrollSuspended) {
+            Qt.callLater(function() {
+                if (root)
+                    root._pinBottom("typing")
+            })
+        } else if (root._scrollExtent > 0) {
+            root._acceptScrollExtent(false)
+            root._clampScrollY()
+        }
+        root.sendVisibleRefs()
     }
 
     function _settleBottom(token, attempt) {
@@ -469,9 +492,11 @@ Rectangle {
         // it can make ListView re-estimate the unrendered rows.  Converge a
         // few times instead of leaving a large blank footer below the last
         // message (which also leaves the scrollbar in the middle).
+        var typing = Math.max(0, root.typingHeight)
         var padPass = 0
         while (padPass < 4) {
-            var base = Math.max(0, list.contentHeight - root._bottomPad)
+            var base = Math.max(0,
+                list.contentHeight - root._bottomPad - typing)
             var extra = Math.max(0, needed - base)
             if (Math.abs(root._bottomPad - extra) <= 0.5)
                 break
@@ -488,19 +513,21 @@ Rectangle {
             needed = item.y + item.height
             padPass++
         }
+        var tail = needed + typing
         var maxY = Math.max(0, list.contentHeight - list.height)
-        var target = Math.max(0, Math.min(maxY, needed - list.height))
+        var target = Math.max(0, Math.min(maxY, tail - list.height))
         if (Math.abs(list.contentY - target) > 0.5)
             list.contentY = target
         root._updateScrollMetrics()
         if (root.lastItemReady
                 && Math.abs(root.lastItemBottomPx - needed) <= 2) {
             // contentHeight may still carry phantom space after an
-            // over-estimate; the real last delegate is the scroll range.
-            root._scrollExtent = Math.max(0, needed)
+            // over-estimate; the real tail (plus any typing footer) is the
+            // scroll range.
+            root._scrollExtent = Math.max(0, tail)
             root._updateScrollMetrics()
         }
-        var atEnd = list.contentY + list.height >= needed - 2
+        var atEnd = list.contentY + list.height >= tail - 2
         if ((!atEnd || Math.abs(root.lastItemBottomPx - needed) > 0.5)
                 && attempt < 12) {
             Qt.callLater(function() {
@@ -1219,8 +1246,23 @@ Rectangle {
         boundsBehavior: Flickable.StopAtBounds
 
         footer: Item {
-            width: 1
-            height: root._bottomPad
+            width: list.width
+            height: root._bottomPad + root.typingHeight
+            Text {
+                objectName: "typingIndicator"
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.topMargin: 4
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                text: root.typingText
+                visible: !!root.typingText
+                color: root.mutedColor
+                font.family: root.bodyFontFamily
+                font.pixelSize: Math.max(9, root.senderFontSize)
+                elide: Text.ElideRight
+            }
         }
 
         WheelHandler {
@@ -2518,16 +2560,13 @@ Rectangle {
     }
 
     Text {
-        anchors.left: parent.left
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: 10
-        anchors.bottomMargin: 16
+        id: typingMetrics
+        visible: false
+        width: Math.max(0, list ? list.width - 20 : 0)
         text: root.typingText
-        visible: !!root.typingText
-        color: root.mutedColor
         font.family: root.bodyFontFamily
         font.pixelSize: Math.max(9, root.senderFontSize)
-        z: 9
+        elide: Text.ElideRight
     }
 
     Row {

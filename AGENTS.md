@@ -1518,13 +1518,18 @@ leaves the viewport. Ordinary rows draw a thin separator, the vertical
 scrollbar appears only when the content overflows, the floating mention/jump/
 reaction buttons are 48 px, and a delegate-level `HoverHandler` reveals the
 message actions over the whole row. `pauseMedia()` stops inline QML media when
-the viewer opens.
+the viewer opens. The typing indicator is a `ListView.footer` item (not an
+overlay): its `typingHeight` joins the tail range (`lastItemBottomPx +
+typingHeight` in `_rangeBottom`/`_acceptScrollExtent`/`_settleBottom`), so it
+scrolls below the last message instead of covering it; a bottom-pinned chat
+re-settles when it appears, while a scrolled-up view keeps its `contentY`.
 The bottom is pinned to the **last delegate** (not the estimated
 `contentHeight`): `_scrollToLastItem()` force-lays out, positions the last
 index and retries (`_settleBottom`, bounded attempts) until the last delegate
 is realised, sets `contentY` from its actual `y + height`, and adds a temporary
 footer pad when the estimate is short. The pad is computed from the base
-`contentHeight - _bottomPad` (the footer is already part of `contentHeight`)
+`contentHeight - _bottomPad - typingHeight` (the footer is already part of
+`contentHeight`)
 and a `_padChanging` guard suppresses pin restarts while it settles, so the
 footer cannot oscillate pad→0→pad and make the last rows jitter. A
 `contentHeightChanged` at the real bottom (including the one produced by the
