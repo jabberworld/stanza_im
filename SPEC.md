@@ -3757,7 +3757,10 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   media and opens `MediaViewer` immediately; closing a viewer opened from the
   chat returns focus to the active composer (History Manager viewers do not);
   the viewer resolves/decrypts the original itself (audio has an
-  in-app Qt Multimedia mode) and reports a real download failure through
+  in-app Qt Multimedia mode; image/audio viewers never import `QtWebEngine*`
+  or create the default WebEngine profile — WebEngine is loaded lazily by
+  `MediaViewer._ensure_webengine` only for video, respecting
+  `webengine_mode=off`) and reports a real download failure through
   `load_failed`, shown as «Файл не найден» in the tab. A video codec/decode
   error — or `loadedmetadata` with `videoWidth === 0`/`videoHeight === 0`
   (HEVC may play audio without an `error` event), including a failure queued

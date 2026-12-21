@@ -45,8 +45,9 @@ def ensure_registered() -> None:
 def configure_default_profile() -> None:
     """Tune the shared ``QWebEngineProfile`` (memory / privacy).
 
-    Runs once, before the first page is created (both WebEngine importers call
-    :func:`ensure_registered` at import time).  The HTTP cache size comes from
+    Runs once, before the first page is created (the WebEngine importers call
+    :func:`ensure_registered` when they actually create a page).  The HTTP
+    cache size comes from
     ``performance.webengine_cache_mb``; cookies are kept in memory only.  A
     ``QWebEngineProfile`` needs a live ``QApplication``, so this is a no-op (and
     retried on the next call) when none exists yet.

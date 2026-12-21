@@ -57,6 +57,16 @@ from stanza_im.ui import url_schemes  # noqa: E402
 check("url_schemes exposes ensure_registered",
       callable(url_schemes.ensure_registered))
 
+# Importing the media viewer (used for images/audio too) must stay lazy: it
+# must not import QtWebEngine or create its default profile/zygote processes.
+import stanza_im.ui.media_viewer as media_viewer_mod  # noqa: E402
+
+check("importing media_viewer does not load QtWebEngine",
+      "PyQt6.QtWebEngineCore" not in sys.modules
+      and "PyQt6.QtWebEngineWidgets" not in sys.modules)
+check("media_viewer loads WebEngine lazily on video",
+      callable(getattr(media_viewer_mod, "_ensure_webengine", None)))
+
 # The attention plugin carries the namespace without importing the client.
 from stanza_im.plugins import attention  # noqa: E402
 

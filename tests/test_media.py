@@ -28,6 +28,8 @@ from stanza_im.ui.media_preview import MediaPreviewService, mode_allows
 from stanza_im.ui.media_meta import MediaMetadataService
 from stanza_im.core.storage import Config
 from stanza_im.core.client import message_media
+from stanza_im.ui.media_viewer import MediaViewer
+import stanza_im.ui.media_viewer as _mv_mod
 
 i18n_load("en")
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
@@ -39,6 +41,24 @@ def check(name, cond):
     print(("PASS" if cond else "FAIL") + ": " + name)
     if not cond:
         FAILURES.append(name)
+
+
+check("importing media_viewer does not import QtWebEngine",
+      "PyQt6.QtWebEngineCore" not in sys.modules
+      and "PyQt6.QtWebEngineWidgets" not in sys.modules)
+
+class _EarlyStubService:
+    def ensure_original_async(self, url, on_ready, on_error=None):
+        return
+
+_early_viewer = MediaViewer("https://h/p/photo.png", "image",
+                            _EarlyStubService())
+_early_viewer.close()
+_early_viewer.deleteLater()
+app.processEvents()
+check("opening an image viewer does not import QtWebEngine",
+      "PyQt6.QtWebEngineCore" not in sys.modules
+      and "PyQt6.QtWebEngineWidgets" not in sys.modules)
 
 
 def _png_bytes():
@@ -515,8 +535,6 @@ check("data: navigation allowed (setHtml page load)",
 check("reload retry guard present", "_LOAD_RETRY_LIMIT" in _src)
 
 # 13. media viewer render + geometry ------------------------------------------
-from stanza_im.ui.media_viewer import MediaViewer
-
 _mv_src = open(os.path.join(_root, "stanza_im", "ui", "media_viewer.py"),
                encoding="utf-8").read()
 check("viewer defers initial image fit",
@@ -569,21 +587,6 @@ check("viewer queues seeks until the media is seekable",
       and "apply_pending_seek" in _mv_src)
 check("viewer seeks on release and keyboard actions",
       "sliderReleased" in _mv_src and "actionTriggered" in _mv_src)
-
-# The scheme check must fire for the URL Chromium actually delivers.
-from stanza_im.ui import media_viewer as _mv_mod
-if _mv_mod._HAS_WEBENGINE:
-    _fired = []
-    _page = _mv_mod._VideoPage(None, lambda: _fired.append(1))
-    _allowed = _page.acceptNavigationRequest(
-        QtCore.QUrl("stanza:viewer-fs"), None, True)
-    check("viewer-fs navigation is denied and toggles fullscreen",
-          _allowed is False and _fired == [1])
-    _allowed2 = _page.acceptNavigationRequest(
-        QtCore.QUrl("stanza://viewer-fs"), None, True)
-    check("viewer-fs with an authority still denied",
-          _allowed2 is False and _fired == [1, 1])
-
 
 class _StubService:
     def ensure_original_async(self, url, on_ready, on_error=None):
@@ -724,6 +727,20 @@ _vbar.setRange(0, 0)
 check("drag does nothing when the image fits", v4._pannable() is False)
 check("press is not consumed when not pannable",
       v4.eventFilter(v4._label, _press) is False)
+
+# The scheme check must fire for the URL Chromium actually delivers.  It is
+# loaded only here, on the explicit video/WebEngine path.
+if _mv_mod._ensure_webengine():
+    _fired = []
+    _page = _mv_mod._VideoPage(None, lambda: _fired.append(1))
+    _allowed = _page.acceptNavigationRequest(
+        QtCore.QUrl("stanza:viewer-fs"), None, True)
+    check("viewer-fs navigation is denied and toggles fullscreen",
+          _allowed is False and _fired == [1])
+    _allowed2 = _page.acceptNavigationRequest(
+        QtCore.QUrl("stanza://viewer-fs"), None, True)
+    check("viewer-fs with an authority still denied",
+          _allowed2 is False and _fired == [1, 1])
 
 print("FAILURES:", FAILURES if FAILURES else "none")
 sys.exit(1 if FAILURES else 0)

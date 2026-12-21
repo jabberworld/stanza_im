@@ -2417,7 +2417,10 @@ grows, so the view scrolls back to the end when it was already there (the same
 `thumbnail_ready` is pushed into every open
 view via `ChatView.set_media_thumbnail` (in-place `src` swap, no document
 reset). Clicking the preview emits `stanza:view:` → `MediaViewer` (image fitted
-to the window; video in a WebEngine `<video>` window with native `controls`,
+to the window; image and audio viewers never import `QtWebEngine*` or create
+the default profile — WebEngine is loaded lazily by `_ensure_webengine` only
+when a video viewer actually needs the `<video>` page; video in a WebEngine
+`<video>` window with native `controls`,
 falling back to a downloaded local file played by Qt Multimedia
 `QMediaPlayer`/`QVideoWidget` when WebEngine rejects the codec (the viewer also
 treats `loadedmetadata` with `videoWidth === 0`/`videoHeight === 0` as an

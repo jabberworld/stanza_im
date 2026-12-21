@@ -2,8 +2,9 @@
 
 Images are shown from the on-disk original cache (downloaded on demand).
 Videos use an embedded HTML5 ``<video>`` inside a dedicated QWebEngineView
-window; ``F11`` toggles window fullscreen.  Audio uses Qt Multimedia when it
-is available.  Without QWebEngine videos fall back to a short notice.
+window when WebEngine is available; ``F11`` toggles window fullscreen.  Image
+and audio viewers never load WebEngine.  Audio (and videos without WebEngine)
+use Qt Multimedia when it is available.
 """
 from __future__ import annotations
 
@@ -13,18 +14,59 @@ import logging
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from stanza_im.i18n import tr
-from stanza_im.include.constants import find_icon
+from stanza_im.include.constants import find_icon, webengine_available
 from stanza_im.include.utils import format_duration
 
-try:
-    from PyQt6 import QtWebChannel
-    from PyQt6 import QtWebEngineCore
-    from PyQt6 import QtWebEngineWidgets
-    _HAS_WEBENGINE = True
-except ImportError:
-    _HAS_WEBENGINE = False
-
 logger = logging.getLogger(__name__)
+
+#: Lazily resolved ``(QtWebChannel, QtWebEngineCore, QtWebEngineWidgets)``.
+#: Image/audio viewers must never touch these modules: importing the WebEngine
+#: stack and creating the default profile starts Chromium zygote processes.
+_WEBENGINE_MODULES = None
+_VideoPage = None
+
+
+def _ensure_webengine():
+    """Import WebEngine and create the lazy video page class on first video."""
+    global _WEBENGINE_MODULES
+    if _WEBENGINE_MODULES is not None:
+        return _WEBENGINE_MODULES
+    if not webengine_available():
+        _WEBENGINE_MODULES = False
+        return False
+    try:
+        from PyQt6 import QtWebChannel
+        from PyQt6 import QtWebEngineCore
+        from PyQt6 import QtWebEngineWidgets
+    except Exception as exc:  # noqa: BLE001 - optional capability
+        logger.info("MediaViewer: QtWebEngine unavailable: %s", exc)
+        _WEBENGINE_MODULES = False
+        return False
+    from stanza_im.ui import url_schemes
+    url_schemes.ensure_registered()
+    if globals().get("_VideoPage") is None:
+        class _Page(QtWebEngineCore.QWebEnginePage):
+            """Video page that turns a ``stanza:viewer-fs`` navigation into a
+            fullscreen toggle (a fallback for the JS double-click handler)."""
+
+            def __init__(self, view, on_fullscreen, parent=None):
+                super().__init__(parent)
+                self._view = view
+                self._on_fullscreen = on_fullscreen
+
+            def acceptNavigationRequest(self, url, _type, is_main_frame):
+                # The scheme uses Qt's ``Path`` syntax, so ``path()`` may be
+                # empty for ``stanza://viewer-fs``; check the whole string.
+                text = url.toString()
+                if str(url.scheme()) == "stanza" and "viewer-fs" in text:
+                    self._on_fullscreen()
+                    return False
+                return super().acceptNavigationRequest(
+                    url, _type, is_main_frame)
+
+        globals()["_VideoPage"] = _Page
+    _WEBENGINE_MODULES = (QtWebChannel, QtWebEngineCore, QtWebEngineWidgets)
+    return _WEBENGINE_MODULES
 
 
 class _ImageScroll(QtWidgets.QScrollArea):
@@ -42,56 +84,34 @@ class _ImageScroll(QtWidgets.QScrollArea):
         super().wheelEvent(event)
 
 
-if _HAS_WEBENGINE:
-    from stanza_im.ui import url_schemes
-    url_schemes.ensure_registered()
+class _VideoBridge(QtCore.QObject):
+    """Bridge for the video page: fullscreen + the overlay action buttons."""
 
-    class _VideoBridge(QtCore.QObject):
-        """Bridge for the video page: fullscreen + the overlay action buttons."""
+    fullscreen_requested = QtCore.pyqtSignal()
+    save_requested = QtCore.pyqtSignal()
+    copy_requested = QtCore.pyqtSignal()
+    share_requested = QtCore.pyqtSignal()
+    load_failed = QtCore.pyqtSignal()
 
-        fullscreen_requested = QtCore.pyqtSignal()
-        save_requested = QtCore.pyqtSignal()
-        copy_requested = QtCore.pyqtSignal()
-        share_requested = QtCore.pyqtSignal()
-        load_failed = QtCore.pyqtSignal()
+    @QtCore.pyqtSlot()
+    def toggle_fullscreen(self):
+        self.fullscreen_requested.emit()
 
-        @QtCore.pyqtSlot()
-        def toggle_fullscreen(self):
-            self.fullscreen_requested.emit()
+    @QtCore.pyqtSlot()
+    def save(self):
+        self.save_requested.emit()
 
-        @QtCore.pyqtSlot()
-        def save(self):
-            self.save_requested.emit()
+    @QtCore.pyqtSlot()
+    def copy(self):
+        self.copy_requested.emit()
 
-        @QtCore.pyqtSlot()
-        def copy(self):
-            self.copy_requested.emit()
+    @QtCore.pyqtSlot()
+    def share(self):
+        self.share_requested.emit()
 
-        @QtCore.pyqtSlot()
-        def share(self):
-            self.share_requested.emit()
-
-        @QtCore.pyqtSlot()
-        def fail(self):
-            self.load_failed.emit()
-
-    class _VideoPage(QtWebEngineCore.QWebEnginePage):
-        """Video page that turns a ``stanza:viewer-fs`` navigation into a
-        fullscreen toggle (a fallback for the JS double-click handler)."""
-
-        def __init__(self, view, on_fullscreen, parent=None):
-            super().__init__(parent)
-            self._view = view
-            self._on_fullscreen = on_fullscreen
-
-        def acceptNavigationRequest(self, url, _type, is_main_frame):
-            # The scheme uses Qt's ``Path`` syntax, so ``path()`` may be empty
-            # for ``stanza://viewer-fs``; check the whole string instead.
-            text = url.toString()
-            if str(url.scheme()) == "stanza" and "viewer-fs" in text:
-                self._on_fullscreen()
-                return False
-            return super().acceptNavigationRequest(url, _type, is_main_frame)
+    @QtCore.pyqtSlot()
+    def fail(self):
+        self.load_failed.emit()
 
 
 class MediaViewer(QtWidgets.QMainWindow):
@@ -366,13 +386,10 @@ class MediaViewer(QtWidgets.QMainWindow):
     # ── Video ─────────────────────────────────────────────────────
 
     def _build_video(self) -> None:
-        if not _HAS_WEBENGINE:
+        if not _ensure_webengine():
             if self._try_multimedia_video():
                 return
-            label = QtWidgets.QLabel(tr("media_viewer_unsupported"))
-            label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-            label.setWordWrap(True)
-            self.setCentralWidget(label)
+            self._render_video_unsupported()
             return
         if self._url.startswith("aesgcm://"):
             # Encrypted media must be decrypted to a local file first (the
@@ -657,8 +674,16 @@ class MediaViewer(QtWidgets.QMainWindow):
                 + base64.b64encode(data).decode("ascii"))
 
     def _render_video(self, src: str) -> None:
+        mods = _ensure_webengine()
+        if not mods:
+            if self._try_multimedia_video():
+                return
+            self._render_video_unsupported()
+            return
+        QtWebChannel, _QtWebEngineCore, QtWebEngineWidgets = mods
+        page_cls = globals()["_VideoPage"]
         view = QtWebEngineWidgets.QWebEngineView(self)
-        view.setPage(_VideoPage(view, self._toggle_fullscreen, parent=view))
+        view.setPage(page_cls(view, self._toggle_fullscreen, parent=view))
         # The double-click asks Python for fullscreen through the WebChannel
         # (reliable); ``stanza:viewer-fs`` navigation stays a harmless fallback.
         bridge = _VideoBridge(self)
