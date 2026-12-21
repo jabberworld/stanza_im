@@ -1869,6 +1869,38 @@ for cycle in range(6):
     app.processEvents()
 check("repeated QML shutdown/delete cycles survive", True)
 
+# A minimized top-level window must stop visible polling and seen reports
+# immediately, and resume them once restored.
+min_view = QmlChatView(ChatThemeFactory())
+min_view.resize(360, 240)
+min_view.show()
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+check("a shown QML view polls visible refs",
+      min_view._poll_active() is True
+      and min_view.reports_seen_allowed() is True
+      and min_view.rootObject().property("viewActive") is True)
+min_view.showMinimized()
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+check("a minimized QML view stops polling and seen reports",
+      min_view._poll_active() is False
+      and min_view.reports_seen_allowed() is False
+      and min_view.rootObject().property("viewActive") is False)
+min_view.showNormal()
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+check("a restored QML view resumes polling and seen reports",
+      min_view._poll_active() is True
+      and min_view.reports_seen_allowed() is True
+      and min_view.rootObject().property("viewActive") is True)
+min_view.shutdown()
+min_view.deleteLater()
+app.processEvents()
+
 print()
 if FAILURES:
     print("FAILURES:", FAILURES)

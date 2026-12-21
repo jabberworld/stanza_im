@@ -1946,21 +1946,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return self.isVisible()
         return self._chat_window.isVisible()
 
-    def _chat_area_active(self) -> bool:
-        """Whether the chat surface is the active window."""
-        if self._unified:
-            return self.isActiveWindow()
-        return self._chat_window.isActiveWindow()
-
-    def _chat_area_available(self) -> bool:
-        """Whether the chat surface is on screen and not minimized.
-
-        ``isVisible()`` stays true for a minimized window, so a message that
-        arrived in the current tab was mistaken for a read one and neither
-        the badge nor the title counter moved.  This is deliberately not
-        ``isActiveWindow()``: a merely unfocused window keeps the existing
-        display behaviour.
-        """
+    def _chat_area_on_screen(self) -> bool:
+        """Whether the chat surface is visible and not minimized/hidden."""
         if not self._chat_area_visible():
             return False
         target = (self if self.__dict__.get("_unified", False)
@@ -1968,9 +1955,47 @@ class MainWindow(QtWidgets.QMainWindow):
         if target is None:
             return True
         try:
-            return not target.isMinimized()
+            if target.isMinimized():
+                return False
         except (AttributeError, RuntimeError):
-            return True
+            pass
+        try:
+            handle = target.windowHandle()
+            if handle is not None and handle.visibility() == (
+                    QtGui.QWindow.Visibility.Minimized):
+                return False
+        except (AttributeError, RuntimeError):
+            pass
+        return True
+
+    def _chat_area_active(self) -> bool:
+        """Whether the chat surface is the active, on-screen window."""
+        if not self._chat_area_on_screen():
+            return False
+        if self._unified:
+            return self.isActiveWindow()
+        return self._chat_window.isActiveWindow()
+
+    def _chat_area_requires_focus(self) -> bool:
+        """Whether visible-unfocused chats must not count messages as read."""
+        config = self.__dict__.get("_config")
+        chat_cfg = getattr(config, "chat", None) if config is not None else None
+        if chat_cfg is None:
+            return False
+        return not bool(getattr(chat_cfg, "unfocused_counts_as_read", True))
+
+    def _chat_area_available(self) -> bool:
+        """Whether the chat surface may mark messages as seen/read.
+
+        A minimized or hidden window is never available.  A visible but
+        merely unfocused window keeps the existing display behaviour unless
+        ``chat.unfocused_counts_as_read`` is disabled.
+        """
+        if not self._chat_area_on_screen():
+            return False
+        if self._chat_area_requires_focus():
+            return self._chat_area_active()
+        return True
 
     def _raise_chat_area(self) -> None:
         """Bring the chat surface to the front (main or chat window)."""
@@ -9424,6 +9449,17 @@ class MainWindow(QtWidgets.QMainWindow):
         """The chat DOM/scroll state is settled; reconcile what is visible."""
         if not jid:
             return
+        if not self._chat_area_available():
+            logger.debug("UNREAD[seen] jid=%s ignored (chat not available)", jid)
+            return
+        try:
+            current = self._chat_window.current_jid()
+        except (AttributeError, RuntimeError):
+            current = jid
+        if current != jid:
+            logger.debug("UNREAD[seen] jid=%s ignored (not current: %s)",
+                         jid, current)
+            return
         if self.__dict__.get("_reaction_pending"):
             self._clear_visible_reactions(jid)
         QtCore.QTimer.singleShot(
@@ -9439,6 +9475,8 @@ class MainWindow(QtWidgets.QMainWindow):
         counters.
         """
         if not jid or not self._chat_area_active():
+            return
+        if not self._chat_area_available():
             return
         if self._chat_window.current_jid() != jid:
             return
@@ -9566,6 +9604,17 @@ class MainWindow(QtWidgets.QMainWindow):
         publishes immediately through :meth:`_on_chat_reached_bottom`.
         """
         if not jid:
+            return
+        if not self._chat_area_available():
+            logger.debug("UNREAD[seen] jid=%s ignored (chat not available)", jid)
+            return
+        try:
+            current = self._chat_window.current_jid()
+        except (AttributeError, RuntimeError):
+            current = jid
+        if current != jid:
+            logger.debug("UNREAD[seen] jid=%s ignored (not current: %s)",
+                         jid, current)
             return
         if self.__dict__.get("_reaction_pending"):
             self._clear_visible_reactions(jid)
@@ -10383,7 +10432,7 @@ class MainWindow(QtWidgets.QMainWindow):
         chat = self._chat_window.get_chat(key)
         if chat is None:
             return
-        if not (self._chat_area_visible()
+        if not (self._chat_area_available()
                 and self._chat_window.current_jid() == key):
             # Keep the completed tail for the next focus instead of reloading
             # a hidden tab now.
@@ -14486,11 +14535,13 @@ class MainWindow(QtWidgets.QMainWindow):
                               QtCore.QEvent.Type.WindowActivate,
                               QtCore.QEvent.Type.WindowDeactivate):
             self._update_csi()
-            self._request_active_chat_anchor()
-            if (event.type() == QtCore.QEvent.Type.WindowActivate
-                    or (event.type() == QtCore.QEvent.Type.ApplicationStateChange
-                        and QtWidgets.QApplication.applicationState()
-                        == QtCore.Qt.ApplicationState.ApplicationActive)):
+            activating = (
+                event.type() == QtCore.QEvent.Type.WindowActivate
+                or (event.type() == QtCore.QEvent.Type.ApplicationStateChange
+                    and QtWidgets.QApplication.applicationState()
+                    == QtCore.Qt.ApplicationState.ApplicationActive))
+            self._request_active_chat_anchor(activate=activating)
+            if activating:
                 self._refresh_private_pep_state()
         # Ctrl+wheel over the menu bar or a tab bar resizes that font (the same
         # gesture as the roster / chat / MUC widgets).
@@ -14499,17 +14550,39 @@ class MainWindow(QtWidgets.QMainWindow):
             return True
         return super().eventFilter(obj, event)
 
-    def _request_active_chat_anchor(self) -> None:
-        """Refresh the active chat's unread anchor after a focus change."""
+    def _request_active_chat_anchor(self, activate: bool = False) -> None:
+        """Refresh the active chat's unread anchor after a focus change.
+
+        Deferred by one event-loop turn so a minimize/hide has already updated
+        the window state before the check runs.
+        """
+        QtCore.QTimer.singleShot(
+            0, lambda: self._deferred_active_chat_anchor(activate))
+
+    def _deferred_active_chat_anchor(self, activate: bool = False) -> None:
         window = getattr(self, "_chat_window", None)
         if window is None:
             return
+        if not self._chat_area_on_screen():
+            return
         jid = window.current_jid()
         chat = window.get_chat(jid) if jid else None
-        if chat is not None:
-            updater = getattr(chat, "request_anchor_update", None)
-            if callable(updater):
-                updater()
+        if chat is None:
+            return
+        if activate and self._chat_area_active() \
+                and self._chat_area_available():
+            refresh = getattr(chat, "refresh_visible_state", None)
+            if callable(refresh):
+                refresh()
+            else:
+                self._apply_visible_unread(jid)
+            if self._chat_at_bottom(jid):
+                self._on_chat_reached_bottom(jid)
+        if not self._chat_area_available():
+            return
+        updater = getattr(chat, "request_anchor_update", None)
+        if callable(updater):
+            updater()
 
     def _handle_widget_font_wheel(self, obj, event) -> bool:
         """Handle a Ctrl+wheel font zoom over a menu bar / tab bar."""

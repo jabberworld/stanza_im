@@ -819,11 +819,15 @@ Rectangle {
     }
 
     function sendVisibleRefs() {
+        if (!root.visible || !root.viewActive)
+            return
         visibleTimer.restart()
     }
 
     function sendVisibleRefsNow() {
         visibleTimer.stop()
+        if (!root.visible || !root.viewActive)
+            return
         var refs = _collectVisibleRefs()
         var encoded = JSON.stringify(refs)
         if (encoded !== root._lastVisibleJson || root.anchorRestorePending) {

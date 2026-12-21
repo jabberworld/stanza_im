@@ -6406,12 +6406,27 @@ class ChatWidget(QtWidgets.QWidget):
         except (AttributeError, RuntimeError):
             pass
 
+    def _reports_seen_allowed(self) -> bool:
+        """Whether the view is allowed to advance the seen/read point."""
+        checker = getattr(self._view, "reports_seen_allowed", None)
+        if callable(checker):
+            try:
+                return bool(checker())
+            except (AttributeError, RuntimeError):
+                return False
+        return True
+
     def _on_view_bottom(self) -> None:
+        if not self._reports_seen_allowed():
+            return
         self._user_scrolled_up = False
         self._bottom_user_requested = True
 
     def _on_last_seen(self, ref: str = "", ts: str = "", sid: str = "",
                       force: bool = False):
+        if not self._reports_seen_allowed():
+            logger.debug("SEEN[widget] ignored (window minimized/hidden)")
+            return
         try:
             ref, ts, sid = str(ref or ""), str(ts or ""), str(sid or "")
             consumer = getattr(self._view, "consume_anchor_move", None)

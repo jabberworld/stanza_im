@@ -140,6 +140,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._preserve_seq = 0
         self._shutting_down = False
         self._scene_bound = True
+        self._watched_window = None
         self._mention_count = 0
         self._reaction_count = 0
         self.highlight_nick = ""
@@ -174,7 +175,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             raise RuntimeError("QML chat view failed to load: %s" % _QML_FILE)
         self._apply_theme()
         self._apply_view_options()
-        self._root.setProperty("viewActive", bool(self.isVisible()))
+        self._watch_window()
+        self._sync_poll_active()
         logger.debug(
             "QML[view] created root=%r platform=%s quick=%s rhi=%s",
             self._root, os.environ.get("QT_QPA_PLATFORM", ""),
@@ -186,6 +188,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def bind_scene(self) -> None:
         """Mark this shared scene as owned by the active tab."""
         self._scene_bound = True
+        self._watch_window()
+        self._sync_poll_active()
 
     def unbind_scene(self) -> None:
         """Drop transient state so a moved scene cannot feed the next tab.
@@ -217,22 +221,128 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._unseen_target = ""
         self._unseen_anchor = ""
         self._sliding_window = False
+        self._set_view_active(False)
         logger.debug("QML[unbind] rows=%d", self._model.rowCount())
+
+    def _watch_window(self) -> None:
+        """Observe the top-level window for minimize/show/hide changes."""
+        try:
+            window = self.window()
+        except (AttributeError, RuntimeError):
+            window = None
+        if window is self._watched_window:
+            return
+        old = self._watched_window
+        if old is not None:
+            try:
+                old.removeEventFilter(self)
+            except (AttributeError, RuntimeError):
+                pass
+        self._watched_window = window
+        if window is not None:
+            try:
+                window.installEventFilter(self)
+            except (AttributeError, RuntimeError):
+                pass
+
+    def _window_is_minimized(self) -> bool:
+        self._watch_window()
+        window = self._watched_window
+        if window is None:
+            return False
+        try:
+            if window.isMinimized():
+                return True
+        except (AttributeError, RuntimeError):
+            pass
+        try:
+            handle = window.windowHandle()
+            if handle is not None and handle.visibility() == (
+                    QtGui.QWindow.Visibility.Minimized):
+                return True
+        except (AttributeError, RuntimeError):
+            pass
+        return False
+
+    def _poll_active(self) -> bool:
+        """Whether visible polling may run for this view."""
+        if self._shutting_down or not self._scene_bound:
+            return False
+        try:
+            if not self.isVisible():
+                return False
+        except RuntimeError:
+            return False
+        if self._window_is_minimized():
+            return False
+        window = self._watched_window
+        if window is not None:
+            try:
+                if not window.isVisible():
+                    return False
+            except (AttributeError, RuntimeError):
+                pass
+        return True
+
+    def reports_seen_allowed(self) -> bool:
+        """Whether this view may advance seen/bottom state right now."""
+        if self._shutting_down or not self._scene_bound:
+            return False
+        return not self._window_is_minimized()
+
+    def _set_view_active(self, active: bool) -> None:
+        root = getattr(self, "_root", None)
+        if root is None:
+            return
+        try:
+            root.setProperty("viewActive", bool(active))
+        except RuntimeError:
+            pass
+
+    def _sync_poll_active(self) -> None:
+        if self._shutting_down:
+            self._set_view_active(False)
+            return
+        self._watch_window()
+        active = self._poll_active()
+        self._set_view_active(active)
+        if active:
+            QtCore.QTimer.singleShot(0, self._send_visible_refs_if_active)
+
+    def _send_visible_refs_if_active(self) -> None:
+        if self._poll_active():
+            self._call("sendVisibleRefsNow")
+
+    def event(self, event) -> bool:
+        if event.type() in (
+                QtCore.QEvent.Type.ParentChange,
+                QtCore.QEvent.Type.Show,
+                QtCore.QEvent.Type.Hide,
+                QtCore.QEvent.Type.WindowStateChange,
+                QtCore.QEvent.Type.WindowActivate,
+                QtCore.QEvent.Type.WindowDeactivate):
+            QtCore.QTimer.singleShot(0, self._sync_poll_active)
+        return super().event(event)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self._watched_window and event.type() in (
+                QtCore.QEvent.Type.WindowStateChange,
+                QtCore.QEvent.Type.Show,
+                QtCore.QEvent.Type.Hide,
+                QtCore.QEvent.Type.WindowActivate,
+                QtCore.QEvent.Type.WindowDeactivate):
+            QtCore.QTimer.singleShot(0, self._sync_poll_active)
+        return super().eventFilter(obj, event)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        root = getattr(self, "_root", None)
-        if root is not None:
-            root.setProperty("viewActive", True)
-            QtCore.QTimer.singleShot(
-                0, lambda: self._call("sendVisibleRefsNow"))
+        self._watch_window()
+        self._sync_poll_active()
         self._arm_frame_probe()
 
     def hideEvent(self, event) -> None:
-        root = getattr(self, "_root", None)
-        if root is not None:
-            root.setProperty("viewActive", False)
         super().hideEvent(event)
+        self._sync_poll_active()
 
     def _connect_bridge(self) -> None:
         b = self._bridge
@@ -954,14 +1064,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return self._apply_window(new_start, new_end, anchor)
 
     def _on_near_top_bridge(self) -> None:
-        if not self._scene_bound:
+        if not self._scene_bound or not self.reports_seen_allowed():
             return
         if self._slide_window(-1):
             return
         self.near_top.emit()
 
     def _on_bottom_reached_bridge(self) -> None:
-        if not self._scene_bound:
+        if not self._scene_bound or not self.reports_seen_allowed():
             return
         if self._slide_window(1):
             return
@@ -1414,11 +1524,13 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         return list(self._visible_refs)
 
     def refresh_visible_refs(self) -> None:
+        if not self.reports_seen_allowed():
+            return
         self._call("sendVisibleRefsNow")
         self._bridge.viewportSettled.emit()
 
     def request_anchor_update(self) -> None:
-        if not self.is_scrolled_up():
+        if not self.reports_seen_allowed() or not self.is_scrolled_up():
             return
         self._on_scroll_state(0.0, 0.0, 0.0)
 
@@ -1497,7 +1609,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def _on_scroll_state(self, content_y: float, content_height: float,
                          view_height: float) -> None:
-        if self._shutting_down or not self._scene_bound:
+        if (self._shutting_down or not self._scene_bound
+                or not self.reports_seen_allowed()):
             return
         if self._scroll_suspended or self._anchor_restore_pending:
             logger.debug(
@@ -1531,7 +1644,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             pass
 
     def _on_visible_refs(self, refs_json: str) -> None:
-        if self._shutting_down or not self._scene_bound:
+        if (self._shutting_down or not self._scene_bound
+                or not self.reports_seen_allowed()):
             return
         try:
             values = json.loads(refs_json)
@@ -1905,6 +2019,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         except (RuntimeError, TypeError):
             pass
         self._shutting_down = True
+        self._set_view_active(False)
+        self._watch_window()
+        if self._watched_window is not None:
+            try:
+                self._watched_window.removeEventFilter(self)
+            except (AttributeError, RuntimeError):
+                pass
+            self._watched_window = None
         self._bottom_emit_pending = False
         self._frame_probe_armed = False
         self._preserve_pending = False

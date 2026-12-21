@@ -82,6 +82,9 @@ for prefix in ("file_proxy", "stun_turn"):
     check("%s selector/manual field align" % prefix,
           mode.x() == manual.x() and mode.width() == manual.width()
           == PROXY_FIELD_WIDTH)
+check("unfocused visible chats count as read by default",
+      "unfocused_counts_as_read" in dlg._controls
+      and dlg._controls["unfocused_counts_as_read"].isChecked())
 dlg.close()
 
 if FAILURES:

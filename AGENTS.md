@@ -1804,8 +1804,14 @@ non-negative value, so prepends cannot leave the view above the scroll range. Th
 so the last-message frame paints before the MainWindow read-state/digest/tray/
 MDS work; `_reset_unread` returns early when the counters are already zero and
 the read anchor is unchanged. A 250 ms `visiblePoll` timer sends the visible refs while
-the QML view is shown, so a missed `onContentYChanged` (programmatic/pinning)
-cannot stop last-seen updates. A boundary re-render without an anchor restore
+the QML view is shown and not minimized: `QmlChatView._watch_window`/
+`_sync_poll_active` mirror the top-level window's show/hide/minimize state into
+the QML `viewActive` property (`eventFilter` handles `WindowStateChange`/
+`Show`/`Hide`/activation), `sendVisibleRefsNow` checks `root.visible &&
+root.viewActive`, Python report handlers check `reports_seen_allowed()`, and
+restoring the window re-arms polling; a missed `onContentYChanged`
+(programmatic/pinning) cannot stop last-seen updates and a minimized window
+cannot advance the seen point. A boundary re-render without an anchor restore
 restores the scroll fraction and resumes scroll reports after 80 ms; an anchor
 render keeps the reports suspended until the anchor watchdog/scroll confirms it.
 `QmlChatView.prepare_anchor_restore()` arms the anchor watchdog, and a missing
@@ -2119,10 +2125,22 @@ paints it `#cc0000` for a 1:1/private chat with unread (a conference only when a
 message mentions us), while the title shows `[<sum over the open tabs>] <active
 chat name>` (in `unified` mode through the `window_title_changed` signal, since
 the title belongs to the main window); `appearance.show_unread_in_tabs` (default
-on, Preferences → Appearance → «Разное») turns it off. A minimized chat
-surface (`_chat_area_available`: not `isVisible()` alone) is not treated as
-read: a message in the current tab still bumps the counter, the tab/title and
-the tray, and plays the sound/OSD.
+on, Preferences → Appearance → «Разное») turns it off. `_chat_area_on_screen()`
+requires both `isVisible()` and a non-minimized window (`isMinimized()` and the
+`QWindow` visibility), so a minimized or hidden chat surface
+(`_chat_area_available`) is never treated as read: a message in the current tab
+still bumps the counter, the tab/title and the tray, and plays the sound/OSD.
+Seen/bottom reports (`MainWindow._on_chat_last_seen`,
+`_on_chat_reached_bottom`, `_on_viewport_settled`,
+`_reload_chat_after_sync`) check `_chat_area_available`, and
+`ChatWidget._on_last_seen`/`_on_view_bottom` ask the view's
+`reports_seen_allowed()`, so a queued QML report cannot advance `seen_ts` from
+a minimized window. `chat.unfocused_counts_as_read` (default on, Preferences →
+Chat → «Общие») keeps the existing behaviour for a merely unfocused **visible**
+window; when off, `_chat_area_available()` also requires
+`_chat_area_active()` (`isActiveWindow()`). Returning to an active chat
+reconciles the visible viewport and, when the view is at the bottom, marks it
+read (`_deferred_active_chat_anchor`).
 `_recount_unread` recomputes the
 aggregates and owns the tray-blink state, so every path that clears/shrinks a
 count (restored counters blink the tray again after a re-login,

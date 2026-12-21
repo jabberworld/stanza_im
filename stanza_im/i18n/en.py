@@ -1261,6 +1261,8 @@ STRINGS = {
     "prefs_conferences": "Conferences",
     "prefs_send_ctrl_enter": "Send messages with Ctrl+Enter",
     "prefs_message_displayed_sync": "Synchronize displayed messages across devices",
+    "prefs_unfocused_counts_as_read": "Count messages in an unfocused visible chat window as read",
+    "prefs_unfocused_counts_as_read_tip": "When off, messages count as read only while the chat window is active (focused). A minimized or hidden window never marks messages as read.",
     "prefs_allow_incoming_edits": "Allow the contact to edit messages (XEP-0308)",
     "prefs_allow_incoming_deletions": "Allow the contact to delete messages (XEP-0424)",
     "prefs_confirm_retraction": "Confirm before deleting a message",

@@ -1661,6 +1661,11 @@ class PreferencesDialog(QtWidgets.QDialog):
             ], fixed_width=False))
         general_form.addRow(self._check("message_displayed_sync",
                                         tr("prefs_message_displayed_sync")))
+        unfocused = self._check("unfocused_counts_as_read",
+                                tr("prefs_unfocused_counts_as_read"))
+        general_form.addRow(self._row(
+            unfocused, self._info_label(tr("prefs_unfocused_counts_as_read_tip")),
+            trailing_stretch=True))
         mds_throttle_spin = self._spin("mds_displayed_throttle", 1, 30)
         mds_throttle_spin.setSuffix(" с")
         general_form.addRow(tr("chat_mds_displayed_throttle"), mds_throttle_spin)
@@ -2324,6 +2329,8 @@ class PreferencesDialog(QtWidgets.QDialog):
             "whiteboard_image_upload": getattr(
                 chat, "whiteboard_image_upload", "auto"),
             "message_displayed_sync": chat.message_displayed_sync,
+            "unfocused_counts_as_read": bool(getattr(
+                chat, "unfocused_counts_as_read", True)),
             "mds_displayed_throttle": chat.mds_displayed_throttle,
             "allow_incoming_edits": chat.allow_incoming_edits,
             "allow_incoming_deletions": getattr(
@@ -2585,6 +2592,7 @@ class PreferencesDialog(QtWidgets.QDialog):
                     "muc_show_status", "muc_show_status_text",
                     "muc_auto_nick", "muc_confirm_leave",
                     "muc_minimize_startup", "message_displayed_sync",
+                    "unfocused_counts_as_read",
                     "allow_incoming_edits", "allow_incoming_deletions",
                     "allow_moderation",
                     "confirm_retraction", "idle_unload_minutes",

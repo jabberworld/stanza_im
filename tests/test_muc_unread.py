@@ -417,6 +417,8 @@ check("dropping a contact moves it to the target group",
 
 # 6b. the seen point never moves backwards (no repeated subtraction) ------------
 win = make_window(chats=("bob@example.com",))
+win._chat_area_available = lambda: True
+win._chat_window.current = "bob@example.com"
 win._unread_chats["bob@example.com"] = unread_state.blank()
 win._unread_chats["bob@example.com"]["unread"] = 50
 win._unread_chats["bob@example.com"]["read_ts"] = "2026-10-01T00:00:00Z"
@@ -448,6 +450,8 @@ check("moving further forward subtracts only the new messages",
 
 # 6c. mentions tick down with the same monotonic rule --------------------------
 win = make_window(chats=("bob@example.com",))
+win._chat_area_available = lambda: True
+win._chat_window.current = "bob@example.com"
 win._unread_chats["bob@example.com"] = unread_state.blank()
 win._unread_chats["bob@example.com"]["unread"] = 50
 win._unread_chats["bob@example.com"]["mentions"] = 4
@@ -611,6 +615,7 @@ win._bump_unread("bob@example.com")
 chat = win._chat_window.get_chat("bob@example.com")
 win._chat_window.current = "bob@example.com"
 win._chat_area_active = lambda: False
+win._chat_area_available = lambda: True
 win._on_chat_reached_bottom("bob@example.com")
 check("a background tab reaching the bottom stays unread",
       win._read_state("bob@example.com")["unread"] == 1

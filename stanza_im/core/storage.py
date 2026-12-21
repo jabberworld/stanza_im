@@ -83,6 +83,7 @@ class Config:
                  "transport_invite_display": "events",
                  "message_displayed_sync": True,
                  "mds_displayed_throttle": 3,
+                 "unfocused_counts_as_read": True,
                  "allow_incoming_edits": True,
                  "allow_incoming_deletions": True,
                  "allow_moderation": True,

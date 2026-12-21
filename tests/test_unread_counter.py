@@ -64,6 +64,7 @@ def _widget(refs=None) -> ChatWidget:
     widget._seen_ref = ""
     widget._seen_ts = ""
     widget._seen_sid = ""
+    widget._anchor_bottom_snap = False
     widget._history = [_entry(i) for i in range(70)]
     # The same 70 rows are also present as live entries (the bug: history and
     # live copies were both counted by count_seen_since).
@@ -197,12 +198,16 @@ class _FakeChatWindow:
     def get_chat(self, _jid):
         return _FakeChat()
 
+    def current_jid(self):
+        return "room@example"
+
 
 main = MainWindow.__new__(MainWindow)
 main._unread_chats = {"room@example": {
     "unread": 70, "mentions": 0, "read_ts": "2026-10-02T09:59:59Z",
     "seen_ts": ""}}
 main._chat_window = _FakeChatWindow()
+main._chat_area_available = lambda: True
 main._mds_pending_sid = ""
 main._mds_pending_jid = ""
 main._mds_throttle_ms = 3000
