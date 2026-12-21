@@ -1979,6 +1979,18 @@ emits `muc_send_forbidden`; the chat then shows a one-line prompt
 `<a href="stanza:voice">` link that fires the same `voice_requested` as the
 button.
 
+Room subject changes use XEP-0045 §8.2: `JabberClient.set_muc_subject`
+addresses the bare room JID with `type="groupchat"` and the default plus
+`xml:lang` subject variants; it does not change local subject state until the
+server confirms the broadcast. Incoming subject-only messages (an empty
+`<subject/>` means cleared) update `_muc_subjects`/`gi.subject` and emit
+`muc_subject_changed(room, subjects, actor, changed)`. The actor is the `from`
+resource or an occupant-id match; a real change after the join grace adds a
+chat status line «Пользователь {nick} изменил тему на «{subject}»» (or
+«очистил тему» / a generic variant when unknown). Rejected subject changes
+surface `muc_subject_failed` as «Не удалось изменить тему…» instead of the
+no-voice prompt.
+
 The MUC toolbar's vCard button opens the room's own vCard
 (`MainWindow._show_muc_room_info` → `_show_profile(room)`). `VCardInfoDialog`
 shows an Edit button for room cards, enabled for owners/admins

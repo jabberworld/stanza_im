@@ -3425,18 +3425,65 @@ class MainWindow(QtWidgets.QMainWindow):
             muc_info.update(room, name=name)
             self._apply_muc_name(room)
 
-    def _on_muc_subject_changed(self, room: str, subjects):
+    @staticmethod
+    def _muc_subject_text(subjects) -> str:
+        """The preferred default topic text from ``(lang, text)`` variants."""
+        default = next(
+            (str(text or "") for lang, text in (subjects or [])
+             if not lang and str(text or "").strip()), "")
+        if not default:
+            default = next(
+                (str(text or "") for _lang, text in (subjects or [])
+                 if str(text or "").strip()), "")
+        return default.strip()
+
+    def _on_muc_subject_changed(self, room: str, subjects,
+                                actor: str = "", changed: bool = False):
+        default = self._muc_subject_text(subjects)
         if self._client:
             gi = self._client.groupchats.get(room)
             if gi:
-                default = next((t for lang, t in subjects if not lang), "")
-                if not default:
-                    default = subjects[0][1] if subjects else ""
-                if default:
-                    gi.subject = default
+                gi.subject = default
         chat = self._chat_window.get_chat(room)
-        if chat:
-            chat.set_subject(subjects)
+        if not chat:
+            return
+        chat.set_subject(subjects)
+        if not changed:
+            return
+        # Suppress join-time initial subject announcements as "X changed
+        # topic"; a real change after the grace window is shown in the chat.
+        if (room not in self._muc_joined
+                or time.monotonic()
+                - self._muc_join_grace.get(room, 0.0) < _MUC_JOIN_GRACE_S):
+            return
+        from stanza_im.include.utils import escape_html
+        actor_text = escape_html(str(actor or "").strip()).replace("\n", " ")
+        if default:
+            subject_html = escape_html(default).replace("\n", "<br>")
+            if actor_text:
+                text = tr("muc_subject_changed", nick=actor_text,
+                          subject=subject_html)
+            else:
+                text = tr("muc_subject_changed_unknown",
+                          subject=subject_html)
+        elif actor_text:
+            text = tr("muc_subject_cleared", nick=actor_text)
+        else:
+            text = tr("muc_subject_cleared_unknown")
+        chat.add_status(text, time.strftime("%H:%M:%S"))
+
+    def _on_muc_subject_failed(self, room: str, condition: str = "",
+                               text: str = "") -> None:
+        reason = str(text or condition or "").strip() or tr("muc_subject_failed")
+        logger.info("MUC subject change failed for %s: %s (%s)",
+                    room, condition, text)
+        chat = self._chat_window.get_chat(room)
+        if not chat:
+            return
+        from stanza_im.include.utils import escape_html
+        reason_html = escape_html(reason).replace("\n", " ")
+        chat.add_status(tr("muc_subject_change_failed", error=reason_html),
+                        time.strftime("%H:%M:%S"))
 
     def _schedule_muc_nick_retry(self, room: str) -> bool:
         """Re-join a busy nick with more underscores; False when exhausted."""
@@ -5059,6 +5106,7 @@ class MainWindow(QtWidgets.QMainWindow):
         c.on("chat_marker_displayed", self._on_chat_marker_displayed)
         c.on("muc_joined", self._on_muc_joined)
         c.on("muc_subject_changed", self._on_muc_subject_changed)
+        c.on("muc_subject_failed", self._on_muc_subject_failed)
         c.on("muc_info_received", self._on_muc_info_received)
         c.on("muc_voice_requested", self._on_muc_voice_request)
         c.on("voice_request_failed", self._on_voice_request_failed)

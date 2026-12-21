@@ -929,9 +929,11 @@ def _message_subjects(stanza) -> list[tuple[str, str]]:
         tag = el.tag
         if not isinstance(tag, str):
             continue
-        if tag.rsplit("}", 1)[-1] != "subject" or el.text is None:
+        if tag.rsplit("}", 1)[-1] != "subject":
             continue
-        items.append((el.get(_XML_LANG, "") or "", str(el.text)))
+        # Keep an empty <subject/> too: it is how a cleared room topic is
+        # announced.
+        items.append((el.get(_XML_LANG, "") or "", str(el.text or "")))
     return items
 
 
@@ -1906,6 +1908,11 @@ class JabberClient:
                     text = (child.text or "").strip()
             elif not condition:
                 condition = tag
+        if _message_subjects(msg):
+            logger.info("MUC subject change rejected in %s: %s (%s)",
+                        from_room, text, condition or "error")
+            self.emit("muc_subject_failed", from_room, condition, text)
+            return
         if condition != "forbidden":
             return
         logger.info("MUC %s rejected a message (forbidden): %s",
@@ -3520,7 +3527,7 @@ class JabberClient:
         self.emit("muc_joined", room, subject or gi.subject, occupants, created)
         subjects = self._muc_subjects.get(
             room, [("", subject or gi.subject)])
-        self.emit("muc_subject_changed", room, list(subjects))
+        self.emit("muc_subject_changed", room, list(subjects), "", False)
 
     def get_muc_info(self, room: str, force: bool = False) -> None:
         """Publish a cached room name/features, refreshing only when stale.
@@ -5352,25 +5359,27 @@ class JabberClient:
 
         *langs* is an optional list of ``(lang_code, text)`` variants sent as
         extra ``<subject xml:lang="...">`` elements per RFC 6121; the default
-        subject goes to the primary ``<subject>`` element.
+        subject goes to the primary ``<subject>`` element.  XEP-0045 §8.2
+        addresses the change to the bare room JID as a ``groupchat`` message
+        (``room/nick`` is a private message and is rejected by the server).
+        Local subject state is updated only when the server confirms it.
         """
-        nick = self.groupchats[room].nick if room in self.groupchats else ""
-        to = f"{room}/{nick}"
+        bare = str(room or "").split("/", 1)[0].strip()
+        if not bare:
+            return
         msg = self.xmpp.Message()
-        msg["to"] = to
+        msg["to"] = bare
         msg["type"] = "groupchat"
+        msg["id"] = uuid.uuid4().hex
         msg["subject"] = subject
         for lang, text in (langs or []):
             el = ET.SubElement(msg.xml, "{jabber:client}subject")
             if lang:
                 el.set(_XML_LANG, lang)
-            el.text = text
-        self._muc_subjects[room] = [("", subject)] + [
-            (lang, text) for lang, text in (langs or []) if lang]
-        gi = self.groupchats.get(room)
-        if gi:
-            gi.subject = subject
+            el.text = str(text or "")
         msg.send()
+        logger.debug("MUC subject change sent to %s (id=%s)",
+                     bare, msg["id"])
 
     def get_muc_subjects(self, room: str) -> list[tuple[str, str]]:
         """All known ``(lang, text)`` subject variants for a room."""
@@ -7498,14 +7507,9 @@ class JabberClient:
             return
         subjects = _message_subjects(msg)
         if not body and subjects:
-            default = next((t for lang, t in subjects if not lang), "")
-            if not default and subjects:
-                default = subjects[0][1]
-            gi = self.groupchats.get(room)
-            if gi:
-                gi.subject = default
-            self._muc_subjects[room] = subjects
-            self.emit("muc_subject_changed", room, list(subjects))
+            self._update_muc_subject(
+                room, subjects,
+                self._subject_actor(room, msg, frm, nick))
             return
         unstyled = _has_stanza_element(msg, "unstyled")
         ts = _delay_stamp(msg) or None
@@ -7586,6 +7590,55 @@ class JabberClient:
                     matches.append((room, nick))
         return matches[0] if len(matches) == 1 else None
 
+    @staticmethod
+    def _subject_signature(subjects) -> tuple[tuple[str, str], ...]:
+        return tuple(sorted(
+            (str(lang or ""), str(text or "").strip())
+            for lang, text in (subjects or [])
+            if str(text or "").strip()))
+
+    def _subject_actor(self, room: str, msg, frm: str,
+                       fallback: str = "") -> str:
+        """Resolve who changed a room subject from the stanza."""
+        resource = str(frm or "").split("/", 1)[1] \
+            if "/" in str(frm or "") else ""
+        if resource:
+            return resource
+        if fallback:
+            return str(fallback)
+        occupant_id = _occupant_id(msg)
+        gi = self.groupchats.get(room)
+        if occupant_id and gi is not None:
+            for nick, info in gi.users.items():
+                if str(info.get("occupant_id") or "") == occupant_id:
+                    return str(nick)
+        return ""
+
+    def _update_muc_subject(self, room: str, subjects,
+                            actor: str = "") -> None:
+        """Apply a server-confirmed subject and emit the UI update."""
+        subjects = list(subjects or [])
+        old = self._muc_subjects.get(room)
+        gi = self.groupchats.get(room)
+        if old is None and gi is not None and gi.subject:
+            old = [("", gi.subject)]
+        changed = (self._subject_signature(old or [])
+                   != self._subject_signature(subjects))
+        default = next(
+            (str(text) for lang, text in subjects
+             if not lang and str(text or "").strip()), "")
+        if not default:
+            default = next(
+                (str(text) for _lang, text in subjects
+                 if str(text or "").strip()), "")
+        if gi is not None:
+            gi.subject = default
+        self._muc_subjects[room] = subjects
+        logger.debug("MUC subject updated in %s by %r changed=%s: %r",
+                     room, actor, changed, default)
+        self.emit("muc_subject_changed", room, list(subjects),
+                  str(actor or ""), bool(changed))
+
     def _on_groupchat_subject(self, msg) -> None:
         """A MUC subject was set/announced (subject-only message).
 
@@ -7593,21 +7646,16 @@ class JabberClient:
         change as a ``<message type="groupchat"><subject>…</subject></message>``
         stanza, which slixmpp routes to the ``groupchat_subject`` event.
         """
-        room = str(msg["from"]).split("/")[0]
+        frm = str(msg["from"])
+        room = frm.split("/", 1)[0]
         if room not in self.groupchats:
             return
         self._mark_muc_activity(room)
         subjects = _message_subjects(msg)
         if not subjects:
             return
-        default = next((t for lang, t in subjects if not lang), "")
-        if not default:
-            default = subjects[0][1]
-        gi = self.groupchats.get(room)
-        if gi:
-            gi.subject = default
-        self._muc_subjects[room] = subjects
-        self.emit("muc_subject_changed", room, list(subjects))
+        self._update_muc_subject(
+            room, subjects, self._subject_actor(room, msg, frm))
 
     def _on_presence(self, pres) -> None:
         # Subscribed to the generic ``presence`` event, so it also fires for

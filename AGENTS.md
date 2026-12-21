@@ -452,6 +452,25 @@ When a message is **rejected** because we have no voice (the server returns
 the toolbar button.
 [`tests/test_muc_voice.py`]
 
+**Room subject changes (XEP-0045 §8.2)**: `JabberClient.set_muc_subject`
+sends the `<subject>` (plus optional `xml:lang` variants) as a `groupchat`
+message to the **bare room JID**, never `room/nick` (that is a private message
+that ejabberd rejects with `bad-request`). Local `_muc_subjects`/`gi.subject`
+are not mutated optimistically: a server-confirmed subject broadcast updates
+them and emits `muc_subject_changed(room, subjects, actor, changed)`.
+`_update_muc_subject` compares the normalized `(lang, text)` variants (empty
+`<subject/>` is kept to represent clearing) so repeated/join-time subject
+announcements have `changed=False`; the actor comes from the `from` resource,
+otherwise an `occupant-id` matched among the room occupants. `MainWindow.
+_on_muc_subject_changed` updates the chat header and, for a real change after
+the join grace, adds an escaped chat status line — «Пользователь {nick} изменил
+тему на «{subject}»» / «очистил тему» (generic when the actor is unknown;
+`i18n` ru/en/uk). A rejected subject change is recognised by an error message
+carrying `<subject>` in `_on_muc_message_error_stanza` and emits
+`muc_subject_failed(room, condition, text)` (shown as «Не удалось изменить
+тему…») before the generic forbidden/voice prompt path.
+[`tests/test_muc_subject_change.py`]
+
 **Hats (XEP-0317, `include/hats.py` + `ui/hats_dialog.py`)**: occupants'
 `<hats xmlns='urn:xmpp:hats:0'/>` presence lists are parsed by
 `JabberClient._on_groupchat_presence` into `gi.users[nick]["hats"]` and emitted
