@@ -45,6 +45,8 @@ Rectangle {
     property bool lastItemReady: false
     property real scrollBarSize: 1
     property real scrollBarPosition: 0
+    // 120-unit mouse notch -> 90 px, about three message rows.
+    property real wheelScrollFactor: 0.75
     property real _scrollExtent: 0
     property real _lastUserScrollAt: 0
     property real _bottomPad: 0
@@ -1725,7 +1727,7 @@ Rectangle {
                     event.accepted = true
                     return
                 }
-                var delta = event.angleDelta.y * 2.0
+                var delta = event.angleDelta.y * root.wheelScrollFactor
                 var contentMaxY = root._maxScrollY()
                 var oldY = list.contentY
                 // One range for both directions, matching the custom

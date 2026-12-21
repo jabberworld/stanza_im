@@ -1566,8 +1566,9 @@ cached thumbnail file exists, the QML model keeps only `thumbnailFile` and
 drops the duplicate base64 `thumbnail` value, so every row does not retain a
 second copy of the preview payload.
 When previews are off the ordinary link stays.
-the `ListView` is non-interactive for drags and wheel scrolling (2× step) always
-goes through the list handler. Edge auto-scroll starts only when the pointer
+the `ListView` is non-interactive for drags and wheel scrolling (`wheelScrollFactor`
+0.75: a 120-unit notch moves 90 px, about three message rows) always goes
+through the list handler. Edge auto-scroll starts only when the pointer
 leaves the viewport. Ordinary rows draw a thin separator, the vertical
 scrollbar appears only when the content overflows, the floating mention/jump/
 reaction buttons are 48 px, and a delegate-level `HoverHandler` reveals the

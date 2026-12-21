@@ -1242,6 +1242,7 @@ scroll_root = scroll_view.rootObject()
 
 
 scroll_list = _find_class(scroll_root, "QQuickListView")
+scroll_start = float(scroll_list.property("contentY"))
 heights = []
 positions = []
 bar_sizes = []
@@ -1262,7 +1263,12 @@ check("wheel scrolling keeps the content height stable",
       max(heights) - min(heights) <= max(160, heights[0] * 0.1))
 check("upward wheel scrolling does not jump back",
       all(a <= b for a, b in zip(positions, positions[1:])))
-for _ in range(10):
+check("one QML wheel notch moves about three message rows",
+      abs(float(scroll_root.property("wheelScrollFactor")) - 0.75) < 0.001
+      and abs((positions[0] - scroll_start) - 90.0) <= 2.0)
+for _ in range(80):
+    if bool(scroll_root.property("atBottom")):
+        break
     event = QtGui.QWheelEvent(
         QtCore.QPointF(250, 150), QtCore.QPointF(250, 150),
         QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
