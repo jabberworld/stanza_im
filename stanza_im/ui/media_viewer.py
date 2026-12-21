@@ -265,14 +265,21 @@ class MediaViewer(QtWidgets.QMainWindow):
         if pw <= 0 or ph <= 0:
             return
         fit = min(target.width() / pw, target.height() / ph)
-        scale = max(0.001, fit * self._zoom)
-        width = max(1, int(round(pw * scale)))
-        height = max(1, int(round(ph * scale)))
-        mode = (QtCore.Qt.TransformationMode.SmoothTransformation
-                if scale < 1.0
-                else QtCore.Qt.TransformationMode.FastTransformation)
-        scaled = self._pixmap.scaled(
-            width, height, QtCore.Qt.AspectRatioMode.KeepAspectRatio, mode)
+        # Fit only shrinks large images; a smaller image keeps its original
+        # size instead of being upscaled to the viewport.  Zoom factors are
+        # relative to that baseline.
+        base = min(1.0, fit)
+        scale = max(0.001, base * self._zoom)
+        if abs(scale - 1.0) < 1e-6:
+            scaled = self._pixmap
+        else:
+            width = max(1, int(round(pw * scale)))
+            height = max(1, int(round(ph * scale)))
+            mode = (QtCore.Qt.TransformationMode.SmoothTransformation
+                    if scale < 1.0
+                    else QtCore.Qt.TransformationMode.FastTransformation)
+            scaled = self._pixmap.scaled(
+                width, height, QtCore.Qt.AspectRatioMode.KeepAspectRatio, mode)
         self._label.setPixmap(scaled)
         self._label.resize(scaled.size())
         if self._pan_origin is None:

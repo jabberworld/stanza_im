@@ -3159,7 +3159,10 @@ copies are emitted as `muc_private_message` and sent copies as
   afterwards. The registration dialog renders an embedded CAPTCHA form the same
   way and shows the query-level `<instructions>`/OOB URL. The media viewer zooms
   images with Ctrl+wheel (0.1–8×, Ctrl+0/double-click resets to fit) and pans a
-  zoomed image by dragging it with the left mouse button.
+  zoomed image by dragging it with the left mouse button. Fit (`_zoom = 1.0`)
+  only downscales images larger than the viewport; an image smaller than the
+  viewport keeps its original pixel size (no upscale on open, resize or
+  fullscreen), so zoom factors are relative to that downscale-only baseline.
 - An inline `<video>` preview (class on the `.stanza-media-video` wrapper span)
   toggles play/pause on a single click (a 250 ms timer that the double-click
   handler cancels) and opens the fullscreen viewer on a double click; the video

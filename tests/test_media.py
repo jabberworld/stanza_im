@@ -692,6 +692,63 @@ check("zoom resets to fit", abs(v4._zoom - 1.0) < 1e-6)
 check("scroll area forwards Ctrl+wheel as a zoom step",
       hasattr(_ImageScroll, "zoom_step") and hasattr(_ImageScroll, "wheelEvent"))
 
+# Fit downscales large images only; a small image stays at its original size,
+# including on window resize and fullscreen (same viewport fit path).
+fit_viewer = MediaViewer("https://h/p/photo.png", "image", _StubService())
+fit_viewer.resize(700, 500)
+fit_viewer.show()
+app.processEvents()
+fit_target = fit_viewer._scroll.viewport().size()
+fit_viewer._zoom = 1.0
+fit_viewer._pixmap = QtGui.QPixmap(120, 80)
+fit_viewer._fit_image()
+check("a small image keeps its original size in the viewer",
+      fit_viewer._label.pixmap().size() == QtCore.QSize(120, 80)
+      and fit_viewer._label.size() == QtCore.QSize(120, 80)
+      and fit_target.width() > 120 and fit_target.height() > 80
+      and fit_viewer._pannable() is False)
+fit_viewer._set_zoom(2.0)
+check("zooming a small image scales relative to its original size",
+      fit_viewer._label.size() == QtCore.QSize(240, 160))
+fit_viewer._set_zoom(8.0)
+app.processEvents()
+check("an enlarged small image becomes pannable",
+      fit_viewer._label.size() == QtCore.QSize(960, 640)
+      and fit_viewer._pannable() is True)
+fit_viewer._reset_zoom()
+check("reset returns a small image to its original size",
+      fit_viewer._label.size() == QtCore.QSize(120, 80)
+      and fit_viewer._pannable() is False)
+fit_viewer.resize(360, 260)
+app.processEvents()
+check("resizing the viewer never upscales a small image",
+      fit_viewer._label.size() == QtCore.QSize(120, 80))
+fit_viewer._pixmap = QtGui.QPixmap(2400, 1600)
+fit_viewer.resize(700, 500)
+app.processEvents()
+fit_large = fit_viewer._label.pixmap().size()
+fit_viewer.resize(360, 260)
+app.processEvents()
+fit_small_window = fit_viewer._label.pixmap().size()
+fit_viewer.resize(800, 600)
+app.processEvents()
+fit_large_window = fit_viewer._label.pixmap().size()
+fit_viewer_target = fit_viewer._scroll.viewport().size()
+check("a large image still scales down to fit the viewport",
+      fit_large.width() <= fit_viewer_target.width() + 1
+      and fit_large.height() <= fit_viewer_target.height() + 1
+      and fit_large.width() < 2400 and fit_large.height() < 1600
+      and abs(fit_large.width() * 1600
+              - fit_large.height() * 2400) <= 2400 + 1600)
+check("a large image follows viewer resizes without upscaling",
+      fit_small_window.width() < fit_large.width()
+      and fit_large_window.width() > fit_large.width()
+      and fit_large_window.width() <= fit_viewer_target.width() + 1
+      and fit_large_window.height() <= fit_viewer_target.height() + 1)
+fit_viewer.close()
+fit_viewer.deleteLater()
+app.processEvents()
+
 # 13d. drag-to-pan -----------------------------------------------------------
 _hbar = v4._scroll.horizontalScrollBar()
 _vbar = v4._scroll.verticalScrollBar()

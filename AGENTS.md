@@ -2454,9 +2454,12 @@ grows, so the view scrolls back to the end when it was already there (the same
 `stick` rule as `update_reactions`).
 `thumbnail_ready` is pushed into every open
 view via `ChatView.set_media_thumbnail` (in-place `src` swap, no document
-reset). Clicking the preview emits `stanza:view:` → `MediaViewer` (image fitted
-to the window; image and audio viewers never import `QtWebEngine*` or create
-the default profile — WebEngine is loaded lazily by `_ensure_webengine` only
+reset). Clicking the preview emits `stanza:view:` → `MediaViewer` (images are
+fitted to the viewport by downscaling only: an image smaller than the viewport,
+including after resize or fullscreen, keeps its original size at `_zoom = 1.0`
+while a larger image is scaled to fit; Ctrl+wheel zoom is relative to that
+downscale-only baseline; image and audio viewers never import `QtWebEngine*` or
+create the default profile — WebEngine is loaded lazily by `_ensure_webengine` only
 when a video viewer actually needs the `<video>` page; video in a WebEngine
 `<video>` window with native `controls`,
 falling back to a downloaded local file played by Qt Multimedia
@@ -2504,7 +2507,7 @@ off when QtWebEngine is unavailable. Settings changes re-render open chats via
 `ChatWindow.rerender_messages()`. The `MediaViewer` window pauses every inline chat/video/audio player
 (`ChatWindow.pause_media`) before it opens; a viewer opened from the chat
 restores the active composer focus when it closes (a History Manager viewer
-does not), and fits the image after
+does not), and runs the downscale-only `_fit_image` after
 `showEvent` (a cached original returns before layout, so the initial fit is
 deferred) and persists its geometry/position in the shared `media_viewer`
 config section (image, video and audio viewers share it). Video/audio media
