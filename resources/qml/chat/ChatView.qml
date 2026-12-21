@@ -110,6 +110,22 @@ Rectangle {
     property string selectionPendingSegment: "body"
     property real selectionPendingX: 0
     property real selectionPendingY: 0
+    property int multiClickInterval: 400
+    property int multiClickDistance: 6
+    property int _clickCount: 0
+    property real _lastClickAt: -100000
+    property int _lastClickIndex: -1
+    property string _lastClickSegment: ""
+    property real _lastClickX: 0
+    property real _lastClickY: 0
+    property int _activeMultiClick: 0
+    property bool _multiSelectPending: false
+    property string _multiSelectKind: "word"
+    property int _multiSelectIndex: -1
+    property string _multiSelectSegment: "body"
+    property real _multiSelectX: 0
+    property real _multiSelectY: 0
+    property var _wordRegexp: null
     property int listCount: list ? list.count : 0
     property real listContentHeight: list ? list.contentHeight : 0
     property int cacheBufferPx: list ? list.cacheBuffer : 0
@@ -981,6 +997,7 @@ Rectangle {
 
     function clearSelection() {
         root.selectionActive = false
+        root._multiSelectPending = false
         root._selectionFirstRow = 0
         root._selectionLastRow = -1
         root.selectionMoved = false
@@ -992,6 +1009,192 @@ Rectangle {
         root.selectionFocusPos = 0
         root.selectionPendingIndex = -1
         root.selectionPendingSegment = "body"
+    }
+
+    function _isWordChar(ch) {
+        if (!ch)
+            return false
+        if (root._wordRegexp === null) {
+            try {
+                root._wordRegexp = new RegExp("^[\\p{L}\\p{N}_]$", "u")
+            } catch (e) {
+                root._wordRegexp = /^[A-Za-z0-9_]$/
+            }
+        }
+        if (root._wordRegexp.test(ch))
+            return true
+        var lower = ch.toLowerCase()
+        var upper = ch.toUpperCase()
+        if (lower !== upper)
+            return true
+        var code = ch.charCodeAt(0)
+        return (code >= 0x3040 && code <= 0x30ff)
+            || (code >= 0x3400 && code <= 0x9fff)
+            || (code >= 0xac00 && code <= 0xd7af)
+    }
+
+    function wordRange(text, pos) {
+        var value = String(text || "")
+        var length = value.length
+        if (length <= 0)
+            return [0, 0]
+        var p = Math.max(0, Math.min(length, Math.floor(Number(pos) || 0)))
+        var index = p
+        if (index >= length) {
+            index = length - 1
+        } else {
+            var at = value.charAt(index)
+            if (!root._isWordChar(at) && index > 0
+                    && root._isWordChar(value.charAt(index - 1))
+                    && (at === "" || /\s/.test(at)))
+                index -= 1
+        }
+        var ch = value.charAt(index)
+        var word = root._isWordChar(ch)
+        var space = !word && /\s/.test(ch)
+        var punctuation = !word && !space
+        function same(c) {
+            if (word)
+                return root._isWordChar(c)
+            if (space)
+                return !root._isWordChar(c) && /\s/.test(c)
+            return !root._isWordChar(c) && !/\s/.test(c)
+        }
+        var start = index
+        while (start > 0 && same(value.charAt(start - 1)))
+            start -= 1
+        var end = index + 1
+        while (end < length && same(value.charAt(end)))
+            end += 1
+        return [start, end]
+    }
+
+    function _isLineBreak(ch) {
+        return ch === "\n" || ch === "\r"
+            || ch === "\u2028" || ch === "\u2029"
+    }
+
+    function lineRange(text, pos) {
+        var value = String(text || "")
+        var length = value.length
+        if (length <= 0)
+            return [0, 0]
+        var p = Math.max(0, Math.min(length, Math.floor(Number(pos) || 0)))
+        var start = p
+        while (start > 0 && !root._isLineBreak(value.charAt(start - 1)))
+            start -= 1
+        var end = p
+        if (p < length && root._isLineBreak(value.charAt(p)) && p > start) {
+            // Cursor resting on the line separator belongs to the line
+            // before it (RichText uses U+2028, plain text uses "\n").
+        } else {
+            while (end < length && !root._isLineBreak(value.charAt(end)))
+                end += 1
+        }
+        if (end < start)
+            end = start
+        return [start, end]
+    }
+
+    function _resetClickState() {
+        root._clickCount = 0
+        root._lastClickAt = -100000
+        root._lastClickIndex = -1
+        root._lastClickSegment = ""
+        root._lastClickX = 0
+        root._lastClickY = 0
+    }
+
+    function registerClick(index, segment, x, y, hasAction, now) {
+        var stamp = (now === undefined || now === null)
+            ? Date.now() : Number(now)
+        if (hasAction) {
+            root._resetClickState()
+            return 0
+        }
+        var same = root._clickCount > 0
+            && index === root._lastClickIndex
+            && segment === root._lastClickSegment
+            && stamp - root._lastClickAt >= 0
+            && stamp - root._lastClickAt <= root.multiClickInterval
+            && Math.abs(x - root._lastClickX) <= root.multiClickDistance
+            && Math.abs(y - root._lastClickY) <= root.multiClickDistance
+        root._clickCount = same ? Math.min(3, root._clickCount + 1) : 1
+        root._lastClickAt = stamp
+        root._lastClickIndex = index
+        root._lastClickSegment = segment || "body"
+        root._lastClickX = x
+        root._lastClickY = y
+        return root._clickCount
+    }
+
+    function _segmentHasAction(index, segment, area, x, y) {
+        var item = list ? list.itemAtIndex(index) : null
+        if (!item)
+            return false
+        if (segment === "sender" && root.mentionSenders
+                && !item.outgoingMessage)
+            return true
+        if (segment === "quote" && item.replyTarget)
+            return true
+        if (segment === "body" || segment === "sender"
+                || segment === "quote") {
+            var editor = item.segmentEditor(segment)
+            if (!editor && segment === "body")
+                editor = item.bodyTextItem
+            if (editor && editor.linkAt) {
+                var p = editor.mapFromItem(area, x, y)
+                if (editor.linkAt(p.x, p.y))
+                    return true
+            }
+        }
+        return false
+    }
+
+    function _queueMultiSelection(index, segment, x, y, count) {
+        root._multiSelectPending = true
+        root._multiSelectKind = count >= 3 ? "line" : "word"
+        root._multiSelectIndex = index
+        root._multiSelectSegment = segment || "body"
+        root._multiSelectX = x
+        root._multiSelectY = y
+        var item = list ? list.itemAtIndex(index) : null
+        var editor = item ? item.segmentEditor(root._multiSelectSegment) : null
+        if (editor && editor.positionAt)
+            root._applyMultiSelection()
+    }
+
+    function _applyMultiSelection() {
+        if (!root._multiSelectPending)
+            return false
+        var index = root._multiSelectIndex
+        var segment = root._multiSelectSegment
+        var item = list ? list.itemAtIndex(index) : null
+        var editor = item ? item.segmentEditor(segment) : null
+        if (!editor || !editor.positionAt)
+            return false
+        var text = ""
+        try {
+            text = String(editor.getText(0, editor.length) || "")
+        } catch (e) {
+            text = root._segmentText(index, segment)
+        }
+        var pos = editor.positionAt(root._multiSelectX, root._multiSelectY)
+        if (isNaN(pos))
+            pos = 0
+        pos = Math.max(0, Math.min(text.length, Math.floor(pos)))
+        var range = root._multiSelectKind === "line"
+            ? root.lineRange(text, pos) : root.wordRange(text, pos)
+        root._multiSelectPending = false
+        if (!range || range[1] <= range[0]) {
+            root.clearSelection()
+            return true
+        }
+        root.selectSegmentRange(index, segment, range[0],
+                                index, segment, range[1])
+        root.applyVisibleSelection()
+        chatBridge.primarySelection(root.selectionText())
+        return true
     }
 
     function prepareSelection(index, segment, x, y) {
@@ -1082,6 +1285,12 @@ Rectangle {
     }
 
     function endSelection(index, segment, editor, x, y) {
+        var multiClick = root._activeMultiClick
+        root._activeMultiClick = 0
+        if (multiClick >= 2) {
+            root._queueMultiSelection(index, segment, x, y, multiClick)
+            return
+        }
         if (!root.selectionActive)
             return
         if (!root.selectionMoved) {
@@ -1166,15 +1375,22 @@ Rectangle {
         } else {
             root.applySelectionToRow(list.itemAtIndex(index), index)
         }
+        if (root._multiSelectPending && root._multiSelectIndex === index
+                && root._multiSelectSegment === segment)
+            root._applyMultiSelection()
     }
 
     function startSegmentPress(index, segment, mouse, area) {
         root.forceActiveFocus()
         root.selectionDragging = true
-        root.prepareSelection(index, segment, mouse.x, mouse.y)
         var point = area.mapToItem(list.contentItem, mouse.x, mouse.y)
+        var action = root._segmentHasAction(index, segment, area,
+                                            mouse.x, mouse.y)
+        root._activeMultiClick = root.registerClick(
+            index, segment, point.x, point.y, action, Date.now())
         root.selectionPressX = point.x
         root.selectionPressY = point.y
+        root.prepareSelection(index, segment, mouse.x, mouse.y)
     }
 
     function dragSegment(mouse, area) {

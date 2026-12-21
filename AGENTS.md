@@ -1458,6 +1458,15 @@ selection can cross messages and still reaches the context menu, Forward and
 «В заметки»; `selectionText()` copies them in visual order (`sender time`,
 quote, body, blank line between messages). A press without movement keeps the
 normal click action (sender mention, quote jump, body link); a drag selects.
+On ordinary text only (no body link, clickable sender mention or quote jump)
+double click selects the Unicode word (letters/digits/underscore, otherwise
+the adjacent punctuation/whitespace run) and triple click selects the full
+logical line between line breaks (both `\n` and the RichText `U+2028`
+separator); clicks on an action target bypass multi-click entirely, with no
+delayed single-click timer. The click count uses the system
+`mouseDoubleClickInterval`, tolerates a small pointer drift, and queues the
+selection until the lazy `TextEdit` loads; the selected word/line becomes a normal
+selection and is published as PRIMARY selection.
 The reply quote is a styled block with a `stanza:jump:` target using the normal
 `_jump_to_message` path. XEP-0393 `>` blockquotes are converted for QML into a
 QML-safe table with one row per quoted line, each carrying a coloured left cell

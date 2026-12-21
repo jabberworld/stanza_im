@@ -429,6 +429,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             "debugImages", logger.isEnabledFor(logging.DEBUG))
         self._root.setProperty(
             "debugBottom", logger.isEnabledFor(logging.DEBUG))
+        try:
+            interval = int(
+                QtGui.QGuiApplication.styleHints().mouseDoubleClickInterval())
+        except (AttributeError, TypeError, ValueError):
+            interval = 400
+        self._root.setProperty("multiClickInterval", max(100, interval))
 
     def _call(self, name: str, *args) -> None:
         if self._shutting_down:

@@ -743,6 +743,20 @@ check("QML selection prevents the ListView from stealing the drag",
 check("QML selection keeps a click below the drag threshold",
       "selectionPressX" in chat_qml
       and "Math.abs(x - root.selectionPressX) > 3" in chat_qml)
+check("QML double/triple click selects words and logical lines",
+      "function wordRange(text, pos)" in chat_qml
+      and "function lineRange(text, pos)" in chat_qml
+      and "function registerClick(" in chat_qml
+      and "function _queueMultiSelection(" in chat_qml
+      and "function _applyMultiSelection()" in chat_qml
+      and "if (multiClick >= 2)" in chat_qml
+      and "root.lineRange(text, pos)" in chat_qml)
+check("QML multi-click applies only to ordinary text, not action targets",
+      "function _segmentHasAction(" in chat_qml
+      and "if (segment === \"sender\" && root.mentionSenders" in chat_qml
+      and "if (segment === \"quote\" && item.replyTarget)" in chat_qml
+      and "editor.linkAt(p.x, p.y)" in chat_qml
+      and "root._segmentHasAction(index, segment, area," in chat_qml)
 check("QML selection only touches visible delegates",
       "_visibleSelectionRange" in chat_qml
       and "for (var i = range[0]; i <= range[1]; i++)" in chat_qml
@@ -908,6 +922,83 @@ check("Ctrl+C copies the QML selection",
       == "Bob 12:04\n↰ Alice: quoted\nreply body")
 seg_view.shutdown()
 seg_view.deleteLater()
+app.processEvents()
+
+# Double-click selects the word; triple-click selects the full logical line.
+# Both apply through the lazy selection editor and publish PRIMARY selection.
+multi_view = QmlChatView(ChatThemeFactory())
+multi_view.resize(420, 300)
+multi_view.show()
+multi_view.add_message(
+    sender="Bob", body="Привет, мир!\nВторая строка тут.",
+    timestamp="12:07", direction="incoming", message_id="multi-1",
+    raw_timestamp="2026-11-22T12:07:00Z")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+multi_root = multi_view.rootObject()
+
+
+def _js_call(root_obj, name, *args):
+    out = QtCore.QMetaObject.invokeMethod(
+        root_obj, name, QtCore.Q_RETURN_ARG(QtCore.QVariant),
+        *[QtCore.Q_ARG(QtCore.QVariant, value) for value in args])
+    return out.toVariant() if hasattr(out, "toVariant") else out
+
+
+check("system double-click timing is exposed to QML",
+      int(multi_root.property("multiClickInterval")) >= 100)
+check("word ranges handle Unicode words and punctuation",
+      _js_call(multi_root, "wordRange", "Привет, мир!", 2) == [0, 6]
+      and _js_call(multi_root, "wordRange", "Привет, мир!", 10) == [8, 11]
+      and _js_call(multi_root, "wordRange", "слово", 5) == [0, 5]
+      and _js_call(multi_root, "wordRange", "Привет, мир!", 6) == [6, 7])
+check("line ranges use plain and RichText line separators",
+      _js_call(multi_root, "lineRange", "one\ntwo", 0) == [0, 3]
+      and _js_call(multi_root, "lineRange", "one\ntwo", 4) == [4, 7]
+      and _js_call(multi_root, "lineRange", "one\u2028two", 4) == [4, 7])
+check("multi-click counter detects double and triple clicks",
+      _js_call(multi_root, "registerClick", 0, "body", 10, 10, False,
+               1000) == 1
+      and _js_call(multi_root, "registerClick", 0, "body", 10, 10, False,
+                   1100) == 2
+      and _js_call(multi_root, "registerClick", 0, "body", 10, 10, False,
+                   1200) == 3
+      and _js_call(multi_root, "registerClick", 0, "body", 10, 10, False,
+                   2600) == 1)
+check("a click on an action target resets multi-click state",
+      _js_call(multi_root, "registerClick", 0, "body", 10, 10, True,
+               2700) == 0
+      and _js_call(multi_root, "registerClick", 0, "body", 10, 10, False,
+                   2800) == 1)
+multi_primary = []
+multi_view._bridge.primarySelectionRequested.connect(multi_primary.append)
+multi_view._call("prepareSelection", 0, "body", 0, 0)
+multi_view._call("_queueMultiSelection", 0, "body", 0, 0, 2)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("double click selects the word after the lazy editor loads",
+      _js_call(multi_root, "selectionText") == "Привет"
+      and multi_primary == ["Привет"])
+multi_view._call("prepareSelection", 0, "body", 0, 0)
+multi_view._call("_queueMultiSelection", 0, "body", 0, 0, 3)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("triple click selects the full logical first line",
+      _js_call(multi_root, "selectionText") == "Привет, мир!"
+      and multi_primary[-1] == "Привет, мир!")
+multi_view._call("prepareSelection", 0, "body", 0, 22)
+multi_view._call("_queueMultiSelection", 0, "body", 0, 22, 3)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("triple click selects the full logical second line",
+      _js_call(multi_root, "selectionText") == "Вторая строка тут."
+      and multi_primary[-1] == "Вторая строка тут.")
+multi_view.shutdown()
+multi_view.deleteLater()
 app.processEvents()
 
 check("reply quotes are clickable jump blocks",
