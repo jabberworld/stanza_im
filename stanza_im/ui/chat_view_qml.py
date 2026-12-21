@@ -974,7 +974,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 changed = True
         return changed
 
-    def _replace_window_rows(self, rows: list[dict], anchor_ref: str = "") -> None:
+    def _replace_window_rows(self, rows: list[dict], anchor_ref: str = "",
+                             anchor_offset: float = 0.0) -> None:
         """Replace the whole QML window with the model-reset settle path."""
         self._call("clearSelection")
         anchor_index = -1
@@ -985,7 +986,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._call("beginModelReplace")
         self._model.replace_rows(rows)
         if anchor_index >= 0:
-            self._call("finishModelReplacePreserve", anchor_index)
+            self._call("finishModelReplacePreserve", anchor_index,
+                       float(anchor_offset or 0.0))
         else:
             self._call("finishModelReplace")
         logger.debug(
@@ -994,7 +996,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             anchor_ref, anchor_index)
 
     def _apply_window(self, start: int, end: int, anchor_ref: str = "",
-                      preserve: bool = True) -> bool:
+                      preserve: bool = True, anchor_offset: float = 0.0) -> bool:
         total = len(self._source_rows)
         if not total:
             self._model.clear()
@@ -1020,7 +1022,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             self._window_start, self._window_end = start, end
             self._replace_window_rows(
                 self._source_rows[start:end],
-                anchor_ref if preserve else "")
+                anchor_ref if preserve else "",
+                anchor_offset if preserve else 0.0)
             return True
         else:
             if start < old_start:
@@ -1038,9 +1041,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 index = min(max(0, index),
                             max(0, self._model.rowCount() - 1))
             if index >= 0:
+                offset = float(anchor_offset or 0.0)
                 QtCore.QTimer.singleShot(
-                    0, lambda target=index: self._call(
-                        "preserveAtIndex", max(0, target)))
+                    0, lambda target=index, off=offset: self._call(
+                        "scrollToAnchor", max(0, target), off))
         return True
 
     def _slide_window(self, direction: int, step: int = 50) -> bool:
@@ -1147,7 +1151,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                                 max(0, self._model.rowCount() - 1))
                 QtCore.QTimer.singleShot(
                     0, lambda target=index: self._call(
-                        "preserveAtIndex", max(0, target)))
+                        "preserveAtIndex", max(0, target), 0.0))
             return
         start = max(0, old_start - n)
         end = min(len(self._source_rows), start + self._window_rows)
@@ -1343,6 +1347,61 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                            total - self._window_rows))
         end = min(total, start + self._window_rows)
         self._apply_window(start, end, preserve=False)
+
+    def scroll_anchor(self) -> tuple[str, float]:
+        """The live viewport anchor: first visible stable ref and top offset."""
+        root = self._root
+        if root is None:
+            return "", 0.0
+        try:
+            value = QtCore.QMetaObject.invokeMethod(
+                root, "scrollAnchor",
+                QtCore.Q_RETURN_ARG(QtCore.QVariant))
+        except (AttributeError, TypeError, RuntimeError):
+            return "", 0.0
+        if hasattr(value, "toVariant"):
+            value = value.toVariant()
+        if isinstance(value, (list, tuple)) and len(value) >= 2:
+            try:
+                offset = max(0.0, float(value[1] or 0.0))
+            except (TypeError, ValueError):
+                offset = 0.0
+            return str(value[0] or ""), offset
+        return "", 0.0
+
+    def scroll_to_anchor(self, message_id: str,
+                         offset: float = 0.0) -> bool:
+        """Restore the reading anchor at its viewport offset after replace."""
+        ref = str(message_id or "")
+        if not ref:
+            return False
+        offset = max(0.0, float(offset or 0.0))
+        index = self._model.find_index(ref)
+        if index < 0:
+            source_index = self._source_ref_index(ref)
+            if source_index < 0:
+                return False
+            if self._window_rows > 0:
+                total = len(self._source_rows)
+                start = max(0, min(
+                    source_index - self._window_rows // 2,
+                    total - self._window_rows))
+                end = min(total, start + self._window_rows)
+                self._apply_window(
+                    start, end, anchor_ref=ref, preserve=True,
+                    anchor_offset=offset)
+                index = self._model.find_index(ref)
+                if index < 0:
+                    return False
+                # The model replace may still be settling: park the same
+                # offset through the QML pending-preserve path.
+                self._call("scrollToAnchor", int(index), offset)
+                return True
+            index = self._model.find_index(ref)
+            if index < 0:
+                return False
+        self._call("scrollToAnchor", int(index), offset)
+        return True
 
     def scroll_to_message(self, message_id: str, highlight: bool = True,
                           timestamp: str = "", anchor_restore: bool = False,

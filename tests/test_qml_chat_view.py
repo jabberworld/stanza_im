@@ -288,6 +288,78 @@ check("closing every QML tab releases the shared scene",
       shared_window._qml_host is None
       and len(shared_window.findChildren(QmlChatView)) == 0)
 
+# Returning to a QML tab after scrolling up history must keep the same
+# reading position (not jump to the newest message).  The shared scene saves
+# the live first-visible ref + viewport offset on detach and restores it after
+# the model-replace settle on return; new messages in the inactive tab must
+# not move that anchor.
+scroll_tabs = ChatWindow(ChatThemeFactory())
+scroll_tabs.set_chat_options({"renderer": "qml"})
+scroll_a = scroll_tabs.open_chat("scroll-a@example.com", "A")
+scroll_b = scroll_tabs.open_chat("scroll-b@example.com", "B")
+rows_a = [{
+    "body": "history %d " % i + "long text " * 8,
+    "sender": "Alice", "timestamp": "2026-01-02T10:%02d:00Z" % (i % 60),
+    "direction": "incoming", "sender_jid": "scroll-a@example.com",
+    "message_id": "scroll-a-%d" % i,
+} for i in range(80)]
+rows_b = [{
+    "body": "other tab %d" % i,
+    "sender": "Bob", "timestamp": "2026-01-02T11:%02d:00Z" % (i % 60),
+    "direction": "incoming", "sender_jid": "scroll-b@example.com",
+    "message_id": "scroll-b-%d" % i,
+} for i in range(4)]
+scroll_a.set_history(rows_a, 80, True)
+scroll_b.set_history(rows_b, 80, True)
+scroll_tabs._focus_tab("scroll-a@example.com")
+for _ in range(10):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+scroll_host = scroll_tabs._qml_host
+scroll_root = scroll_host.rootObject()
+scroll_list = _find_class(scroll_root, "QQuickListView")
+for _ in range(4):
+    wheel = QtGui.QWheelEvent(
+        QtCore.QPointF(250, 150), QtCore.QPointF(250, 150),
+        QtCore.QPoint(0, 0), QtCore.QPoint(0, 120),
+        QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.Qt.ScrollPhase.ScrollUpdate, False)
+    QtWidgets.QApplication.sendEvent(scroll_host, wheel)
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+before_y = float(scroll_list.property("contentY"))
+before_anchor = scroll_host.scroll_anchor()
+check("QML tab scroll-up during history records live anchor",
+      scroll_a._user_scrolled_up is True
+      and before_anchor[0] != ""
+      and before_y > 1.0
+      and scroll_root.property("atBottom") is False)
+scroll_tabs._focus_tab("scroll-b@example.com")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+scroll_a.add_message(
+    sender="Alice", body="arrived while inactive",
+    timestamp="2026-01-02T12:00:00Z", direction="incoming",
+    message_id="scroll-a-live")
+scroll_tabs._focus_tab("scroll-a@example.com")
+for _ in range(14):
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+after_y = float(scroll_list.property("contentY"))
+after_anchor = scroll_host.scroll_anchor()
+check("returning to a scrolled-up QML tab restores its reading position",
+      abs(after_y - before_y) <= 3.0
+      and scroll_root.property("atBottom") is False
+      and after_anchor[0] == before_anchor[0]
+      and abs(after_anchor[1] - before_anchor[1]) <= 2.0)
+scroll_tabs.close_all()
+scroll_tabs.close()
+app.processEvents()
+
 # An exact materialized range must shrink when contentHeight does; otherwise a
 # stale estimate keeps a blank footer and lets the wheel scroll past the end.
 stale_extent_view = QmlChatView(ChatThemeFactory())

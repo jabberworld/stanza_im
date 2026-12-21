@@ -91,6 +91,7 @@ Rectangle {
     property bool _pendingBottom: false
     property real _pendingFraction: -1
     property int _pendingPreserveIndex: -1
+    property real _pendingPreserveOffset: 0
     property int _preserveToken: 0
     property int _jumpToken: 0
     property int _bottomSettleToken: 0
@@ -196,6 +197,7 @@ Rectangle {
         root._pendingBottom = false
         root._pendingFraction = -1
         root._pendingPreserveIndex = -1
+        root._pendingPreserveOffset = 0
         root._scrollExtent = 0
         root._bottomPad = 0
         root.lastItemBottomPx = 0
@@ -222,8 +224,9 @@ Rectangle {
         root._settleModelReplace(root._modelReplaceToken, 0)
     }
 
-    function finishModelReplacePreserve(index) {
+    function finishModelReplacePreserve(index, offset) {
         root._pendingPreserveIndex = Number(index)
+        root._pendingPreserveOffset = Number(offset) || 0
         root.finishModelReplace()
     }
 
@@ -258,15 +261,17 @@ Rectangle {
             var pendingBottom = root._pendingBottom
             var pendingFraction = root._pendingFraction
             var pendingPreserve = root._pendingPreserveIndex
+            var pendingOffset = root._pendingPreserveOffset
             root._pendingBottom = false
             root._pendingFraction = -1
             root._pendingPreserveIndex = -1
+            root._pendingPreserveOffset = 0
             if (pendingBottom) {
                 root.scrollToBottom()
             } else if (pendingFraction >= 0) {
                 root.scrollToFraction(pendingFraction)
             } else if (pendingPreserve >= 0) {
-                root.preserveAtIndex(pendingPreserve)
+                root.preserveAtIndex(pendingPreserve, pendingOffset)
             } else {
                 root.sendVisibleRefsNow()
             }
@@ -715,10 +720,18 @@ Rectangle {
         chatBridge.preserveDone()
     }
 
-    function preserveAtIndex(index) {
+    function _applyPreserveOffset(offset) {
+        var extra = Number(offset) || 0
+        if (!extra || !list)
+            return
+        root._scrollToY(list.contentY + extra)
+    }
+
+    function preserveAtIndex(index, offset) {
         var target = Number(index)
         if (isNaN(target) || target < 0)
             return
+        var extra = Number(offset) || 0
         var token = ++root._preserveToken
         var beforeY = list.contentY
         var beforeHeight = list.contentHeight
@@ -751,10 +764,12 @@ Rectangle {
                         root._scrollToY(beforeY + Math.max(
                             0, list.contentHeight - beforeHeight))
                     }
+                    root._applyPreserveOffset(extra)
                     root._acceptedPreserve(token)
                 })
                 return
             }
+            root._applyPreserveOffset(extra)
             root._programmatic = false
             root._updateScrollMetrics()
             if (root.debugBottom)
@@ -768,6 +783,34 @@ Rectangle {
             }
             root._acceptedPreserve(token)
         })
+    }
+
+    function scrollAnchor() {
+        if (!list || list.count <= 0)
+            return ["", 0]
+        var index = list.indexAt(1, list.contentY)
+        if (index < 0)
+            index = 0
+        if (index >= list.count)
+            index = list.count - 1
+        if (index < 0)
+            return ["", 0]
+        var item = list.itemAtIndex(index)
+        var offset = item ? Math.max(0, list.contentY - item.y) : 0
+        return [String(chatModel.refAt(index) || ""), offset]
+    }
+
+    function scrollToAnchor(index, offset) {
+        var target = Number(index)
+        if (isNaN(target) || target < 0)
+            return
+        var extra = Number(offset) || 0
+        if (root._modelReplacing) {
+            root._pendingPreserveIndex = target
+            root._pendingPreserveOffset = extra
+            return
+        }
+        root.preserveAtIndex(target, extra)
     }
 
     function preserveAfterPrepend(count, firstIndex) {

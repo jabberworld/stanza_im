@@ -901,6 +901,24 @@ w3._render_after_resume()
 check("a resumed read conversation opens at the bottom",
       w3._anchor_bottom and w3._view.bottom_scrolls == 1)
 
+# A read conversation left scrolled up in a suspended/shared QML tab must
+# resume at its reading position, not jump to the newest message.
+w5 = widget()
+w5._preserve_fraction = 0.42
+w5._anchor_bottom = True
+w5._bottom_user_requested = True
+w5._user_scrolled_up = True
+w5._suspended_ref = "m-2"
+w5._suspended_offset = 18.0
+w5._pending_jump = {}
+w5._pending_bottom = False
+w5._tail_refresh_on_resume = False
+w5._render_after_resume()
+check("a scrolled-up read resume keeps its reading position",
+      not w5._anchor_bottom and not w5._bottom_user_requested
+      and w5._view.bottom_scrolls == 0
+      and w5._suspended_ref == "")
+
 # 18f. a stale bottom state must not override an unread resume anchor --------
 w4 = widget()
 w4._unread_boundary = dict(ANCHOR)

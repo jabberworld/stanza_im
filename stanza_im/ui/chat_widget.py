@@ -626,6 +626,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._suspended = False
         self._suspended_fraction = 1.0
         self._suspended_ref = ""
+        self._suspended_offset = 0.0
         # True only after the *user* scrolled up; a transient "not at the
         # bottom" while the page loads must not block the history tail refresh.
         self._user_scrolled_up = False
@@ -808,11 +809,29 @@ class ChatWidget(QtWidgets.QWidget):
             return
         try:
             self._suspended_fraction = view.scroll_fraction()
-            refs = view.visible_refs()
-            self._suspended_ref = refs[0] if refs else ""
-        except (AttributeError, RuntimeError):
+            ref = ""
+            offset = 0.0
+            anchor = getattr(view, "scroll_anchor", None)
+            if callable(anchor):
+                try:
+                    ref, offset = anchor()
+                except (AttributeError, RuntimeError, TypeError, ValueError):
+                    ref, offset = "", 0.0
+            if not ref:
+                refs = view.visible_refs()
+                ref = refs[0] if refs else ""
+            self._suspended_ref = str(ref or "")
+            self._suspended_offset = max(0.0, float(offset or 0.0))
+            scrolled = getattr(view, "is_scrolled_up", None)
+            if callable(scrolled):
+                try:
+                    self._user_scrolled_up = bool(scrolled())
+                except (AttributeError, RuntimeError):
+                    pass
+        except (AttributeError, RuntimeError, TypeError, ValueError):
             self._suspended_fraction = 1.0
             self._suspended_ref = ""
+            self._suspended_offset = 0.0
         self._disconnect_view_signals()
         try:
             view.hide()
@@ -2917,12 +2936,22 @@ class ChatWidget(QtWidgets.QWidget):
                         self.jid)
                 self._anchor_bottom = False
                 self._bottom_user_requested = False
-        if (not self._unread_boundary and not self._restore_anchor
-                and not pending and not self._user_scrolled_up):
-            # Reopening a read conversation must land at the newest message;
-            # a stale suspended fraction used to leave it around the middle.
-            self._preserve_fraction = 1.0
-            self._anchor_bottom = True
+        if not self._unread_boundary and not self._restore_anchor and not pending:
+            if self._user_scrolled_up:
+                # The user left this tab reading older history: keep that
+                # position instead of following the newest message.
+                if self._anchor_bottom or self._bottom_user_requested:
+                    logger.debug(
+                        "RENDER[resume-reading] jid=%s preserve scrolled-up",
+                        self.jid)
+                self._anchor_bottom = False
+                self._bottom_user_requested = False
+            else:
+                # Reopening a read conversation must land at the newest
+                # message; a stale suspended fraction used to leave it around
+                # the middle.
+                self._preserve_fraction = 1.0
+                self._anchor_bottom = True
         self._render_all("resume")
         if pending:
             QtCore.QTimer.singleShot(0, self._apply_pending_navigation)
@@ -2965,12 +2994,25 @@ class ChatWidget(QtWidgets.QWidget):
         bulk_qml = (bool(getattr(self._view, "is_qml", False))
                     and callable(getattr(self._view, "replace_messages", None)))
         qml_keep_ref = ""
+        qml_keep_offset = 0.0
         if bulk_qml:
-            qml_keep_ref = (self.__dict__.get("_suspended_ref") or "")
+            qml_keep_ref = str(self.__dict__.get("_suspended_ref") or "")
+            qml_keep_offset = float(
+                self.__dict__.get("_suspended_offset") or 0.0)
             if not qml_keep_ref:
-                refs = self._view.visible_refs()
-                qml_keep_ref = refs[0] if refs else ""
+                anchor = getattr(self._view, "scroll_anchor", None)
+                if callable(anchor):
+                    try:
+                        qml_keep_ref, qml_keep_offset = anchor()
+                    except (AttributeError, RuntimeError, TypeError,
+                            ValueError):
+                        qml_keep_ref, qml_keep_offset = "", 0.0
+                if not qml_keep_ref:
+                    refs = self._view.visible_refs()
+                    qml_keep_ref = refs[0] if refs else ""
+                    qml_keep_offset = 0.0
             self._suspended_ref = ""
+            self._suspended_offset = 0.0
         keep = self._preserve_fraction if self._preserve_fraction is not None \
             else self._view.scroll_fraction()
         if logger.isEnabledFor(logging.DEBUG):
@@ -3089,7 +3131,17 @@ class ChatWidget(QtWidgets.QWidget):
             or getattr(view, "_anchor_scroll", None)
             or getattr(view, "_pending_anchor_ref", "")
             or getattr(view, "_deferred_scroll", None))
+        keep_user_position = bool(
+            self._user_scrolled_up and not self._restore_anchor
+            and not self._unread_boundary and not anchor_restore
+            and reason not in ("history-cleared", "reset-history",
+                               "document-lost", "set-history",
+                               "server-page"))
+        if keep_user_position:
+            self._anchor_bottom = False
+            self._bottom_user_requested = False
         if (self._anchor_bottom and not self._restore_anchor
+                and not keep_user_position
                 and (not self._unread_boundary
                      or self._bottom_user_requested)):
             if logger.isEnabledFor(logging.DEBUG):
@@ -3103,7 +3155,15 @@ class ChatWidget(QtWidgets.QWidget):
             # previous reading window until it lands.
             pass
         elif bulk_qml and qml_keep_ref:
-            view.scroll_to_message(qml_keep_ref, highlight=False)
+            restore = getattr(view, "scroll_to_anchor", None)
+            restored = False
+            if callable(restore):
+                try:
+                    restored = bool(restore(qml_keep_ref, qml_keep_offset))
+                except (AttributeError, RuntimeError, TypeError, ValueError):
+                    restored = False
+            if not restored:
+                view.set_scroll_fraction(keep)
         else:
             view.set_scroll_fraction(keep)
         if self._unread_boundary and anchor_restore:
