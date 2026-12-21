@@ -757,18 +757,30 @@ check("QML multi-click applies only to ordinary text, not action targets",
       and "if (segment === \"quote\" && item.replyTarget)" in chat_qml
       and "editor.linkAt(p.x, p.y)" in chat_qml
       and "root._segmentHasAction(index, segment, area," in chat_qml)
-check("QML selection only touches visible delegates",
+check("QML selection only touches selected delegates",
       "_visibleSelectionRange" in chat_qml
-      and "for (var i = range[0]; i <= range[1]; i++)" in chat_qml
+      and "var first = Math.max(range[0], bounds.firstIndex)" in chat_qml
+      and "for (var i = first; i <= last; i++)" in chat_qml
       and "function clearSelection() {\n        root.selectionActive = false"
       in chat_qml)
-check("QML selection editors are lazy per visible row",
-      chat_qml.count("active: root.selectionActive\n"
-                     "                                        && root._selectionRowActive(index)")
-      >= 2
+check("QML selection editors are lazy per segment",
+      chat_qml.count("root._selectionSegmentActive(") >= 4
+      and '_selectionSegmentActive(\n                                        index, "sender")' in chat_qml
+      and '_selectionSegmentActive(\n                                        index, "time")' in chat_qml
+      and '_selectionSegmentActive(\n                                    index, "quote")' in chat_qml
+      and '_selectionSegmentActive(index,\n                                    "body")' in chat_qml
+      and "_selectionRowActive" not in chat_qml
       and "enabled: root.selectionActive\n" in chat_qml
       and "enabled: root.selectionActive\n            && root.selectionText()"
       not in chat_qml)
+check("QML single click never activates selection editors",
+      "function startSegmentPress(index, segment, mouse, area)" in chat_qml
+      and "root._recordSegmentPress(index, segment, point.x, point.y, action," in chat_qml
+      and "prepareSelection(index, segment, mouse.x, mouse.y)" not in chat_qml)
+check("QML multi-click keeps a pending editor load alive",
+      "root.selectionPendingIndex = index" in chat_qml
+      and "root._multiSelectPending = true" in chat_qml
+      and "if (root._dragReleasePending)" in chat_qml)
 check("QML row hover covers the whole message",
       "HoverHandler" in chat_qml and "rowHover.hovered" in chat_qml)
 check("QML message actions include the WebEngine menu button",
@@ -989,14 +1001,208 @@ for _ in range(4):
 check("triple click selects the full logical first line",
       _js_call(multi_root, "selectionText") == "Привет, мир!"
       and multi_primary[-1] == "Привет, мир!")
-multi_view._call("prepareSelection", 0, "body", 0, 22)
-multi_view._call("_queueMultiSelection", 0, "body", 0, 22, 3)
+second_point = _js_call(
+    multi_root, "segmentContentPoint", 0, "body", 0, 22)
+multi_view._call("prepareSelection", 0, "body",
+                 second_point[0], second_point[1])
+multi_view._call("_queueMultiSelection", 0, "body",
+                 second_point[0], second_point[1], 3)
 for _ in range(4):
     app.processEvents()
     QtTest.QTest.qWait(20)
 check("triple click selects the full logical second line",
       _js_call(multi_root, "selectionText") == "Вторая строка тут."
       and multi_primary[-1] == "Вторая строка тут.")
+
+# Rapid 1 -> 2 -> 3 press/release with no pauses: the word must be applied
+# on the second release and the line on the third, without clearing pending
+# state or rebuilding editors for the whole viewport.
+rapid_view = QmlChatView(ChatThemeFactory())
+rapid_view.resize(420, 300)
+rapid_view.show()
+rapid_view.add_message(
+    sender="Bob", body="Привет, мир!\nВторая строка тут.",
+    timestamp="12:08", direction="incoming", message_id="rapid-1",
+    raw_timestamp="2026-11-22T12:08:00Z",
+    reply_quote=("Alice", "quoted", "orig-1"))
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+rapid_root = rapid_view.rootObject()
+rapid_primary = []
+rapid_view._bridge.primarySelectionRequested.connect(rapid_primary.append)
+# Warm the body editor once to obtain real content coordinates for both
+# lines, then clear it so the click sequence starts from no selection.
+rapid_view._call("selectSegmentRange", 0, "body", 0, 0, "body", 1)
+for _ in range(2):
+    app.processEvents()
+    QtTest.QTest.qWait(15)
+p1 = _js_call(rapid_root, "segmentContentPoint", 0, "body", 2, 2)
+p2 = _js_call(rapid_root, "segmentContentPoint", 0, "body", 0, 22)
+rapid_view._call("clearSelection")
+rapid_view._call("_resetClickState")
+rapid_view._call("_recordSegmentPress", 0, "body", p1[0], p1[1],
+                 False, 1000)
+rapid_view._call("endSelection", 0, "body", False,
+                 p1[0], p1[1], False)
+check("a rapid single click leaves no selection",
+      rapid_root.property("selectionActive") is False)
+rapid_view._call("_recordSegmentPress", 0, "body", p1[0], p1[1],
+                 False, 1100)
+check("the second click press does not activate an editor",
+      rapid_root.property("selectionActive") is False)
+rapid_view._call("endSelection", 0, "body", False,
+                 p1[0], p1[1], False)
+check("double click applies the word immediately",
+      _js_call(rapid_root, "selectionText") == "Привет")
+rapid_view._call("_recordSegmentPress", 0, "body", p1[0], p1[1],
+                 False, 1200)
+check("the third click press keeps the selected word visible",
+      _js_call(rapid_root, "selectionText") == "Привет")
+rapid_view._call("endSelection", 0, "body", False,
+                 p1[0], p1[1], False)
+check("triple click upgrades immediately to the logical line",
+      _js_call(rapid_root, "selectionText") == "Привет, мир!")
+check("each rapid click publishes its selection once",
+      rapid_primary == ["Привет", "Привет, мир!"])
+
+# Queue word then line before the lazy editor has a chance to load: the
+# second request must survive and end as the line selection.
+rapid_view._call("clearSelection")
+rapid_view._call("_resetClickState")
+rapid_view._call("_queueMultiSelection", 0, "body",
+                 p2[0], p2[1], 2)
+rapid_view._call("_queueMultiSelection", 0, "body",
+                 p2[0], p2[1], 3)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("a pending word selection does not cancel a rapid triple click",
+      _js_call(rapid_root, "selectionText") == "Вторая строка тут."
+      and rapid_primary[-1] == "Вторая строка тут.")
+
+# Dragging still selects from the press position to the moving pointer.
+p1_end = _js_call(
+    rapid_root, "segmentContentPoint", 0, "body", 150, 22)
+rapid_view._call("clearSelection")
+rapid_view._call("_resetClickState")
+rapid_view._call("_recordSegmentPress", 0, "body", p1[0], p1[1],
+                 False, 2000)
+rapid_view._call("_dragToContent", p1_end[0], p1_end[1])
+rapid_view._call("endSelection", 0, "body", False,
+                 p1_end[0], p1_end[1], False)
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(15)
+dragged = _js_call(rapid_root, "selectionText")
+check("a drag selection spans from the press to the release point",
+      rapid_root.property("selectionActive") is True
+      and "Привет, мир!" in dragged
+      and "Вторая" in dragged)
+
+# Double-click word coordinates are mapped from the content item into each
+# segment's lazy editor (sender, time, quote and body offsets differ).
+rapid_view._call("clearSelection")
+rapid_view._call("_resetClickState")
+for segment, expected, x, y in (
+        ("sender", "Bob", 2, 2),
+        ("time", "12", 2, 2),
+        ("quote", "Alice", 20, 2),
+        ("body", "Привет", 2, 2)):
+    if segment == "body":
+        seg_point = p1
+    else:
+        rapid_view._call("prepareSelection", 0, segment, 0, 0)
+        for _ in range(2):
+            app.processEvents()
+            QtTest.QTest.qWait(15)
+        seg_point = _js_call(
+            rapid_root, "segmentContentPoint", 0, segment, x, y)
+        rapid_view._call("clearSelection")
+        rapid_view._call("_resetClickState")
+    rapid_view._call("_recordSegmentPress", 0, segment,
+                     seg_point[0], seg_point[1], False, 3000)
+    rapid_view._call("endSelection", 0, segment, False,
+                     seg_point[0], seg_point[1], False)
+    rapid_view._call("_recordSegmentPress", 0, segment,
+                     seg_point[0], seg_point[1], False, 3100)
+    rapid_view._call("endSelection", 0, segment, False,
+                     seg_point[0], seg_point[1], False)
+    check("double click maps the %s segment coordinates" % segment,
+          _js_call(rapid_root, "selectionText") == expected)
+    rapid_view._call("clearSelection")
+    rapid_view._call("_resetClickState")
+
+# Real MouseArea events: single click creates no selection, double click
+# selects the word immediately and a third click upgrades it to the line
+# without any wait for the next click.
+rapid_view._call("selectSegmentRange", 0, "body", 0, 0, "body", 1)
+for _ in range(2):
+    app.processEvents()
+    QtTest.QTest.qWait(15)
+view_point = _js_call(rapid_root, "segmentViewPoint", 0, "body", 2, 2)
+rapid_view._call("clearSelection")
+rapid_view._call("_resetClickState")
+for _ in range(2):
+    app.processEvents()
+    QtTest.QTest.qWait(10)
+click_pos = QtCore.QPoint(round(view_point[0]), round(view_point[1]))
+QtTest.QTest.mouseClick(
+    rapid_view, QtCore.Qt.MouseButton.LeftButton,
+    QtCore.Qt.KeyboardModifier.NoModifier, click_pos)
+app.processEvents()
+check("a real single click leaves no selection or editor active",
+      rapid_root.property("selectionActive") is False
+      and _js_call(rapid_root, "selectionText") == "")
+QtTest.QTest.mouseClick(
+    rapid_view, QtCore.Qt.MouseButton.LeftButton,
+    QtCore.Qt.KeyboardModifier.NoModifier, click_pos)
+app.processEvents()
+check("a real double click selects the word immediately",
+      _js_call(rapid_root, "selectionText") == "Привет")
+QtTest.QTest.mouseClick(
+    rapid_view, QtCore.Qt.MouseButton.LeftButton,
+    QtCore.Qt.KeyboardModifier.NoModifier, click_pos)
+app.processEvents()
+check("a real triple click selects the logical line immediately",
+      _js_call(rapid_root, "selectionText") == "Привет, мир!")
+
+# A single click on a body link still opens it immediately and leaves no
+# selection (action targets keep their instant single-click behaviour).
+rapid_view.add_message(
+    sender="Bob", body="see https://example.com now", timestamp="12:09",
+    direction="incoming", message_id="rapid-link",
+    raw_timestamp="2026-11-22T12:09:00Z")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(15)
+rapid_view._call("clearSelection")
+rapid_view._call("_resetClickState")
+rapid_view._call("selectSegmentRange", 1, "body", 0, 0, "body", 1)
+for _ in range(2):
+    app.processEvents()
+    QtTest.QTest.qWait(12)
+link_point = _js_call(rapid_root, "segmentViewPoint", 1, "body", 80, 2)
+link_events = []
+rapid_view.link_clicked.connect(link_events.append)
+rapid_view._call("clearSelection")
+rapid_view._call("_resetClickState")
+for _ in range(2):
+    app.processEvents()
+    QtTest.QTest.qWait(10)
+QtTest.QTest.mouseClick(
+    rapid_view, QtCore.Qt.MouseButton.LeftButton,
+    QtCore.Qt.KeyboardModifier.NoModifier,
+    QtCore.QPoint(round(link_point[0]), round(link_point[1])))
+app.processEvents()
+check("a real single click on a link opens it without a selection",
+      link_events == ["https://example.com"]
+      and rapid_root.property("selectionActive") is False
+      and _js_call(rapid_root, "selectionText") == "")
+
+rapid_view.shutdown()
+rapid_view.deleteLater()
+app.processEvents()
 multi_view.shutdown()
 multi_view.deleteLater()
 app.processEvents()

@@ -1449,24 +1449,31 @@ is a static poster/play card without Qt Multimedia, and `InlineMediaPlayer.qml`
 presses Play, so opening a room cannot initialize the Qt Multimedia backend. A
 shared QML selection controller tracks an anchor/focus
 `(row, segment, character)` triple: sender, timestamp, reply quote and body are
-separate selectable segments, each with a lazy `TextEdit` that exists only while
-a selection is active **and its row is in the visible range**; offscreen rows
-fall back to the model's plain text, so a materialized 2000-row history does not
-create 8000 text editors. Selected segments are applied through `TextEdit.select()`
-and offscreen rows through the model's plain-text segment accessor, so a
-selection can cross messages and still reaches the context menu, Forward and
-«В заметки»; `selectionText()` copies them in visual order (`sender time`,
-quote, body, blank line between messages). A press without movement keeps the
-normal click action (sender mention, quote jump, body link); a drag selects.
-On ordinary text only (no body link, clickable sender mention or quote jump)
-double click selects the Unicode word (letters/digits/underscore, otherwise
-the adjacent punctuation/whitespace run) and triple click selects the full
-logical line between line breaks (both `\n` and the RichText `U+2028`
-separator); clicks on an action target bypass multi-click entirely, with no
-delayed single-click timer. The click count uses the system
-`mouseDoubleClickInterval`, tolerates a small pointer drift, and queues the
-selection until the lazy `TextEdit` loads; the selected word/line becomes a normal
-selection and is published as PRIMARY selection.
+separate selectable segments, each with a lazy `TextEdit` activated only while
+its segment lies inside the **actual selection bounds** (`_selectionSegmentActive`;
+not every visible row and not on a plain click); offscreen selected rows fall
+back to the model's plain text. Selected segments are applied through
+`TextEdit.select()` and offscreen rows through the model's plain-text segment
+accessor, so a selection can cross messages and still reaches the context menu,
+Forward and «В заметки»; `selectionText()` copies them in visual order
+(`sender time`, quote, body, blank line between messages). A mouse press only
+records the press row/segment in `list.contentItem` coordinates and updates the
+click counter — it does not clear an existing selection, enter `selectionActive`
+or create a `TextEdit`. A press without movement keeps the normal click action
+(sender mention, quote jump, body link); a drag starts the selection lazily only
+after 3 px movement (`_dragToContent`/`_beginDragSelection`). On ordinary text
+only (no body link, clickable sender mention or quote jump) double click selects
+the Unicode word (letters/digits/underscore, otherwise the adjacent
+punctuation/whitespace run) and triple click selects the full logical line
+between line breaks (both `\n` and the RichText `U+2028` separator); clicks on an
+action target bypass multi-click entirely, with no delayed single-click timer.
+The click count uses the system `mouseDoubleClickInterval`, tolerates a small
+pointer drift, and coordinates are mapped from `list.contentItem` into the
+target `TextEdit` (`mapFromItem`) rather than treating MouseArea coordinates as
+editor coordinates. A pending word/line selection survives the lazy editor load
+(`_multiSelectPending`, `_dragReleasePending`) and a rapid third click upgrades
+the word to a line in place without recreating the active editor; the selected
+word/line becomes a normal selection and is published as PRIMARY selection.
 The reply quote is a styled block with a `stanza:jump:` target using the normal
 `_jump_to_message` path. XEP-0393 `>` blockquotes are converted for QML into a
 QML-safe table with one row per quoted line, each carrying a coloured left cell

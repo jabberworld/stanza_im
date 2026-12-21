@@ -142,8 +142,12 @@ Rectangle {
     property int actionSlotWidth: 95
     property color separatorColor: "#cccccc"
     property bool selectionDragging: false
-    property int _selectionFirstRow: 0
-    property int _selectionLastRow: -1
+    property int _pressIndex: -1
+    property string _pressSegment: "body"
+    property bool _dragStarted: false
+    property bool _dragReleasePending: false
+    property real _dragContentX: 0
+    property real _dragContentY: 0
     property int fabSize: 48
     property string actionReactLabel: "React"
     property string actionReplyLabel: "Reply"
@@ -898,17 +902,52 @@ Rectangle {
         return [Math.max(0, first), Math.min(list.count - 1, last)]
     }
 
-    function _refreshSelectionVisibleRange() {
-        var range = root._visibleSelectionRange(40)
-        root._selectionFirstRow = range[0]
-        root._selectionLastRow = range[1]
-    }
-
-    function _selectionRowActive(index) {
+    function _selectionSegmentActive(index, segment) {
         if (!root.selectionActive)
             return false
-        return index >= root._selectionFirstRow
-            && index <= root._selectionLastRow
+        var firstIndex = root.selectionAnchorIndex
+        var lastIndex = root.selectionFocusIndex
+        if (firstIndex < 0 || lastIndex < 0)
+            return false
+        var firstSegment = root.selectionAnchorSegment
+        var lastSegment = root.selectionFocusSegment
+        var firstRank = root._segmentRank(firstSegment)
+        var lastRank = root._segmentRank(lastSegment)
+        if (lastIndex < firstIndex
+                || (lastIndex === firstIndex && lastRank < firstRank)) {
+            var swapIndex = firstIndex
+            firstIndex = lastIndex
+            lastIndex = swapIndex
+            var swapRank = firstRank
+            firstRank = lastRank
+            lastRank = swapRank
+        }
+        if (index < firstIndex || index > lastIndex)
+            return false
+        var rank = root._segmentRank(segment)
+        if (index === firstIndex && rank < firstRank)
+            return false
+        if (index === lastIndex && rank > lastRank)
+            return false
+        return true
+    }
+
+    function segmentContentPoint(index, segment, x, y) {
+        var item = list ? list.itemAtIndex(index) : null
+        var editor = item ? item.segmentEditor(segment) : null
+        if (!editor)
+            return [0, 0]
+        var p = editor.mapToItem(list.contentItem, x, y)
+        return [p.x, p.y]
+    }
+
+    function segmentViewPoint(index, segment, x, y) {
+        var item = list ? list.itemAtIndex(index) : null
+        var editor = item ? item.segmentEditor(segment) : null
+        if (!editor)
+            return [-1, -1]
+        var p = editor.mapToItem(root, x, y)
+        return [p.x, p.y]
     }
 
     function _selectionBounds() {
@@ -991,19 +1030,25 @@ Rectangle {
     function applyVisibleSelection() {
         if (!root.selectionActive)
             return
+        var bounds = root._selectionBounds()
+        if (bounds.firstIndex < 0 || bounds.lastIndex < 0)
+            return
         var range = root._visibleSelectionRange(1)
-        for (var i = range[0]; i <= range[1]; i++) {
+        var first = Math.max(range[0], bounds.firstIndex)
+        var last = Math.min(range[1], bounds.lastIndex)
+        for (var i = first; i <= last; i++) {
             var item = list.itemAtIndex(i)
             if (item)
                 root.applySelectionToRow(item, i)
         }
     }
 
-    function clearSelection() {
-        root.selectionActive = false
+    function _resetSelectionData() {
         root._multiSelectPending = false
-        root._selectionFirstRow = 0
-        root._selectionLastRow = -1
+        root._multiSelectIndex = -1
+        root._multiSelectSegment = "body"
+        root._multiSelectX = 0
+        root._multiSelectY = 0
         root.selectionMoved = false
         root.selectionAnchorIndex = -1
         root.selectionAnchorSegment = "body"
@@ -1013,6 +1058,15 @@ Rectangle {
         root.selectionFocusPos = 0
         root.selectionPendingIndex = -1
         root.selectionPendingSegment = "body"
+        root.selectionPendingX = 0
+        root.selectionPendingY = 0
+    }
+
+    function clearSelection() {
+        root.selectionActive = false
+        root._dragStarted = false
+        root._dragReleasePending = false
+        root._resetSelectionData()
     }
 
     function _isWordChar(ch) {
@@ -1156,14 +1210,28 @@ Rectangle {
     }
 
     function _queueMultiSelection(index, segment, x, y, count) {
+        var seg = segment || "body"
         root._multiSelectPending = true
         root._multiSelectKind = count >= 3 ? "line" : "word"
         root._multiSelectIndex = index
-        root._multiSelectSegment = segment || "body"
+        root._multiSelectSegment = seg
         root._multiSelectX = x
         root._multiSelectY = y
+        root.selectionPendingIndex = index
+        root.selectionPendingSegment = seg
+        root.selectionPendingX = x
+        root.selectionPendingY = y
+        root.selectionAnchorIndex = index
+        root.selectionAnchorSegment = seg
+        root.selectionAnchorPos = 0
+        root.selectionFocusIndex = index
+        root.selectionFocusSegment = seg
+        root.selectionFocusPos = 0
+        root.selectionMoved = false
+        if (!root.selectionActive)
+            root.selectionActive = true
         var item = list ? list.itemAtIndex(index) : null
-        var editor = item ? item.segmentEditor(root._multiSelectSegment) : null
+        var editor = item ? item.segmentEditor(seg) : null
         if (editor && editor.positionAt)
             root._applyMultiSelection()
     }
@@ -1183,7 +1251,9 @@ Rectangle {
         } catch (e) {
             text = root._segmentText(index, segment)
         }
-        var pos = editor.positionAt(root._multiSelectX, root._multiSelectY)
+        var ep = editor.mapFromItem(list.contentItem,
+                                    root._multiSelectX, root._multiSelectY)
+        var pos = editor.positionAt(ep.x, ep.y)
         if (isNaN(pos))
             pos = 0
         pos = Math.max(0, Math.min(text.length, Math.floor(pos)))
@@ -1196,29 +1266,57 @@ Rectangle {
         }
         root.selectSegmentRange(index, segment, range[0],
                                 index, segment, range[1])
-        root.applyVisibleSelection()
         chatBridge.primarySelection(root.selectionText())
         return true
     }
 
+    function _activatePendingEditor() {
+        if (!root.selectionActive || root.selectionPendingIndex < 0)
+            return false
+        var item = list ? list.itemAtIndex(root.selectionPendingIndex) : null
+        var editor = item ? item.segmentEditor(root.selectionPendingSegment)
+            : null
+        if (!editor || !editor.positionAt)
+            return false
+        root.setupSegmentEditor(root.selectionPendingIndex,
+                                root.selectionPendingSegment, editor)
+        return true
+    }
+
     function prepareSelection(index, segment, x, y) {
-        root.clearSelection()
+        var seg = segment || "body"
+        root._multiSelectPending = false
+        root._multiSelectIndex = -1
+        root._multiSelectSegment = "body"
+        root._multiSelectX = 0
+        root._multiSelectY = 0
         root.selectionPendingIndex = index
-        root.selectionPendingSegment = segment || "body"
+        root.selectionPendingSegment = seg
         root.selectionPendingX = x
         root.selectionPendingY = y
-        root._refreshSelectionVisibleRange()
-        root.selectionActive = true
+        root.selectionAnchorIndex = index
+        root.selectionAnchorSegment = seg
+        root.selectionAnchorPos = 0
+        root.selectionFocusIndex = index
+        root.selectionFocusSegment = seg
+        root.selectionFocusPos = 0
+        root.selectionMoved = false
+        if (!root.selectionActive)
+            root.selectionActive = true
+        root._activatePendingEditor()
     }
 
     function beginSelection(index, segment, editor, x, y) {
-        root._refreshSelectionVisibleRange()
         root.selectionActive = true
         root.selectionAnchorIndex = index
         root.selectionFocusIndex = index
         root.selectionAnchorSegment = segment || "body"
         root.selectionFocusSegment = segment || "body"
-        var pos = Math.max(0, Math.min(editor.length, editor.positionAt(x, y)))
+        var ep = editor.mapFromItem(list.contentItem, x, y)
+        var pos = editor.positionAt(ep.x, ep.y)
+        if (isNaN(pos))
+            pos = 0
+        pos = Math.max(0, Math.min(editor.length, Math.floor(pos)))
         root.selectionAnchorPos = pos
         root.selectionFocusPos = pos
         root.selectionMoved = false
@@ -1229,6 +1327,8 @@ Rectangle {
     function updateSelectionAt(x, y) {
         if (!root.selectionActive)
             return
+        root._dragContentX = x
+        root._dragContentY = y
         var index = list.indexAt(x, y)
         if (index < 0) {
             if (y < 0)
@@ -1273,8 +1373,15 @@ Rectangle {
 
     function selectSegmentRange(firstIndex, firstSegment, firstPos,
                                 lastIndex, lastSegment, lastPos) {
-        root.clearSelection()
-        root._refreshSelectionVisibleRange()
+        root._multiSelectPending = false
+        root._multiSelectIndex = -1
+        root._multiSelectSegment = "body"
+        root._multiSelectX = 0
+        root._multiSelectY = 0
+        root.selectionPendingIndex = -1
+        root.selectionPendingSegment = "body"
+        root.selectionPendingX = 0
+        root.selectionPendingY = 0
         root.selectionActive = true
         root.selectionAnchorIndex = firstIndex
         root.selectionAnchorSegment = firstSegment
@@ -1288,40 +1395,62 @@ Rectangle {
         root.applyVisibleSelection()
     }
 
-    function endSelection(index, segment, editor, x, y) {
-        var multiClick = root._activeMultiClick
-        root._activeMultiClick = 0
-        if (multiClick >= 2) {
-            root._queueMultiSelection(index, segment, x, y, multiClick)
-            return
-        }
+    function _finishDragSelection() {
         if (!root.selectionActive)
             return
-        if (!root.selectionMoved) {
-            var item = list.itemAtIndex(index)
-            if (!editor && item)
-                editor = item.segmentEditor(segment)
-            if (!editor && item && segment === "body")
-                editor = item.bodyTextItem
-            var link = editor ? (editor.linkAt(x, y) || "") : ""
-            if (!link && segment === "sender" && item
-                    && root.mentionSenders && !item.outgoingMessage) {
-                link = "stanza:mention:" + encodeURIComponent(
-                    item.senderName || "")
-            } else if (!link && segment === "quote" && item) {
-                link = item.replyTarget
-                    ? "stanza:jump:" + encodeURIComponent(item.replyTarget)
-                    : ""
-            }
-            root.clearSelection()
-            if (link)
-                chatBridge.openLink(link)
-            return
-        }
         root.applyVisibleSelection()
         // Linux PRIMARY selection: selecting text makes it available for
         // middle-click paste without touching the normal clipboard.
         chatBridge.primarySelection(root.selectionText())
+    }
+
+    function endSelection(index, segment, editor, x, y, area) {
+        root.selectionDragging = false
+        var multiClick = root._activeMultiClick
+        root._activeMultiClick = 0
+        var point = area
+            ? area.mapToItem(list.contentItem, x, y)
+            : { x: x, y: y }
+        var wasDrag = root._dragStarted
+        if (wasDrag) {
+            root._dragContentX = point.x
+            root._dragContentY = point.y
+            root.updateSelectionAt(point.x, point.y)
+            if (root.selectionPendingIndex >= 0) {
+                root._dragReleasePending = true
+            } else {
+                root._dragStarted = false
+                root._finishDragSelection()
+            }
+            return
+        }
+        root._dragStarted = false
+        if (multiClick >= 2) {
+            root._queueMultiSelection(index, segment || "body",
+                                      root.selectionPressX,
+                                      root.selectionPressY, multiClick)
+            return
+        }
+        var item = list ? list.itemAtIndex(index) : null
+        if (!editor && item)
+            editor = item.segmentEditor(segment)
+        if (!editor && item && segment === "body")
+            editor = item.bodyTextItem
+        var ep = area && editor
+            ? editor.mapFromItem(area, x, y) : { x: x, y: y }
+        var link = editor ? (editor.linkAt(ep.x, ep.y) || "") : ""
+        if (!link && segment === "sender" && item
+                && root.mentionSenders && !item.outgoingMessage) {
+            link = "stanza:mention:" + encodeURIComponent(
+                item.senderName || "")
+        } else if (!link && segment === "quote" && item) {
+            link = item.replyTarget
+                ? "stanza:jump:" + encodeURIComponent(item.replyTarget)
+                : ""
+        }
+        root.clearSelection()
+        if (link)
+            chatBridge.openLink(link)
     }
 
     function selectionText() {
@@ -1376,6 +1505,17 @@ Rectangle {
                 && root.selectionPendingSegment === segment) {
             root.beginSelection(index, segment, editor,
                 root.selectionPendingX, root.selectionPendingY)
+            if (root._dragReleasePending) {
+                root._dragReleasePending = false
+                root._dragStarted = false
+                root.updateSelectionAt(root._dragContentX,
+                                       root._dragContentY)
+                root._finishDragSelection()
+                return
+            }
+            if (root._dragStarted)
+                root.updateSelectionAt(root._dragContentX,
+                                       root._dragContentY)
         } else {
             root.applySelectionToRow(list.itemAtIndex(index), index)
         }
@@ -1384,22 +1524,62 @@ Rectangle {
             root._applyMultiSelection()
     }
 
-    function startSegmentPress(index, segment, mouse, area) {
+    function _recordSegmentPress(index, segment, x, y, hasAction, now) {
         root.forceActiveFocus()
         root.selectionDragging = true
+        root._dragStarted = false
+        root._dragReleasePending = false
+        root._pressIndex = index
+        root._pressSegment = segment || "body"
+        root._activeMultiClick = root.registerClick(
+            index, segment, x, y, hasAction, now)
+        root.selectionPressX = x
+        root.selectionPressY = y
+    }
+
+    function startSegmentPress(index, segment, mouse, area) {
         var point = area.mapToItem(list.contentItem, mouse.x, mouse.y)
         var action = root._segmentHasAction(index, segment, area,
                                             mouse.x, mouse.y)
-        root._activeMultiClick = root.registerClick(
-            index, segment, point.x, point.y, action, Date.now())
-        root.selectionPressX = point.x
-        root.selectionPressY = point.y
-        root.prepareSelection(index, segment, mouse.x, mouse.y)
+        root._recordSegmentPress(index, segment, point.x, point.y, action,
+                                 Date.now())
+    }
+
+    function _beginDragSelection() {
+        root._dragStarted = true
+        root._dragReleasePending = false
+        root._activeMultiClick = 0
+        root._resetClickState()
+        root.prepareSelection(root._pressIndex, root._pressSegment,
+                              root.selectionPressX, root.selectionPressY)
+    }
+
+    function cancelSegmentPress() {
+        var wasDrag = root._dragStarted
+        root.selectionDragging = false
+        root._dragStarted = false
+        root._dragReleasePending = false
+        root._activeMultiClick = 0
+        root._resetClickState()
+        if (wasDrag)
+            root.clearSelection()
+    }
+
+    function _dragToContent(x, y) {
+        root._dragContentX = x
+        root._dragContentY = y
+        if (!root._dragStarted)
+            root._beginDragSelection()
+        root.updateSelectionAt(x, y)
     }
 
     function dragSegment(mouse, area) {
         var contentPoint = area.mapToItem(list.contentItem, mouse.x, mouse.y)
         var viewPoint = area.mapToItem(list, mouse.x, mouse.y)
+        if (!root._dragStarted
+                && Math.abs(contentPoint.x - root.selectionPressX) <= 3
+                && Math.abs(contentPoint.y - root.selectionPressY) <= 3)
+            return
         if (viewPoint.y < -1) {
             list.contentY = Math.max(0, list.contentY - 18)
         } else if (viewPoint.y > list.height + 1) {
@@ -1408,7 +1588,8 @@ Rectangle {
                 Math.max(0, bottom - list.height),
                 list.contentY + 18)
         }
-        root.updateSelectionAt(contentPoint.x, contentPoint.y)
+        contentPoint = area.mapToItem(list.contentItem, mouse.x, mouse.y)
+        root._dragToContent(contentPoint.x, contentPoint.y)
     }
 
     function pauseMedia() {
@@ -1815,8 +1996,8 @@ Rectangle {
                                 Loader {
                                     id: senderEditLoader
                                     anchors.fill: parent
-                                    active: root.selectionActive
-                                        && root._selectionRowActive(index)
+                                    active: root._selectionSegmentActive(
+                                        index, "sender")
                                     sourceComponent: segmentEditComponent
                                     visible: status === Loader.Ready
                                     onLoaded: {
@@ -1869,9 +2050,9 @@ Rectangle {
                                         if (mouse.button === Qt.LeftButton)
                                             root.endSelection(index, "sender",
                                                 senderEditLoader.item,
-                                                mouse.x, mouse.y)
+                                                mouse.x, mouse.y, senderSelect)
                                     }
-                                    onCanceled: root.selectionDragging = false
+                                    onCanceled: root.cancelSegmentPress()
                                 }
                             }
                             Item {
@@ -2123,8 +2304,8 @@ Rectangle {
                                 Loader {
                                     id: timeEditLoader
                                     anchors.fill: parent
-                                    active: root.selectionActive
-                                        && root._selectionRowActive(index)
+                                    active: root._selectionSegmentActive(
+                                        index, "time")
                                     sourceComponent: segmentEditComponent
                                     visible: status === Loader.Ready
                                     onLoaded: {
@@ -2167,9 +2348,9 @@ Rectangle {
                                         if (mouse.button === Qt.LeftButton)
                                             root.endSelection(index, "time",
                                                 timeEditLoader.item,
-                                                mouse.x, mouse.y)
+                                                mouse.x, mouse.y, timeSelect)
                                     }
-                                    onCanceled: root.selectionDragging = false
+                                    onCanceled: root.cancelSegmentPress()
                                 }
                             }
                         }
@@ -2223,8 +2404,8 @@ Rectangle {
                             Loader {
                                 id: quoteEditLoader
                                 anchors.fill: quoteText
-                                active: root.selectionActive
-                                    && root._selectionRowActive(index)
+                                active: root._selectionSegmentActive(
+                                    index, "quote")
                                 sourceComponent: segmentEditComponent
                                 visible: status === Loader.Ready
                                 onLoaded: {
@@ -2269,9 +2450,9 @@ Rectangle {
                                     if (mouse.button === Qt.LeftButton)
                                         root.endSelection(index, "quote",
                                             quoteEditLoader.item,
-                                            mouse.x, mouse.y)
+                                            mouse.x, mouse.y, quoteSelect)
                                 }
-                                onCanceled: root.selectionDragging = false
+                                onCanceled: root.cancelSegmentPress()
                             }
                             }
                         }
@@ -2320,8 +2501,8 @@ Rectangle {
                                 id: bodyEditLoader
                                 width: parent.width
                                 height: bodyBox.height
-                                active: root.selectionActive
-                                    && root._selectionRowActive(index)
+                                active: root._selectionSegmentActive(index,
+                                    "body")
                                 sourceComponent: bodyEditComponent
                                 visible: status === Loader.Ready
                                 onLoaded: {
@@ -2382,11 +2563,9 @@ Rectangle {
                                     if (mouse.button === Qt.LeftButton)
                                         root.endSelection(index, "body",
                                             bodyEditLoader.item,
-                                            mouse.x, mouse.y)
+                                            mouse.x, mouse.y, bodySelect)
                                 }
-                                onCanceled: {
-                                    root.selectionDragging = false
-                                }
+                                onCanceled: root.cancelSegmentPress()
                             }
                         }
 
@@ -2653,10 +2832,8 @@ Rectangle {
                     root._schedulePin("content-height")
                 }
             }
-            if (root.selectionActive) {
-                root._refreshSelectionVisibleRange()
+            if (root.selectionActive)
                 root.applyVisibleSelection()
-            }
             root.sendVisibleRefs()
         }
         onCountChanged: {
@@ -2678,10 +2855,8 @@ Rectangle {
             root._updateScrollMetrics()
             if (root._stickBottom)
                 root._schedulePin("count")
-            if (root.selectionActive) {
-                root._refreshSelectionVisibleRange()
+            if (root.selectionActive)
                 root.applyVisibleSelection()
-            }
             root.sendVisibleRefs()
         }
 
@@ -2689,8 +2864,6 @@ Rectangle {
             if (root._modelReplacing)
                 return
             root._updateScrollMetrics()
-            if (root.selectionActive)
-                root._refreshSelectionVisibleRange()
             if (root._programmatic || root._pinning)
                 return
             var realBottom = root.atRealBottom()
