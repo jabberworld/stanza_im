@@ -66,6 +66,16 @@ def _find_class_contains(item, token):
     return None
 
 
+def _find_object_name(item, name):
+    if item.objectName() == name:
+        return item
+    for child in item.childItems():
+        found = _find_object_name(child, name)
+        if found is not None:
+            return found
+    return None
+
+
 view = QmlChatView(ChatThemeFactory())
 view.resize(520, 360)
 view.show()
@@ -828,13 +838,14 @@ check("QML avatar spans two text lines",
       and "Math.max(40" in chat_qml
       and "avatar.width + messageRow.spacing" in chat_qml
       and "fillMode: Image.PreserveAspectFit" in chat_qml)
-check("QML action background wraps only the visible buttons",
-      "property int visibleActionCount" in chat_qml
-      and "width: visibleActionCount * root.actionWidth" in chat_qml
-      and "width: actionsRow.implicitWidth" not in chat_qml
+check("QML action root fills the slot and the background wraps the buttons",
+      "id: actionsRoot" in chat_qml
+      and 'objectName: "messageActionBackground"' in chat_qml
+      and "width: actionsRow.implicitWidth + 4" in chat_qml
+      and "visibleActionCount" not in chat_qml
       and "width: root.actionSlotWidth\n"
           "                                        height: root.actionBarHeight"
-      not in chat_qml)
+      in chat_qml)
 _body_select_qml = chat_qml.split("id: bodySelect", 1)[1].split(
     "onCanceled", 1)[0]
 check("QML Ctrl+wheel zooms the chat instead of scrolling",
@@ -890,6 +901,61 @@ check("QML multi-click keeps a pending editor load alive",
       "root.selectionPendingIndex = index" in chat_qml
       and "root._multiSelectPending = true" in chat_qml
       and "if (root._dragReleasePending)" in chat_qml)
+def _action_geometry(extra, message_id):
+    action_view = QmlChatView(ChatThemeFactory())
+    action_view.resize(520, 260)
+    action_view.show()
+    action_view.add_message(
+        sender="Alice", body="action geometry", timestamp="12:00",
+        direction="outgoing" if extra.get("outgoing") else "incoming",
+        message_id=message_id, raw_timestamp="2026-11-22T12:00:00Z",
+        **extra)
+    for _ in range(4):
+        app.processEvents()
+        QtTest.QTest.qWait(25)
+    action_root = action_view.rootObject()
+    action_loader = _find_object_name(action_root, "messageActionsLoader")
+    if action_loader is not None:
+        action_loader.setProperty("active", True)
+    for _ in range(3):
+        app.processEvents()
+        QtTest.QTest.qWait(20)
+    bg = _find_object_name(action_root, "messageActionBackground")
+    row_item = _find_object_name(action_root, "messageActionsRow")
+    root_item = _find_object_name(action_root, "messageActionsRoot")
+    result = None
+    if bg is not None and row_item is not None and root_item is not None:
+        result = {
+            "bg_w": float(bg.property("width")),
+            "bg_x": float(bg.property("x")),
+            "row_w": float(row_item.property("implicitWidth")),
+            "row_x": float(row_item.property("x")),
+            "root_w": float(root_item.property("width")),
+            "action_w": float(action_root.property("actionWidth")),
+        }
+    action_view.shutdown()
+    action_view.deleteLater()
+    app.processEvents()
+    return result
+
+
+for _label, _extra, _count in (
+        ("incoming", {}, 3),
+        ("outgoing", {"outgoing": True}, 5),
+        ("moderatable", {"moderatable": True}, 4)):
+    geom = _action_geometry(_extra, "action-" + _label)
+    expected_row = _count * 17.0 + (_count - 1)
+    check("QML action background hugs the %s buttons" % _label,
+          geom is not None
+          and abs(geom["row_w"] - expected_row) <= 1.0
+          and abs(geom["bg_w"] - (geom["row_w"] + 4.0)) <= 1.0
+          and abs(geom["row_x"] - geom["bg_x"] - 2.0) <= 1.0
+          and abs((geom["bg_x"] + geom["bg_w"])
+                  - (geom["row_x"] + geom["row_w"]) - 2.0) <= 1.0
+          and geom["bg_w"] < geom["root_w"]
+          and geom["root_w"] >= 95.0)
+check("QML action background for a normal incoming message is not slot-wide",
+      (_action_geometry({}, "action-width-only") or {}).get("bg_w", 999) < 70.0)
 check("QML row hover covers the whole message",
       "HoverHandler" in chat_qml and "rowHover.hovered" in chat_qml)
 check("QML message actions include the WebEngine menu button",

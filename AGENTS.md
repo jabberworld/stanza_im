@@ -1547,10 +1547,13 @@ actions still settle immediately.
 Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so
-the timestamp never shifts, while the painted background follows only the
-visible buttons (an explicit count of react/reply/menu plus edit/delete or a
-moderator delete), so an incoming message with three actions has no empty
-fields beside its reaction/menu buttons. The whole action
+the timestamp never shifts, while the painted background is a separate
+centered `Rectangle` inside a transparent slot-filling `Item` root (the Loader
+resizes only that wrapper, never the background): its width is
+`actionsRow.implicitWidth + 4` (2 px padding each side), so it wraps only the
+actually visible buttons (react/reply/menu plus edit/delete or a moderator
+delete) and an incoming three-button message has no empty button-sized fields
+beside its reaction/menu buttons. The whole action
 bar is a hover-only lazy `Loader`,
 so hidden materialized rows keep only the slot and do not allocate its five
 controls. The sender avatar is a two-line block (nick + body line) sized from
