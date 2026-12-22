@@ -1335,6 +1335,13 @@ show/raise/activate calls and emits `attention_requested` instead, so
   it hides only once the last tab is closed.
 - For 1-on-1 chats Esc and Ctrl+W both close the tab; for MUCs Ctrl+W is the
   equivalent of "Leave conference" (with `muc_confirm_leave` when enabled).
+- Closing the current tab returns to the previously active live tab from an
+  MRU activation history (`ChatWindow._tab_history`), not Qt's neighbour by
+  index: opening a new tab D from B (even when appended after C) and closing D
+  restores B; nested closes walk back through earlier active tabs. Closing an
+  inactive tab leaves the current tab active; with no live history the
+  adjacent fallback remains. `close_all()` skips intermediate focus/bind work
+  and clears the history; the shared QML scene moves to the restored tab.
 - The tab-bar context menu offers «Скрыть» for every conversation (a MUC tab
   closes without leaving, like Esc) and «Покинуть конференцию» for conferences
   (the confirmed `_close_tab` leave path). Dragging a tab only updates

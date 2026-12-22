@@ -1980,7 +1980,19 @@ tab is removed, the room stays joined, other tabs keep the window open); on a
 `_chat_dialog_parent`) and closes a 1:1 tab. The tab bar's context menu offers
 «Скрыть» for every conversation (for a conference this closes the tab **without**
 leaving, exactly like Esc) and, for conferences, «Покинуть конференцию» (the
-confirmed `_close_tab` leave path). Dragging a tab only reorders `_tab_order`;
+confirmed `_close_tab` leave path). Closing the **current** tab restores the
+previously active live tab from `ChatWindow._tab_history` (an MRU stack of
+other tabs, maintained by `_on_tab_changed`/`_remember_tab_activation`), not
+the positional neighbour QTabWidget would pick: if B was active, a new tab D
+was appended after C and then closed, B becomes current again (and nested
+A→B→C→D closes walk back C→B→A). Closing an inactive tab keeps the current one
+and only removes that JID from the history; if history has no live target the
+old adjacent fallback still applies. `close_all()` suppresses intermediate
+activation, QML bind/resume and `tab_focused` while tearing tabs down and
+clears the history/active/previous state; `previous_jid()` stays the first
+live history entry for keep-alive/suspension. The shared QML scene follows the
+restored tab (closing a tab bound to it detaches/unbinds without leaving the
+scene on a closed widget). Dragging a tab only reorders `_tab_order`;
 `currentChanged` with the same conversation does not re-run focus/tail/unread
 work, so reordering stays cheap. Focusing a read conversation only mirrors its
 counters; unchanged unread/mention/reaction values and an unchanged window

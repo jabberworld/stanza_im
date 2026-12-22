@@ -360,6 +360,43 @@ scroll_tabs.close_all()
 scroll_tabs.close()
 app.processEvents()
 
+# Closing the current shared-QML tab restores the previously active tab and
+# moves the single QML scene to it (not the tab left of the removed index).
+close_tabs = ChatWindow(ChatThemeFactory())
+close_tabs.set_chat_options({"renderer": "qml"})
+close_a = close_tabs.open_chat("close-a@example.com", "A")
+close_b = close_tabs.open_chat("close-b@example.com", "B")
+close_c = close_tabs.open_chat("close-c@example.com", "C")
+close_tabs._focus_tab("close-b@example.com")
+close_d = close_tabs.open_chat("close-d@example.com", "D")
+check("new QML tab records the previously active tab",
+      close_tabs.current_jid() == "close-d@example.com"
+      and close_tabs.previous_jid() == "close-b@example.com")
+close_tabs._close_tab(close_tabs._tab_widget.currentIndex())
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+close_host = close_tabs._qml_host
+check("closing a new QML tab restores the previous active one",
+      close_tabs.current_jid() == "close-b@example.com"
+      and close_tabs._qml_bound_widget is close_b
+      and close_b._view is close_host
+      and close_host.parent() is close_b._view_slot
+      and len(close_tabs.findChildren(QmlChatView)) == 1)
+close_tabs.close_chat("close-b@example.com")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("the shared QML scene follows the next activation-history tab",
+      close_tabs.current_jid() == "close-c@example.com"
+      and close_tabs._qml_bound_widget is close_c
+      and close_c._view is close_host
+      and close_host.parent() is close_c._view_slot
+      and len(close_tabs.findChildren(QmlChatView)) == 1)
+close_tabs.close_all()
+close_tabs.close()
+app.processEvents()
+
 # An exact materialized range must shrink when contentHeight does; otherwise a
 # stale estimate keeps a blank footer and lets the wheel scroll past the end.
 stale_extent_view = QmlChatView(ChatThemeFactory())

@@ -66,6 +66,12 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._tab_title_length = 30
         self._active_jid: str | None = None
         self._previous_jid: str | None = None
+        # Most-recently-used other tabs (most recent first); closing the
+        # current tab restores the first live entry instead of relying on
+        # QTabWidget's positional neighbour fallback.
+        self._tab_history: list[str] = []
+        self._closing_tab_jid: str | None = None
+        self._closing_all_tabs = False
         self._remote_activity: dict[str, str] = {}
         self._tab_status: dict[str, str] = {}   # jid -> latest show
         self._tab_unread: dict[str, tuple[int, int]] = {}  # jid -> (unread, mentions)
@@ -436,38 +442,99 @@ class ChatWindow(QtWidgets.QMainWindow):
     def get_chat(self, jid: str) -> ChatWidget | None:
         return self._tabs.get(jid)
 
+    def _prune_tab_history(self) -> None:
+        """Drop closed/duplicate entries and keep ``_previous_jid`` current."""
+        current = self._active_jid
+        seen = {current} if current else set()
+        kept = []
+        for candidate in self._tab_history:
+            if (candidate in self._tabs and candidate != current
+                    and candidate not in seen):
+                seen.add(candidate)
+                kept.append(candidate)
+        self._tab_history = kept
+        self._previous_jid = kept[0] if kept else None
+
+    def _remember_tab_activation(self, previous: str | None,
+                                 current: str | None) -> None:
+        """Update the MRU tab history for a real activation change."""
+        history = [jid for jid in self._tab_history if jid != current]
+        closing = self.__dict__.get("_closing_tab_jid")
+        if closing:
+            history = [jid for jid in history if jid != closing]
+        if (previous and previous != closing and previous != current
+                and previous in self._tabs):
+            history = [jid for jid in history if jid != previous]
+            history.insert(0, previous)
+        self._tab_history = history
+        self._active_jid = current
+        self._prune_tab_history()
+
+    def _close_history_target(self, jid: str) -> str | None:
+        """The previously active live tab to restore after closing *jid*."""
+        self._prune_tab_history()
+        for candidate in self._tab_history:
+            if candidate != jid and candidate in self._tabs:
+                return candidate
+        return None
+
     def close_chat(self, jid: str) -> None:
         self._remote_activity.pop(jid, None)
         self._tab_unread.pop(jid, None)
         if jid in self._tabs:
             widget = self._tabs[jid]
-            if self._qml_bound_widget is widget:
-                self._unbind_qml_widget(unparent=True)
-            widget.detach()
-            idx = self._tab_widget.indexOf(widget)
-            if idx >= 0:
-                self._tab_widget.removeTab(idx)
-            # removeTab leaves the page widget parented to the tab widget's
-            # internal stack; without an explicit delete a closed conversation
-            # (and its QWebEngineView/page) would stay alive for the app's
-            # lifetime.
-            widget.setParent(None)
-            widget.deleteLater()
-            del self._tabs[jid]
-            self._tab_order = [j for j in self._tab_order if j != jid]
-            if self._previous_jid == jid:
-                self._previous_jid = None
-            if self._active_jid == jid:
-                self._active_jid = None
-            self._release_qml_if_idle()
+            was_current = self._tab_widget.currentWidget() is widget
+            closing_all = bool(self.__dict__.get("_closing_all_tabs"))
+            target = None
+            if was_current and not closing_all:
+                target = self._close_history_target(jid)
+            self._closing_tab_jid = jid
+            try:
+                if target is not None:
+                    target_widget = self._tabs.get(target)
+                    target_idx = (self._tab_widget.indexOf(target_widget)
+                                  if target_widget is not None else -1)
+                    if target_idx >= 0:
+                        # Switch first: QML bind/resume moves the shared scene
+                        # to the previous active tab, and the closing tab is
+                        # now a non-current removal below.
+                        self._tab_widget.setCurrentIndex(target_idx)
+                if self._qml_bound_widget is widget:
+                    self._unbind_qml_widget(unparent=True)
+                widget.detach()
+                idx = self._tab_widget.indexOf(widget)
+                if idx >= 0:
+                    self._tab_widget.removeTab(idx)
+                # removeTab leaves the page widget parented to the tab widget's
+                # internal stack; without an explicit delete a closed
+                # conversation (and its QWebEngineView/page) would stay alive
+                # for the app's lifetime.
+                widget.setParent(None)
+                widget.deleteLater()
+                del self._tabs[jid]
+                self._tab_order = [j for j in self._tab_order if j != jid]
+                if self._active_jid == jid:
+                    self._active_jid = None
+                self._prune_tab_history()
+                self._release_qml_if_idle()
+            finally:
+                self._closing_tab_jid = None
         if not self._tabs and not self._embedded:
             self.hide()
         self._update_title()
 
     def close_all(self) -> None:
         """Close every open chat tab (e.g. on logout/account switch)."""
-        for jid in list(self._tabs):
-            self.close_chat(jid)
+        self._closing_all_tabs = True
+        try:
+            for jid in list(self._tabs):
+                self.close_chat(jid)
+        finally:
+            self._closing_all_tabs = False
+            self._tab_history.clear()
+            self._previous_jid = None
+            self._active_jid = None
+            self._closing_tab_jid = None
 
     def has_chat(self, jid: str) -> bool:
         return jid in self._tabs
@@ -906,10 +973,8 @@ class ChatWindow(QtWidgets.QMainWindow):
 
     def previous_jid(self) -> str | None:
         """The conversation active immediately before the current one."""
-        jid = self._previous_jid
-        if jid and jid not in self._tabs:
-            return None
-        return jid
+        self._prune_tab_history()
+        return self._previous_jid
 
     def media_for_url(self, url: str) -> dict | None:
         """The XEP-0385 media dict for *url* from any open chat (or ``None``)."""
@@ -1120,6 +1185,10 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._muc_leave_confirm = callback
 
     def _on_tab_changed(self, index: int):
+        if self.__dict__.get("_closing_all_tabs"):
+            # close_all tears every tab down; never bind/resume intermediate
+            # tabs or emit focus work while they are being removed.
+            return
         previous = self._active_jid
         current = None
         widget = self._tab_widget.currentWidget()
@@ -1130,15 +1199,17 @@ class ChatWindow(QtWidgets.QMainWindow):
                 # conversation current.  Do not run focus/tail/unread work
                 # for every intermediate tab position.
                 self._active_jid = current
+                self._prune_tab_history()
                 self._update_title()
                 return
-            self._previous_jid = previous if previous in self._tabs else None
+            self._remember_tab_activation(previous, current)
             self._bind_qml_widget(widget)
             self._resume_widget(widget)
             widget.focus_input()
             self.tab_focused.emit(widget.jid)
         elif current is None:
-            self._previous_jid = previous if previous in self._tabs else None
+            self._active_jid = None
+            self._prune_tab_history()
             self._unbind_qml_widget()
         previous_widget = self._tabs.get(previous) if previous else None
         current_widget = self._tabs.get(current) if current else None
