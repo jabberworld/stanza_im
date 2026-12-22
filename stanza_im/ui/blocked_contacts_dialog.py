@@ -35,7 +35,9 @@ class BlockedContactsDialog(QtWidgets.QDialog):
         add_row = QtWidgets.QHBoxLayout()
         self._jid = QtWidgets.QComboBox(self)
         self._jid.setEditable(True)
+        self._jid.addItem("")
         self._jid.addItems(self._roster_jids())
+        self._jid.setCurrentIndex(0)
         self._jid.setMinimumWidth(240)
         add_row.addWidget(self._jid, 1)
         self._btn_block = QtWidgets.QPushButton(tr("blocked_block"), self)
@@ -119,7 +121,7 @@ class BlockedContactsDialog(QtWidgets.QDialog):
         except Exception as exc:
             self._set_status(tr("blocked_error", error=str(exc)), True)
             return
-        self._jid.setCurrentText("")
+        self._jid.setCurrentIndex(0)
         self._refresh()
 
     def _on_unblock(self) -> None:

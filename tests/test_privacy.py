@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PyQt6 import QtWidgets
 
 from stanza_im.i18n import load as i18n_load
+from stanza_im.i18n import tr
 from stanza_im.core import privacy
 from stanza_im.core.client import (
     NS_BLOCKING, NS_PRIVACY, NS_REPORTING, JabberClient, _block_items)
@@ -355,6 +356,36 @@ blocked_dialog = asyncio.run(_blocked_dialog_smoke())
 check("the blocked dialog lists the blocked JID with its roster name",
       blocked_dialog._list.count() == 1
       and "Alice" in blocked_dialog._list.item(0).text())
+check("the blocked dialog leaves the JID selector empty by default",
+      blocked_dialog._jid.itemText(0) == ""
+      and blocked_dialog._jid.currentIndex() == 0
+      and blocked_dialog._jid.currentText() == "")
+check("every roster contact stays selectable in the JID selector",
+      [blocked_dialog._jid.itemText(index)
+       for index in range(1, blocked_dialog._jid.count())]
+      == ["a@b", "c@d"])
+blocked_dialog._jid.setCurrentText("")
+blocked_dialog._on_block()
+check("blocking with an empty JID selection is rejected",
+      blocked_dialog._status.text() == tr("blocked_empty_jid")
+      and blocked_dialog._client._blocked == {"a@b"})
+
+
+async def _blocked_dialog_reset_smoke():
+    client = _FakePrivacyClient()
+    dialog = BlockedContactsDialog(client)
+    for _ in range(3):
+        await asyncio.sleep(0)
+    dialog._jid.setCurrentText("c@d")
+    await dialog._block("c@d")
+    return dialog
+
+
+reset_dialog = asyncio.run(_blocked_dialog_reset_smoke())
+check("a successful block resets the selector to the empty entry",
+      "c@d" in reset_dialog._client._blocked
+      and reset_dialog._jid.currentIndex() == 0
+      and reset_dialog._jid.currentText() == "")
 
 
 # ── UI: roster strikethrough state ───────────────────────────────

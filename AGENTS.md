@@ -4711,8 +4711,11 @@ text is kept. Returning activity (`eventFilter`) resumes
   Reports are offered whenever blocking is supported (`supports_reports()` →
   `supports_blocking()`), since servers that process reports often do not
   announce `urn:xmpp:reporting:1`. `ui/blocked_contacts_dialog.py`
-  lists/adds/removes blocked JIDs; server pushes and the local operations emit
-  `blocklist_updated`, which refreshes the roster. [`tests/test_privacy.py`]
+  lists/adds/removes blocked JIDs; its editable JID selector begins with an
+  empty entry (no roster contact preselected), followed by the roster JIDs as
+  suggestions, and resets to it after a successful block; server pushes and
+  the local operations emit `blocklist_updated`, which refreshes the roster.
+  [`tests/test_privacy.py`]
 - **Client identity / caps branding**: `JabberClient.__init__` adds a named
   disco identity (`client`/`pc`, `name=APP_NAME`) and overrides
   `xep_0115.caps_node` to the human-readable `Stanza IM <VERSION>` (slixmpp's
