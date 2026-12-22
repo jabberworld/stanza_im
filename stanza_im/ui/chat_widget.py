@@ -2613,7 +2613,17 @@ class ChatWidget(QtWidgets.QWidget):
             self._last_sender = sender
         self._maybe_unblock_after_clear()
 
+    @staticmethod
+    def _status_timestamp(timestamp: str) -> str:
+        """Normalize a non-empty status-line time to local chat time."""
+        value = str(timestamp or "").strip()
+        if not value:
+            return ""
+        from stanza_im.include.utils import ts_to_time
+        return ts_to_time(value)
+
     def add_status(self, text: str, timestamp: str):
+        timestamp = self._status_timestamp(timestamp)
         self._status_lines.append((text, timestamp))
         if len(self._status_lines) > _STATUS_MAX:
             del self._status_lines[:len(self._status_lines) - _STATUS_MAX]

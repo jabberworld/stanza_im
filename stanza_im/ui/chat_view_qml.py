@@ -1201,7 +1201,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 anchor if keep_position else "")
 
     def add_status(self, text: str, timestamp: str = "") -> None:
-        self.add_message(body=text, bodyHtml=text, time=timestamp,
+        stamp = str(timestamp or "").strip()
+        if stamp:
+            from stanza_im.include.utils import ts_to_time
+            stamp = ts_to_time(stamp)
+        self.add_message(body=text, bodyHtml=text, time=stamp,
                          kind="status")
 
     def replace_messages(self, messages: list[dict]) -> None:

@@ -3655,6 +3655,41 @@ class MainWindow(QtWidgets.QMainWindow):
                    else tr("muc_join_failed", reason=condition or code))
         chat.add_status(message, format_time())
 
+    def _on_muc_join_banned(self, room: str, reason: str = "",
+                            actor: str = "") -> None:
+        """The server refused entry because we are banned from the room."""
+        from stanza_im.include.utils import escape_html, format_time
+        client = self._client
+        if client is not None:
+            task = getattr(client, "_muc_join_tasks", {}).get(room)
+            if task is not None and not task.done():
+                task.cancel()
+        reason_text = str(reason or "").strip().replace("\n", " ")
+        html_text = tr("muc_self_banned", room=escape_html(room))
+        plain_text = tr("muc_self_banned", room=room)
+        if reason_text:
+            html_text += f" ({escape_html(reason_text)})"
+            plain_text += f" ({reason_text})"
+        autojoin = bool(client is not None and room in getattr(
+            client, "autojoin_rooms", set()))
+        chat = self._chat_window.get_chat(room)
+        if chat is not None and not autojoin:
+            chat.add_status(html_text, format_time())
+        self._muc_autojoin_tries.pop(room, None)
+        self._muc_user_nick_change_from.pop(room, None)
+        if client is not None:
+            client.autojoin_rooms.discard(room)
+        self._drop_room_ui(room,
+                           close_chat=bool(autojoin or chat is None))
+        if autojoin:
+            self._tray.show_message(APP_NAME, plain_text)
+            if self._config.notifications.osd_enabled:
+                self._osd.show(self._menu_icon("info.svg"), APP_NAME,
+                               plain_text)
+        elif chat is None:
+            QtWidgets.QMessageBox.warning(self._chat_dialog_parent(),
+                                          APP_NAME, plain_text)
+
     def _on_groupchat_presence_error(self, room: str, nick: str,
                                      condition: str) -> None:
         """An error presence for our own occupant — abort a failed join.
@@ -5183,6 +5218,7 @@ class MainWindow(QtWidgets.QMainWindow):
         c.on("whiteboard_activity", self._on_whiteboard_activity)
         c.on("muc_destroyed", self._on_muc_destroyed)
         c.on("muc_join_error", self._on_muc_join_error)
+        c.on("muc_join_banned", self._on_muc_join_banned)
         c.on("groupchat_presence_error", self._on_groupchat_presence_error)
         c.on("captcha_challenge", self._on_captcha_challenge)
         c.on("mam_unavailable", self._on_mam_unavailable)
@@ -11274,7 +11310,36 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_groupchat_presence(self, room: str, nick: str, show: str,
                                status: str, role: str = "",
                                affiliation: str = "", real_jid: str = "",
-                               hats=None, photo_hash: str = ""):
+                               hats=None, photo_hash: str = "",
+                               moderation=None):
+        from stanza_im.include.utils import escape_html, format_time
+        self_nick = self._muc_self_nicks.get(room, "")
+        is_self = bool(self_nick and nick == self_nick)
+        moderation = moderation or {}
+        moderation_kind = str(moderation.get("kind") or "")
+        moderation_reason = (str(moderation.get("reason") or "")
+                             .strip().replace("\n", " "))
+        if show == "unavailable" and moderation_kind and is_self:
+            html_text = tr(f"muc_self_{moderation_kind}",
+                           room=escape_html(room))
+            plain_text = tr(f"muc_self_{moderation_kind}", room=room)
+            if moderation_reason:
+                html_text += f" ({escape_html(moderation_reason)})"
+                plain_text += f" ({moderation_reason})"
+            chat = self._chat_window.get_chat(room)
+            if chat is not None:
+                chat.add_status(html_text, format_time())
+            else:
+                self._tray.show_message(APP_NAME, plain_text)
+                if self._config.notifications.osd_enabled:
+                    self._osd.show(self._menu_icon("muc.svg"), APP_NAME,
+                                   plain_text)
+            self._muc_autojoin_tries.pop(room, None)
+            self._muc_user_nick_change_from.pop(room, None)
+            if self._client is not None:
+                self._client.autojoin_rooms.discard(room)
+            self._drop_room_ui(room, close_chat=False)
+            return
         users = self._muc_users.setdefault(room, {})
         was_present = nick in users
         previous_show = users.get(nick, {}).get("show", "")
@@ -11316,19 +11381,26 @@ class MainWindow(QtWidgets.QMainWindow):
             ready = (room in self._muc_joined
                      and time.monotonic()
                      - self._muc_join_grace.get(room, 0.0) >= _MUC_JOIN_GRACE_S)
-            if ready and self._config.chat.muc_show_presence and show == "unavailable":
-                chat.add_status(tr("muc_user_left", nick=nick), time.strftime("%H:%M:%S"))
+            if (ready and self._config.chat.muc_show_presence
+                    and show == "unavailable" and moderation_kind
+                    and not is_self):
+                msg = tr(f"muc_user_{moderation_kind}",
+                         nick=escape_html(nick))
+                if moderation_reason:
+                    msg += f" ({escape_html(moderation_reason)})"
+                chat.add_status(msg, format_time())
+            elif ready and self._config.chat.muc_show_presence and show == "unavailable":
+                chat.add_status(tr("muc_user_left", nick=nick), format_time())
             elif ready and self._config.chat.muc_show_presence and not was_present:
-                chat.add_status(tr("muc_user_joined", nick=nick), time.strftime("%H:%M:%S"))
+                chat.add_status(tr("muc_user_joined", nick=nick), format_time())
             elif (ready and self._config.chat.muc_show_status and was_present
                   and previous_show != show):
-                from stanza_im.include.utils import escape_html
                 msg = tr("muc_status_changed",
                          nick=escape_html(nick),
                          status=tr(f"status_{show}"))
                 if self._config.chat.muc_show_status_text and status.strip():
                     msg += f" ({escape_html(status.strip())})"
-                chat.add_status(msg, time.strftime("%H:%M:%S"))
+                chat.add_status(msg, format_time())
         if nick == self._muc_self_nicks.get(room):
             self._sync_conference_roster(room)
         # Keep the private-message row of this occupant in step with presence.

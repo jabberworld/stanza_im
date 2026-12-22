@@ -1663,7 +1663,8 @@ Template files:
 - `Incoming/NextContent.html` — consecutive message from same contact
 - `Outgoing/Content.html` — first message from self
 - `Outgoing/NextContent.html` — consecutive message from self
-- `Status.html` — system/status messages
+- `Status.html` — system/status messages (renders `%time%`; the QML status row
+  prefixes the same normalized `HH:MM:SS` timestamp and omits it when empty)
 - `main.css` — base stylesheet
 - `Variants/*.css` — 27 color variant stylesheets
 
@@ -2078,6 +2079,23 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   are rendered only after a successful join: `MainWindow` tracks `_muc_joined`
   (set in `_on_muc_joined`) and a 2 s `_muc_join_grace`, so the server's initial
   occupant dump is never shown as "X joined" even when history loading lags.
+- **Kick/ban statuses**: `client._muc_moderation_info` reads the `muc#user`
+  status/item of MUC presences and join errors (`307`/role `none` → kicked;
+  `301`/`outcast` → banned; reason/actor extracted). A moderation dict is
+  appended to `groupchat_presence` only when present. A self kick/ban adds
+  `muc_self_kicked`/`muc_self_banned` with the current time to the open room
+  tab (or tray/OSD when none), marks `GroupChatInfo.joined = False`, clears the
+  active room UI while keeping the tab as history (`close_chat=False`), and
+  stops auto-join retries; another occupant gets `muc_user_kicked`/
+  `muc_user_banned` with the reason instead of the generic left line (gated by
+  `chat.muc_show_presence`). A banned join rejection emits deduped
+  `muc_join_banned(room, reason, actor)` instead of `muc_join_error`; a manual
+  join keeps its tab with the `muc_self_banned` status, an auto-join closes the
+  tab and shows the same text via tray/OSD. Ordinary forbidden/members-only
+  join errors keep the existing `_abort_muc_join` path. Status lines carry the
+  local timestamp from `ts_to_time`; the QML `statusText` delegate prefixes it
+  (empty history-load markers remain timestampless), matching the WebEngine
+  `Status.html` and QTextBrowser status rendering.
 - A MUC join error presence is caught by a dedicated `MatchXPath` handler
   (`client._on_muc_join_error_stanza`) because `join_muc_wait` does not reliably
   raise for it and slixmpp routes it to `muc::<room>::presence-error` rather than

@@ -1968,10 +1968,15 @@ Rectangle {
                 Component {
                     id: statusTextComponent
                     Text {
+                        objectName: "statusText"
                         width: parent ? parent.width : 0
                         text: model.unreadMarker
                             ? root.unreadLabel
-                            : (model.kind === "status" ? model.bodyHtml : "")
+                            : (model.kind === "status"
+                                ? (((model.time || "").length > 0
+                                    ? model.time + " " : "")
+                                   + (model.bodyHtml || ""))
+                                : "")
                         color: root.mutedColor
                         font.family: root.bodyFontFamily
                         font.pixelSize: Math.max(9, root.senderFontSize)

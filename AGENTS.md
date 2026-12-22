@@ -601,6 +601,30 @@ its tab closed, and the reason is shown — a `QMessageBox` with
 `muc_join_cannot_join` for a manual join, a tray balloon/OSD for an auto-join — a
 members-only room cannot be entered until we are added, so nothing is left
 looking like a joined room.
+**MUC kick/ban statuses**: `client._muc_moderation_info` parses the
+`muc#user` item of MUC presences/join errors: code `307` (or role `none` with
+an actor) is a kick, code `301` or affiliation `outcast` is a ban, and
+`<reason>`/`<actor>` are preserved. Ordinary `groupchat_presence` keeps its
+9-argument shape unless a moderation dict is present (appended as the last
+argument). A self kick/ban first adds `muc_self_kicked`/`muc_self_banned`
+(with reason when present, timestamp via `format_time()`) to the open room tab
+(or a tray/OSD notice when no tab exists), clears the active room state
+(`_drop_room_ui(..., close_chat=False)` keeps the tab as history), marks the
+client `GroupChatInfo.joined = False` and stops auto-join retries. Another
+participant's kick/ban replaces the generic `muc_user_left` line with
+`muc_user_kicked`/`muc_user_banned` (also timestamped), gated by
+`chat.muc_show_presence`. A banned join rejection (condition `banned`,
+outcast item or status 301) is deduped by `client._emit_muc_join_banned` and
+emitted as `muc_join_banned(room, reason, actor)` instead of generic
+`muc_join_error`; `MainWindow._on_muc_join_banned` cancels the pending join and
+keeps a manual room tab open with the `muc_self_banned` status, while an
+auto-join closes the hidden tab and shows the same text in a tray balloon/OSD.
+Ordinary `muc_join_error` handling (forbidden/members-only/etc.) is unchanged.
+All status lines carry a normalized local timestamp: `ChatWidget.add_status`
+and `QmlChatView.add_status` run non-empty times through `ts_to_time`, the QML
+`statusText` delegate prefixes `model.time` before the body (skipping empty
+history markers), and the WebEngine `Status.html`/fallback renderers already
+show `%time%`/`(timestamp)`. [`tests/test_muc_moderation.py`]
 `client._on_session_start` sends the initial presence **first**, before the
 roster request and bookmark/PEP work, then fetches the bookmark list in the
 background and joins the auto-join rooms from it; a room removed on another
@@ -1563,7 +1587,9 @@ the chat fonts with `PreserveAspectFit`; the text column is inset by its width.
 Status/unread text, quote blocks, media previews and quick-response/
 reaction rows are also Loader-backed and instantiated only when their row has
 that content; the first unread message row renders both its divider and the
-message (only `status` rows hide the message row). A failed image preview shows
+message (only `status` rows hide the message row). Status rows show their
+timestamp (`model.time`) before the text in `statusText`, omitted for
+timestampless markers such as the history-load link. A failed image preview shows
 a placeholder card (icon + file name, click opens the viewer) instead of a bare
 URL. A reaction chip's `ToolTip`
 shows the same `compute_reactions` `title` (reactors and times) as the WebEngine

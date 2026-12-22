@@ -27,6 +27,7 @@ from stanza_im.core.storage import Config
 from stanza_im.i18n import load as i18n_load
 from stanza_im.include.images import image_file_size
 from stanza_im.include.media import MediaCache
+from stanza_im.include.utils import ts_to_time
 from stanza_im.ui.chat_themes import ChatThemeFactory
 from stanza_im.ui.chat_view_qml import QmlChatView
 from stanza_im.ui.chat_widget import ChatWidget
@@ -2556,6 +2557,43 @@ check("ChatWidget receipt marks reach the QML model and rendered row",
 receipt_widget.close()
 receipt_widget.detach()
 receipt_widget.deleteLater()
+app.processEvents()
+
+# Status/system rows show their timestamp (and leave it off when empty).
+_status_view = QmlChatView(ChatThemeFactory())
+_status_view.resize(520, 320)
+_status_view.show()
+_status_iso = "2026-12-22T12:34:56Z"
+_status_iso_time = ts_to_time(_status_iso)
+_status_view.add_status("Alice entered", "12:01:02")
+_status_view.add_status("OMEMO enabled", _status_iso)
+_status_view.add_status("history marker", "")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+_status_root = _status_view.rootObject()
+_status_list = _find_class(_status_root, "QQuickListView")
+_status_texts = []
+if _status_list is not None:
+    for _idx in range(3):
+        _it = _status_list.itemAtIndex(_idx)
+        if _it is not None:
+            _txt = _find_object_name(_it, "statusText")
+            _status_texts.append("" if _txt is None else str(
+                _txt.property("text") or ""))
+check("QML status rows show their time before the text",
+      _status_texts == ["12:01:02 Alice entered",
+                        _status_iso_time + " OMEMO enabled",
+                        "history marker"])
+check("QML status rows keep normalized local time",
+      "T" not in _status_iso_time
+      and _status_view._model.row(1)["time"] == _status_iso_time)
+check("ChatWidget normalizes ISO status timestamps",
+      ChatWidget._status_timestamp(_status_iso) == _status_iso_time
+      and ChatWidget._status_timestamp("") == ""
+      and ChatWidget._status_timestamp("12:01:02") == "12:01:02")
+_status_view.shutdown()
+_status_view.deleteLater()
 app.processEvents()
 
 print()

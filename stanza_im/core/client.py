@@ -101,6 +101,50 @@ def _muc_destroy_info(pres) -> dict | None:
         "reason": ((reason.text or "").strip() if reason is not None else ""),
         "alternate": str(destroy.get("jid") or ""),
     }
+
+def _muc_moderation_info(pres) -> dict | None:
+    """XEP-0045 kick/ban details of a MUC presence, or ``None``.
+
+    A kick carries status code 307; a ban (an outcast affiliation) carries
+    code 301.  Some servers put the status only in the ``muc#user`` item of a
+    join error, so accept either the code or the outcast affiliation.
+    """
+    try:
+        x = pres.xml.find("{%s}x" % NS_MUC_USER)
+    except AttributeError:
+        return None
+    if x is None:
+        return None
+    codes = set()
+    for status in x.findall("{%s}status" % NS_MUC_USER):
+        try:
+            codes.add(int(str(status.get("code") or "0")))
+        except (TypeError, ValueError):
+            pass
+    item = x.find("{%s}item" % NS_MUC_USER)
+    affiliation = role = reason = actor = ""
+    if item is not None:
+        affiliation = str(item.get("affiliation") or "")
+        role = str(item.get("role") or "")
+        reason_node = item.find("{%s}reason" % NS_MUC_USER)
+        if reason_node is not None:
+            reason = str(reason_node.text or "").strip()
+        actor_node = item.find("{%s}actor" % NS_MUC_USER)
+        if actor_node is not None:
+            actor = str(actor_node.get("nick") or actor_node.get("jid")
+                        or "").strip()
+    kind = ""
+    if 301 in codes or affiliation == "outcast":
+        kind = "banned"
+    elif 307 in codes or (role == "none" and actor
+                          and affiliation != "outcast"):
+        kind = "kicked"
+    if not kind:
+        return None
+    return {"kind": kind, "reason": reason, "actor": actor,
+            "codes": sorted(codes)}
+
+
 def _vcard_photo_hash(pres) -> str:
     """The XEP-0153 avatar hash carried by a MUC presence ("" when none)."""
     try:
@@ -1638,6 +1682,7 @@ class JabberClient:
         self._roster_cache_cleared = False
         self._roster_save_handle = None
         self._muc_join_tasks: dict[str, asyncio.Task] = {}
+        self._muc_join_banned_seen: set[str] = set()
         self._muc_last_activity: dict[str, float] = {}
         self._muc_self_ping_task: asyncio.Task | None = None
         self._muc_self_ping_busy: set[str] = set()
@@ -1885,6 +1930,12 @@ class JabberClient:
         if gi is not None and gi.joined:
             return  # an error for a room we already joined is a kick, not a join
         condition, code = _presence_error_condition(pres)
+        moderation = _muc_moderation_info(pres)
+        if condition == "banned" or (
+                moderation is not None
+                and moderation.get("kind") == "banned"):
+            self._emit_muc_join_banned(room, moderation or {})
+            return
         logger.info("MUC join rejected for %s: %s (%s)", room, condition, code)
         self.emit("muc_join_error", room, condition, code)
 
@@ -3429,6 +3480,9 @@ class JabberClient:
         subject and the initial occupant list.
         """
         self._known_rooms.add(room)
+        seen = getattr(self, "_muc_join_banned_seen", None)
+        if seen is not None:
+            seen.discard(room)
         gi = self.groupchats.setdefault(
             room, GroupChatInfo(room=room, nick=nick))
         gi.nick = nick
@@ -3471,6 +3525,12 @@ class JabberClient:
                 return
             condition, code = _presence_error_condition(
                 getattr(exc, "presence", None), "unknown")
+            moderation = _muc_moderation_info(pres)
+            if condition == "banned" or (
+                    moderation is not None
+                    and moderation.get("kind") == "banned"):
+                self._emit_muc_join_banned(room, moderation or {})
+                return
             logger.info("MUC join rejected for %s: %s (%s)", room, condition, code)
             self.emit("muc_join_error", room, condition, str(code))
             return
@@ -3509,12 +3569,30 @@ class JabberClient:
         self._emit_muc_joined(room, subject, list(occupants or []),
                               created=created)
 
+    def _emit_muc_join_banned(self, room: str, info: dict | None = None) -> None:
+        """Emit a ban rejection once per join attempt."""
+        seen = getattr(self, "_muc_join_banned_seen", None)
+        if seen is None:
+            seen = self._muc_join_banned_seen = set()
+        if room in seen:
+            return
+        seen.add(room)
+        info = info or {}
+        reason = str(info.get("reason") or "")
+        actor = str(info.get("actor") or "")
+        logger.info("MUC join banned for %s: actor=%s reason=%s",
+                    room, actor or "-", reason or "-")
+        self.emit("muc_join_banned", room, reason, actor)
+
     def _emit_muc_joined(self, room: str, subject: str = "",
                          occupants: list | None = None,
                          created: bool = False) -> None:
         gi = self.groupchats.get(room)
         if not gi:
             return
+        seen = getattr(self, "_muc_join_banned_seen", None)
+        if seen is not None:
+            seen.discard(room)
         if gi.pending_history:
             self._store_muc_history(room, gi.pending_history)
             gi.pending_history = []
@@ -8330,6 +8408,14 @@ class JabberClient:
             except Exception:  # noqa: BLE001
                 error = {}
             condition = str(error.get("condition", "") or "")
+            moderation = _muc_moderation_info(pres)
+            if condition == "banned" or (
+                    moderation is not None
+                    and moderation.get("kind") == "banned"):
+                gi_existing = self.groupchats.get(room)
+                if gi_existing is None or not gi_existing.joined:
+                    self._emit_muc_join_banned(room, moderation or {})
+                    return
             self.emit("groupchat_presence_error", room, nick, condition)
             return
         destroy = _muc_destroy_info(pres)
@@ -8380,6 +8466,8 @@ class JabberClient:
 
         hats = hats_mod.parse_hats(pres)
         photo_hash = _vcard_photo_hash(pres)
+        moderation = (_muc_moderation_info(pres)
+                      if show == "unavailable" else None)
 
         gi = self.groupchats.setdefault(room, GroupChatInfo(room=room, nick=nick))
         if show == "unavailable":
@@ -8417,8 +8505,16 @@ class JabberClient:
                 created = False
             self._emit_muc_joined(room, gi.subject, list(gi.users),
                                   created=created)
-        self.emit("groupchat_presence", room, nick, show, status, role,
-                  affiliation, real_jid, hats, photo_hash)
+        if moderation is not None and nick == gi.nick:
+            # A self kick/ban ends the active membership immediately; the
+            # UI still receives the event and keeps the room tab as history.
+            gi.joined = False
+        if moderation is None:
+            self.emit("groupchat_presence", room, nick, show, status, role,
+                      affiliation, real_jid, hats, photo_hash)
+        else:
+            self.emit("groupchat_presence", room, nick, show, status, role,
+                      affiliation, real_jid, hats, photo_hash, moderation)
 
     async def _prefetch_muc_version(self, room: str, nick: str,
                                     jid: str) -> None:
