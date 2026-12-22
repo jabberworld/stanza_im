@@ -2609,8 +2609,13 @@ Rectangle {
 
                         Item {
                             id: bodyBox
+                            objectName: "messageBodyBox"
+                            readonly property bool hasBody: (model.displayHtml
+                                || model.bodyHtml || "").length > 0
+                            visible: hasBody
                             width: parent.width
-                            height: Math.max(1, bodyText.implicitHeight)
+                            height: hasBody
+                                ? Math.max(1, bodyText.implicitHeight) : 0
 
                             Text {
                                 id: bodyText
@@ -2720,125 +2725,8 @@ Rectangle {
                         }
 
                         Loader {
-                            id: reactionsLoader
-                            width: parent.width
-                            active: row.reactionsData.length > 0
-                            sourceComponent: reactionsComponent
-                        }
-                        Component {
-                            id: reactionsComponent
-                            Flow {
-                                width: reactionsLoader.width
-                                spacing: 4
-                            Repeater {
-                                model: row.reactionsData
-                                delegate: Rectangle {
-                                    height: 20
-                                    radius: 10
-                                    width: chipText.implicitWidth + 10
-                                    color: modelData.mine
-                                        ? "#dbeafe" : "#f0f0f0"
-                                    Text {
-                                        id: chipText
-                                        anchors.centerIn: parent
-                                        text: modelData.emoji +
-                                            (modelData.count > 1
-                                                ? " " + modelData.count : "")
-                                        font.family: root.emojiFontFamily
-                                        font.pixelSize: Math.max(9,
-                                            root.senderFontSize)
-                                    }
-                                    MouseArea {
-                                        id: chipMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            var ref = encodeURIComponent(
-                                                row.stableRef || "")
-                                            var emoji = encodeURIComponent(
-                                                modelData.emoji || "")
-                                            chatBridge.openLink(
-                                                modelData.mine
-                                                    ? "stanza:unreact:" + ref +
-                                                      "/" + emoji
-                                                    : "stanza:react-like:" + ref +
-                                                      "/" + emoji)
-                                        }
-                                        ToolTip {
-                                            objectName: "reactionChipToolTip"
-                                            visible: chipMouse.containsMouse
-                                            text: modelData.title || modelData.emoji || ""
-                                            delay: 400
-                                        }
-                                    }
-                                }
-                            }
-                            }
-                        }
-
-                        Loader {
-                            id: quickLoader
-                            width: parent.width
-                            active: !!(row.quickData
-                                && (row.quickData.responses
-                                    || row.quickData.actions))
-                            sourceComponent: quickComponent
-                        }
-                        Component {
-                            id: quickComponent
-                            Flow {
-                                width: quickLoader.width
-                                spacing: 6
-                            Repeater {
-                                model: (row.quickActive
-                                    && row.quickData
-                                    && row.quickData.responses)
-                                    ? row.quickData.responses : []
-                                delegate: Rectangle {
-                                    height: 24; radius: 4
-                                    width: quickText.implicitWidth + 12
-                                    color: "#e8f0fe"
-                                    Text { id: quickText; anchors.centerIn: parent
-                                        text: modelData.label || modelData.value
-                                        color: "#1a73e8"; font.pixelSize: 11 }
-                                    MouseArea { anchors.fill: parent
-                                        onClicked: chatBridge.openLink(
-                                            "stanza:quick:response/" +
-                                            encodeURIComponent(
-                                                row.quickRef || "") +
-                                            "/" + encodeURIComponent(
-                                                modelData.value || "") + "/" +
-                                            encodeURIComponent(
-                                                modelData.lang || "")) }
-                                }
-                            }
-
-                            Repeater {
-                                model: row.quickData
-                                    ? (row.quickData.actions || []) : []
-                                delegate: Rectangle {
-                                    height: 24; radius: 4
-                                    width: quickActionText.implicitWidth + 12
-                                    color: "#f1f3f4"
-                                    Text { id: quickActionText
-                                        anchors.centerIn: parent
-                                        text: modelData.label || modelData.id
-                                        color: "#3c4043"; font.pixelSize: 11 }
-                                    MouseArea { anchors.fill: parent
-                                        onClicked: chatBridge.openLink(
-                                            "stanza:quick:action/" +
-                                            encodeURIComponent(
-                                                row.quickRef || "") +
-                                            "/" + encodeURIComponent(
-                                                modelData.id || "")) }
-                                }
-                            }
-                            }
-                        }
-
-                        Loader {
                             id: inlineMedia
+                            objectName: "inlineMediaLoader"
                             active: !!(model.media && model.media.url
                                 && model.media.preview
                                 && (model.media.kind === "video"
@@ -2867,6 +2755,7 @@ Rectangle {
 
                         Loader {
                             id: mediaImageLoader
+                            objectName: "mediaImageLoader"
                             width: parent.width
                             active: !!(model.media && model.media.url
                                 && model.media.preview
@@ -2938,6 +2827,127 @@ Rectangle {
                                 }
                             }
                         }
+
+                        Loader {
+                            id: reactionsLoader
+                            objectName: "reactionsLoader"
+                            width: parent.width
+                            active: row.reactionsData.length > 0
+                            sourceComponent: reactionsComponent
+                        }
+                        Component {
+                            id: reactionsComponent
+                            Flow {
+                                width: reactionsLoader.width
+                                spacing: 4
+                            Repeater {
+                                model: row.reactionsData
+                                delegate: Rectangle {
+                                    height: 20
+                                    radius: 10
+                                    width: chipText.implicitWidth + 10
+                                    color: modelData.mine
+                                        ? "#dbeafe" : "#f0f0f0"
+                                    Text {
+                                        id: chipText
+                                        anchors.centerIn: parent
+                                        text: modelData.emoji +
+                                            (modelData.count > 1
+                                                ? " " + modelData.count : "")
+                                        font.family: root.emojiFontFamily
+                                        font.pixelSize: Math.max(9,
+                                            root.senderFontSize)
+                                    }
+                                    MouseArea {
+                                        id: chipMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            var ref = encodeURIComponent(
+                                                row.stableRef || "")
+                                            var emoji = encodeURIComponent(
+                                                modelData.emoji || "")
+                                            chatBridge.openLink(
+                                                modelData.mine
+                                                    ? "stanza:unreact:" + ref +
+                                                      "/" + emoji
+                                                    : "stanza:react-like:" + ref +
+                                                      "/" + emoji)
+                                        }
+                                        ToolTip {
+                                            objectName: "reactionChipToolTip"
+                                            visible: chipMouse.containsMouse
+                                            text: modelData.title || modelData.emoji || ""
+                                            delay: 400
+                                        }
+                                    }
+                                }
+                            }
+                            }
+                        }
+
+                        Loader {
+                            id: quickLoader
+                            objectName: "quickLoader"
+                            width: parent.width
+                            active: !!(row.quickData
+                                && (row.quickData.responses
+                                    || row.quickData.actions))
+                            sourceComponent: quickComponent
+                        }
+                        Component {
+                            id: quickComponent
+                            Flow {
+                                width: quickLoader.width
+                                spacing: 6
+                            Repeater {
+                                model: (row.quickActive
+                                    && row.quickData
+                                    && row.quickData.responses)
+                                    ? row.quickData.responses : []
+                                delegate: Rectangle {
+                                    height: 24; radius: 4
+                                    width: quickText.implicitWidth + 12
+                                    color: "#e8f0fe"
+                                    Text { id: quickText; anchors.centerIn: parent
+                                        text: modelData.label || modelData.value
+                                        color: "#1a73e8"; font.pixelSize: 11 }
+                                    MouseArea { anchors.fill: parent
+                                        onClicked: chatBridge.openLink(
+                                            "stanza:quick:response/" +
+                                            encodeURIComponent(
+                                                row.quickRef || "") +
+                                            "/" + encodeURIComponent(
+                                                modelData.value || "") + "/" +
+                                            encodeURIComponent(
+                                                modelData.lang || "")) }
+                                }
+                            }
+
+                            Repeater {
+                                model: row.quickData
+                                    ? (row.quickData.actions || []) : []
+                                delegate: Rectangle {
+                                    height: 24; radius: 4
+                                    width: quickActionText.implicitWidth + 12
+                                    color: "#f1f3f4"
+                                    Text { id: quickActionText
+                                        anchors.centerIn: parent
+                                        text: modelData.label || modelData.id
+                                        color: "#3c4043"; font.pixelSize: 11 }
+                                    MouseArea { anchors.fill: parent
+                                        onClicked: chatBridge.openLink(
+                                            "stanza:quick:action/" +
+                                            encodeURIComponent(
+                                                row.quickRef || "") +
+                                            "/" + encodeURIComponent(
+                                                modelData.id || "")) }
+                                }
+                            }
+                            }
+                        }
+
                     }
                 }
             }

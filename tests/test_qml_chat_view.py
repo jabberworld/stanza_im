@@ -731,6 +731,71 @@ updated_media = media_view._model.row(0)["media"]
 check("a thumbnail update keeps the cached file without the data URI",
       bool(updated_media.get("thumbnailFile"))
       and not updated_media.get("thumbnail"))
+
+# A media preview must sit where the hidden URL was (the empty body collapses)
+# and before reactions / quick responses, matching the WebEngine order.
+_chat_qml_for_order = open(os.path.join(
+    _ROOT, "resources/qml/chat/ChatView.qml"), encoding="utf-8").read()
+check("QML renders media previews before reactions and quick responses",
+      _chat_qml_for_order.index("id: bodyBox")
+      < _chat_qml_for_order.index("id: inlineMedia\n")
+      < _chat_qml_for_order.index("id: mediaImageLoader\n")
+      < _chat_qml_for_order.index("id: reactionsLoader\n")
+      < _chat_qml_for_order.index("id: quickLoader\n"))
+_stack_view = QmlChatView(media_theme)
+_stack_view.resize(520, 360)
+_stack_view.show()
+_stack_reaction = [{"emoji": "👍", "count": 1, "mine": False,
+                    "title": "Bob"}]
+_stack_view.add_message(
+    sender="Bob", body="https://example.com/pic.png", timestamp="12:20",
+    direction="incoming", message_id="stack-media",
+    raw_timestamp="2026-11-22T12:20:00Z", reactions=_stack_reaction)
+_stack_view.add_message(
+    sender="Bob", body="caption https://example.com/pic.png",
+    timestamp="12:21", direction="incoming", message_id="stack-caption",
+    raw_timestamp="2026-11-22T12:21:00Z", reactions=_stack_reaction)
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+_stack_root = _stack_view.rootObject()
+_stack_list = _find_class(_stack_root, "QQuickListView")
+_stack_items = []
+if _stack_list is not None:
+    for _index in (0, 1):
+        _item = _stack_list.itemAtIndex(_index)
+        if _item is not None:
+            _stack_items.append((_item,
+                _find_object_name(_item, "messageBodyBox"),
+                _find_object_name(_item, "mediaImageLoader"),
+                _find_object_name(_item, "reactionsLoader")))
+check("both QML media rows are materialized for layout checks",
+      len(_stack_items) == 2
+      and all(body is not None and media is not None
+              and reactions is not None
+              for _item, body, media, reactions in _stack_items))
+if len(_stack_items) == 2:
+    _plain_item, _plain_body, _plain_media, _plain_reactions = _stack_items[0]
+    _cap_item, _cap_body, _cap_media, _cap_reactions = _stack_items[1]
+    check("a media-only QML body collapses instead of leaving blank space",
+          _plain_body.property("visible") is False
+          and float(_plain_body.property("height")) == 0
+          and float(_plain_media.property("height")) > 0
+          and float(_plain_media.property("y"))
+              <= float(_plain_reactions.property("y")))
+    _caption_text = _find_object_name(_cap_body, "bodyText")
+    check("a media caption stays above its preview and reactions",
+          _cap_body.property("visible") is True
+          and "caption" in str(_caption_text.property("text") or "")
+          and "example.com" not in str(_caption_text.property("text") or "")
+          and float(_cap_body.property("y"))
+              < float(_cap_media.property("y"))
+          and float(_cap_media.property("y"))
+              <= float(_cap_reactions.property("y")))
+_stack_view.shutdown()
+_stack_view.deleteLater()
+app.processEvents()
+
 # QML rows request previews lazily for visible rows only, and respect the
 # per-chat image limit before starting a download.
 _lazy_service = MediaPreviewService(cache)

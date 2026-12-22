@@ -1572,9 +1572,12 @@ chip, so the QML view also answers who reacted. A text-selection drag has
 switches the cursor to `Qt.PointingHandCursor` (via `Text.linkAt`), while plain
 text keeps the I-beam.
 When `chat.media_preview` allows a URL's kind, the QML body hides the fallback
-URL and renders the preview/player card instead; the audio/video card stays
-lazy (`InlineMediaPlayer.qml` after a click) and its controls provide
-seek/volume/open-viewer. QML rows never start downloads while the model is
+URL and renders the preview/player card instead; an empty body collapses
+(`messageBodyBox` height 0) rather than reserving a blank line, while a caption
+stays above the preview, and the media loaders precede the reactions/quick
+loaders in the delegate column (body -> preview -> reactions -> quick). The
+audio/video card stays lazy (`InlineMediaPlayer.qml` after a click) and its
+controls provide seek/volume/open-viewer. QML rows never start downloads while the model is
 built: `_row()` only reads an already cached thumbnail (and registers media),
 and `_on_visible_refs()` requests the image/video preview only for rows that
 are actually visible (and skips images over the per-chat limit). When the
