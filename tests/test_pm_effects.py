@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PyQt6 import QtWidgets
 
 from stanza_im.i18n import load as i18n_load
+from stanza_im.i18n import tr
 from stanza_im.ui import chat_themes
 from stanza_im.ui.chat_widget import ChatWidget
 from stanza_im.ui.main_window import MainWindow
@@ -94,12 +95,23 @@ win3._client = _Client()
 win3._pm_targets = {"room@conf.example/Nick": ("room@conf.example", "Nick")}
 win3._muc_users = {"room@conf.example": {
     "Nick": {"nick": "Nick", "show": "offline",
+             "real_jid": "nick@example.com/phone",
              "avatar_path": "/participant-avatar.png"}}}
 win3._participant_info = lambda room, nick: win3._muc_users[room][nick]
 html, avatar = MainWindow._roster_tooltip(win3, "room@conf.example/Nick")
 check("the PM tooltip names the participant", "<b>Nick</b>" in html)
 check("the PM tooltip uses the participant avatar",
       avatar == "/participant-avatar.png")
+check("the PM tooltip shows the source conference JID",
+      tr("tooltip_conference_jid") + ": room@conf.example" in html)
+check("the PM tooltip shows the participant real JID",
+      tr("tooltip_real_jid") + ": nick@example.com" in html)
+
+win3._muc_users["room@conf.example"]["Nick"].pop("real_jid")
+html_no_real, _avatar = MainWindow._roster_tooltip(
+    win3, "room@conf.example/Nick")
+check("an unknown real JID is omitted from the PM tooltip",
+      tr("tooltip_real_jid") not in html_no_real)
 
 # The actual widget shows the offline banner and disables Send.
 widget = ChatWidget("room@conf.example/Nick", "Nick",

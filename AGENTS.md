@@ -1351,9 +1351,11 @@ software version, local time and ping (not the bare JID, which the server
 answers) and skips the request entirely for an offline contact. The
 contact tooltip is a per-resource **tree**; a PM row (`room/nick`) uses the
 participant's name/status/avatar directly instead of resolving it through
-`get_contact` (which would pick the room's avatar), and the custom tooltip
-re-arms its delayed show while the pointer stays in the same row, so hovering a
-nick or status works as reliably as the blank part of the row. After the
+`get_contact` (which would pick the room's avatar), shows the source
+conference's bare JID and, when known, the participant's real JID
+(`_participant_real_jid`), and the custom tooltip re-arms its delayed show
+while the pointer stays in the same row, so hovering a nick or status works as
+reliably as the blank part of the row. After the
 name/JID/subscription the
 extended-presence lines (mood/activity/now playing/location, each prefixed with
 `pep.mood_icon_path`/`pep.activity_icon_path`/`pep.tune_icon_path`) come first,

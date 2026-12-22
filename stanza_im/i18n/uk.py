@@ -1486,6 +1486,7 @@ STRINGS = {
     "prefs_shortcuts_list": "Enter / Ctrl+Enter — надіслати згідно з налаштуванням\nShift+Enter — новий рядок\nВгору (порожнє поле) — відповісти на останнє вхідне повідомлення\nВниз — скасувати відповідь, яку ви ще не почали набирати\nCtrl+Вгору — редагувати останнє надіслане повідомлення\nEsc — закрити переглядач медіа\nCtrl+PgUp — попередня вкладка\nCtrl+PgDown — наступна вкладка\nCtrl+1..9 — перейти до вкладки чату\nCtrl+W — закрити поточну вкладку",
     # Tooltips
     "tooltip_jid": "JID",
+    "tooltip_conference_jid": "JID конференції",
     "tooltip_subscription": "Підписка",
     "tooltip_resource": "Ресурс",
     "tooltip_client": "Клієнт",

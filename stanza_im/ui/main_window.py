@@ -3858,11 +3858,20 @@ class MainWindow(QtWidgets.QMainWindow):
             room, nick = pm
             info = self._participant_info(room, nick)
             name = str(info.get("nick") or nick or jid)
+            real_jid = self._participant_real_jid(info)
             avatar = str(info.get("avatar_path") or "")
-            if not avatar and has_avatar(jid):
-                avatar = avatar_path(jid)
-            lines = [f"<b>{escape_html(name)}</b>",
-                     f"{tr('tooltip_jid')}: {escape_html(jid)}"]
+            if not avatar:
+                for key in (jid, str(info.get("avatar_jid") or ""), real_jid):
+                    if key and has_avatar(key):
+                        avatar = avatar_path(key)
+                        break
+            lines = [f"<b>{escape_html(name)}</b>"]
+            if room:
+                lines.append(f"{tr('tooltip_conference_jid')}: "
+                             f"{escape_html(room)}")
+            if real_jid:
+                lines.append(f"{tr('tooltip_real_jid')}: "
+                             f"{escape_html(real_jid)}")
             status = str(info.get("show") or "offline")
             lines.append(f"{tr('tooltip_status')}: {escape_html(tr(f'status_{status}'))}")
             if info.get("status"):

@@ -20,6 +20,7 @@ from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
 from stanza_im.i18n import load as i18n_load
 from stanza_im.i18n import tr
+from stanza_im.include import avatars as avatars_mod
 from stanza_im.ui.main_window import MainWindow
 from stanza_im.ui.roster_style import UserItem
 from stanza_im.ui.roster_widget import RosterWidget
@@ -154,6 +155,49 @@ check("a Cyrillic-only conference row shows a tooltip",
       tooltip_mod.is_visible()
       and "Общение" in tooltip_mod._WINDOW._label.text())
 tooltip_mod.hide()
+
+# A private-message row (keyed by room/nick) must show the same rich tooltip
+# on real hover, with the participant avatar, source conference JID and the
+# participant's real JID when known.
+pm_target = "pmroom@conference.example/Alice"
+win._pm_targets[pm_target] = ("pmroom@conference.example", "Alice")
+win._muc_users["pmroom@conference.example"] = {
+    "Alice": {"nick": "Alice", "show": "away", "status": "Busy",
+              "real_jid": "alice@example.com/phone",
+              "avatar_path": avatars_mod.default_avatar()}}
+roster.add_group("PM")
+roster.add_user(UserItem(jid=pm_target, name="Alice", group="PM",
+                         status="away", status_message="Busy",
+                         icon_key="away"))
+roster._rebuild_sorted()
+roster.set_tooltip_provider(win._roster_tooltip)
+app.processEvents()
+pm_index = next(
+    index for index, (kind, item) in enumerate(roster._visible_items())
+    if kind == "user" and item.jid == pm_target)
+pm_y = roster._item_rect(pm_index).center().y()
+for _ in range(6):
+    _hover_roster(pm_y)
+    app.processEvents()
+    QtTest.QTest.qWait(80)
+QtTest.QTest.qWait(250)
+app.processEvents()
+_pm_text = (tooltip_mod._WINDOW._label.text()
+            if tooltip_mod.is_visible() and tooltip_mod._WINDOW is not None
+            else "")
+check("a private-message roster row shows a tooltip on hover",
+      tooltip_mod.is_visible() and bool(_pm_text))
+check("the private-message tooltip names the participant",
+      "<b>Alice</b>" in _pm_text)
+check("the private-message tooltip shows the conference JID",
+      "pmroom@conference.example" in _pm_text)
+check("the private-message tooltip shows the real JID",
+      "alice@example.com" in _pm_text)
+_check_avatar = getattr(tooltip_mod._WINDOW, "_avatar", None)
+check("the private-message tooltip shows the participant avatar",
+      _check_avatar is not None and _check_avatar.isVisible())
+tooltip_mod.hide()
+
 roster.close()
 roster.deleteLater()
 app.processEvents()

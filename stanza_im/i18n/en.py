@@ -1500,6 +1500,7 @@ STRINGS = {
                               "Ctrl+W — close current tab"),
     # Tooltips
     "tooltip_jid": "JID",
+    "tooltip_conference_jid": "Conference JID",
     "tooltip_subscription": "Subscription",
     "tooltip_resource": "Resource",
     "tooltip_client": "Client",

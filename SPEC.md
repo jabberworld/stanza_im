@@ -1111,7 +1111,8 @@ prefixes its «Mood»/«Activity»/«Now playing» lines with `pep.mood_icon_pat
 `pep.activity_icon_path` / `pep.tune_icon_path`, and shows the roster
 subscription (`client.subscription(bare)` → `privacy_sub_*`) under the JID. The
 A PM row (`room/nick`) uses the participant name/status/avatar directly (not
-`get_contact`, which would pick the room avatar), and the popup re-arms its
+`get_contact`, which would pick the room avatar), lists the source conference
+JID and the participant's real JID when known, and the popup re-arms its
 delayed show while the pointer stays in the same row.
 The vCard "Status" tab carries the same `subscription` field and, for an **offline**
 1:1 contact, its last activity (XEP-0012): `MainWindow._request_last_activity`

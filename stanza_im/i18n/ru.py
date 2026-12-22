@@ -1501,6 +1501,7 @@ STRINGS = {
                               "Ctrl+W — закрыть текущую вкладку"),
     # Tooltips
     "tooltip_jid": "JID",
+    "tooltip_conference_jid": "JID конференции",
     "tooltip_subscription": "Подписка",
     "tooltip_resource": "Ресурс",
     "tooltip_client": "Клиент",
