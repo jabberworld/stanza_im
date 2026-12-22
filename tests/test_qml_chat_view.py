@@ -407,6 +407,86 @@ close_tabs.close_all()
 close_tabs.close()
 app.processEvents()
 
+# Typing indicators belong to one conversation: the shared QML scene must not
+# leak one tab's footer into the next, and a tab stopped while inactive must
+# come back clean.
+typing_tabs = ChatWindow(ChatThemeFactory())
+typing_tabs.set_chat_options({"renderer": "qml"})
+type_a = typing_tabs.open_chat("type-a@example.com", "Type A")
+type_b = typing_tabs.open_chat("type-b@example.com", "Type B")
+type_room = typing_tabs.open_groupchat(
+    "type-room@conference.example.com", "me", "Type Room")
+type_a.set_history([{
+    "body": "A message", "sender": "Alice",
+    "timestamp": "2026-01-02T10:00:00Z", "direction": "incoming",
+    "sender_jid": "type-a@example.com", "message_id": "type-a-1",
+}], 50, True)
+type_b.set_history([{
+    "body": "B message", "sender": "Bob",
+    "timestamp": "2026-01-02T10:01:00Z", "direction": "incoming",
+    "sender_jid": "type-b@example.com", "message_id": "type-b-1",
+}], 50, True)
+type_room.set_history([{
+    "body": "Room message", "sender": "Carol",
+    "timestamp": "2026-01-02T10:02:00Z", "direction": "incoming",
+    "sender_jid": "type-room@conference.example.com/member",
+    "message_id": "type-room-1",
+}], 50, True)
+
+
+def _focus_typing_tab(jid):
+    typing_tabs._focus_tab(jid)
+    for _ in range(8):
+        app.processEvents()
+        QtTest.QTest.qWait(25)
+
+
+def _typing_text():
+    return str(typing_tabs._qml_host.rootObject().property("typingText") or "")
+
+
+_focus_typing_tab("type-a@example.com")
+type_a.set_typing("Alice", True)
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("a typing indicator appears in its own QML tab",
+      _typing_text() == "Alice is typing...")
+_focus_typing_tab("type-b@example.com")
+check("switching QML tabs clears the previous typing indicator",
+      _typing_text() == "")
+type_b.set_typing("Bob", True)
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("another QML tab shows only its own typing indicator",
+      _typing_text() == "Bob is typing...")
+_focus_typing_tab("type-room@conference.example.com")
+check("a conference does not inherit a previous tab's typing indicator",
+      _typing_text() == "")
+_focus_typing_tab("type-a@example.com")
+check("returning restores only that tab's stored typing state",
+      _typing_text() == "Alice is typing...")
+_focus_typing_tab("type-b@example.com")
+type_a.set_typing("Alice", False)
+_focus_typing_tab("type-a@example.com")
+check("typing stopped while inactive leaves no stale QML indicator",
+      _typing_text() == "")
+type_b.set_typing("Bob", False)
+_focus_typing_tab("type-b@example.com")
+type_a.set_typing("Alice", True)
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("typing arriving for another inactive tab does not appear here",
+      _typing_text() == "")
+_focus_typing_tab("type-a@example.com")
+check("the inactive tab's typing state appears when it is shown",
+      _typing_text() == "Alice is typing...")
+typing_tabs.close_all()
+typing_tabs.close()
+app.processEvents()
+
 # An exact materialized range must shrink when contentHeight does; otherwise a
 # stale estimate keeps a blank footer and lets the wheel scroll past the end.
 stale_extent_view = QmlChatView(ChatThemeFactory())

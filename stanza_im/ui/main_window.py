@@ -13785,13 +13785,25 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ── Status ────────────────────────────────────────────────────
 
+    def _typing_chat_name(self, jid: str) -> str:
+        """Display name for a typing target (1:1 JID or conference PM key)."""
+        if "/" in jid:
+            room, _sep, nick = jid.partition("/")
+            info = self.__dict__.get("_muc_users", {}).get(room, {}).get(nick)
+            if info:
+                return str(info.get("nick") or nick)
+            if jid in self.__dict__.get("_pm_targets", {}):
+                return nick or room
+            return nick or self._roster_name(room) or room
+        return self._roster_name(jid) or jid.split("@")[0]
+
     def _on_typing(self, jid: str, is_typing: bool):
         """A contact started/stopped composing (XEP-0085)."""
         if not self._config.privacy.send_typing_notifications:
             return
         chat = self._chat_window.get_chat(jid)
         if chat:
-            chat.set_typing(self._roster_name(jid) or jid.split("@")[0], is_typing)
+            chat.set_typing(self._typing_chat_name(jid), is_typing)
         if not is_typing:
             self._typing_osd_seen.discard(jid)
             return
@@ -13814,7 +13826,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._config.privacy.send_typing_notifications:
             chat = self._chat_window.get_chat(jid)
             if chat:
-                chat.set_typing(self._roster_name(jid) or jid.split("@")[0],
+                chat.set_typing(self._typing_chat_name(jid),
                                 state == "composing")
         if state in ("paused", "active", "inactive", "gone"):
             self._typing_osd_seen.discard(jid)
@@ -14150,7 +14162,7 @@ class MainWindow(QtWidgets.QMainWindow):
         cfg = self._config.notifications
         if not cfg.osd_enabled or not cfg.osd_typing or not self._osd_for(jid):
             return False
-        name = self._roster_name(jid) or jid.split("@")[0]
+        name = self._typing_chat_name(jid)
         self._osd.show(QtGui.QIcon(), tr("osd_typing_title"),
                        tr("osd_typing", name=name),
                        on_click=lambda: self._osd_click(jid))

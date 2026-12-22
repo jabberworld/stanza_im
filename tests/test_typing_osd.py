@@ -88,6 +88,50 @@ MainWindow._on_typing(focused, jid, True)
 check("the first shown OSD marks the contact",
       focused.calls == [jid] * 6 and jid in focused._typing_osd_seen)
 
+# A conference PM typing target must update exactly its room/nick tab with the
+# occupant nick, leaving the room and unrelated 1:1 tabs alone.
+class _TypingChat:
+    def __init__(self, jid):
+        self.jid = jid
+        self.typing = []
+
+    def set_typing(self, name, is_typing):
+        self.typing.append((name, is_typing))
+
+
+room = "room@conference.example.com"
+room_nick = room + "/alice"
+pm_chat = _TypingChat(room_nick)
+room_chat = _TypingChat(room)
+other_chat = _TypingChat("other@example.com")
+chats = {room_nick: pm_chat, room: room_chat,
+         "other@example.com": other_chat}
+route_win = SimpleNamespace(
+    _config=SimpleNamespace(
+        privacy=SimpleNamespace(send_typing_notifications=True)),
+    _typing_osd_seen=set(),
+    _typing_active=set(),
+    _muc_users={room: {"alice": {"nick": "Alice"}}},
+    _pm_targets={room_nick: (room, "alice")},
+    _chat_window=SimpleNamespace(
+        get_chat=lambda jid: chats.get(jid),
+        set_remote_activity=lambda *_args: None),
+    _osd_for=lambda _jid: False,
+    _maybe_osd_typing=lambda _jid: False,
+    _roster_name=lambda _jid: "Other",
+)
+route_win._typing_chat_name = (
+    lambda jid: MainWindow._typing_chat_name(route_win, jid))
+MainWindow._on_typing(route_win, room_nick, True)
+MainWindow._on_chatstate_received(route_win, room_nick, "composing")
+check("a room PM typing state targets only the room/nick chat with its nick",
+      pm_chat.typing == [("Alice", True), ("Alice", True)]
+      and room_chat.typing == [] and other_chat.typing == [])
+MainWindow._on_typing(route_win, "other@example.com", True)
+check("a normal typing state still targets the bare contact",
+      other_chat.typing == [("Other", True)]
+      and room_chat.typing == [])
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")

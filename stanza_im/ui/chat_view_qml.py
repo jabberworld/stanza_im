@@ -202,6 +202,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         root = self._root
         if root is not None:
             try:
+                root.setProperty("typingText", "")
                 token = int(root.property("_modelReplaceToken") or 0) + 1
                 root.setProperty("_modelReplaceToken", token)
                 root.setProperty("_modelReplacing", False)

@@ -1630,7 +1630,16 @@ on clear; new messages are inserted before it (no stale "пишет…" lines).
 
 `gone` sets the window title and chat header status to
 «пользователь закрыл чат» (`chat_activity_gone` i18n key); any later non-`gone`
-state clears it. MUC chats ignore remote activity. Closing a chat tab
+state clears it. MUC chats ignore remote activity.Typing state is stored per
+`ChatWidget` (`_typing_active`/`_typing_name`) and applied only to the active
+view; the shared QML scene clears `typingText` on detach/unbind and applies
+the target tab's state on attach/resume, so a typing footer cannot cross
+contacts or conferences and `paused`/stop received while inactive clears it on
+return. A conference private message's XEP-0085 state keeps its `room/nick`
+conversation key (`_muc_pm_target`, including real-JID PMs with the MUC user
+extension), while normal 1:1 states use the bare JID and `groupchat`/`error`
+chat states are ignored; `MainWindow._typing_chat_name` uses the occupant nick
+and updates only that PM tab/chat. Closing a chat tab
 (`close_chat`) discards the stored remote activity, so reopening the tab starts
 with a clean title and header. A chat-state child echoed in a `type="error"`
 reply (e.g. `service-unavailable` for an offline peer) is ignored, and an

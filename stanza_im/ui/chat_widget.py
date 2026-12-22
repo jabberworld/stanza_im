@@ -562,6 +562,11 @@ class ChatWidget(QtWidgets.QWidget):
         self._send_typing_notifications = True
         self._send_activity_notifications = True
         self._show_status = True
+        # Per-conversation incoming typing state.  A shared QML scene or a
+        # suspended WebEngine view must never carry one tab's indicator into
+        # the next tab; only the active view renders this stored state.
+        self._typing_active = False
+        self._typing_name = ""
         self._notes_enabled = False
         self._last_sender: str = ""
         self._history: list[dict] = []
@@ -772,6 +777,7 @@ class ChatWidget(QtWidgets.QWidget):
             view.set_reaction_count(self.reaction_count())
         except (AttributeError, RuntimeError):
             pass
+        self._apply_typing_indicator(view)
         return view
 
     def attach_shared_view(self, view) -> None:
@@ -801,6 +807,7 @@ class ChatWidget(QtWidgets.QWidget):
             view.set_reaction_count(self.reaction_count())
         except (AttributeError, RuntimeError):
             pass
+        self._apply_typing_indicator(view)
 
     def detach_shared_view(self, unparent: bool = False) -> None:
         """Move the shared QML scene out of this tab without deleting it."""
@@ -833,6 +840,10 @@ class ChatWidget(QtWidgets.QWidget):
             self._suspended_ref = ""
             self._suspended_offset = 0.0
         self._disconnect_view_signals()
+        try:
+            view.set_typing_indicator("")
+        except (AttributeError, RuntimeError, TypeError):
+            pass
         try:
             view.hide()
             view.unbind_scene()
@@ -3622,6 +3633,7 @@ class ChatWidget(QtWidgets.QWidget):
                 # switch instead of showing an empty view for 80 ms.
                 self._preserve_fraction = self._suspended_fraction
                 self._render_after_resume()
+                self._apply_typing_indicator()
             return True
         if not self._suspended or self._released:
             return False
@@ -3631,6 +3643,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._view = view
         self._view.set_notes_enabled(self._notes_enabled)
         self._chat_col.insertWidget(0, view, 1)
+        self._apply_typing_indicator()
         self._view.set_chat_zoom(self._text_scale)
         self._sync_muc_users()
         self._preserve_fraction = self._suspended_fraction
@@ -6163,6 +6176,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._send_activity_notifications = bool(options.get("send_activity_notifications", True))
         self._show_status = bool(options.get("show_status", True))
         self._status_label.setVisible(False)
+        self._apply_typing_indicator()
         self.set_show_avatars(bool(options.get("show_avatars", True)))
         self._set_input_height(int(options.get("input_height", self._input_height) or 60))
         self.set_text_scale(float(options.get("text_scale", 1.0) or 1.0))
@@ -6368,11 +6382,25 @@ class ChatWidget(QtWidgets.QWidget):
         self._view.load_theme(variant)
         self._render_all("reload-theme")
 
-    def set_typing(self, name: str, is_typing: bool):
-        if not self._show_status:
+    def _typing_indicator_text(self) -> str:
+        if not self._typing_active or not self._show_status:
+            return ""
+        return tr("chat_is_typing", name=self._typing_name)
+
+    def _apply_typing_indicator(self, view=None) -> None:
+        view = view if view is not None else self.__dict__.get("_view")
+        setter = getattr(view, "set_typing_indicator", None)
+        if not callable(setter):
             return
-        self._view.set_typing_indicator(
-            tr("chat_is_typing", name=name) if is_typing else "")
+        try:
+            setter(self._typing_indicator_text())
+        except (AttributeError, RuntimeError, TypeError):
+            pass
+
+    def set_typing(self, name: str, is_typing: bool):
+        self._typing_active = bool(is_typing)
+        self._typing_name = str(name or "")
+        self._apply_typing_indicator()
 
     def set_status_text(self, text: str):
         """Override the header status label (e.g. MUC participant count)."""

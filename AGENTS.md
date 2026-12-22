@@ -1592,6 +1592,13 @@ overlay): its `typingHeight` joins the tail range (`lastItemBottomPx +
 typingHeight` in `_rangeBottom`/`_acceptScrollExtent`/`_settleBottom`), so it
 scrolls below the last message instead of covering it; a bottom-pinned chat
 re-settles when it appears, while a scrolled-up view keeps its `contentY`.
+Typing state is stored **per ChatWidget** (`_typing_active`/`_typing_name`,
+applied through `_apply_typing_indicator` only when `show_status` is on), not in
+the shared scene: inactive tabs keep receiving `set_typing` while their view is
+`_NullView`, `attach_shared_view`/`resume` apply the target tab's state, and
+`detach_shared_view` plus `QmlChatView.unbind_scene` clear `typingText` before
+the scene moves, so one conversation's typing footer never leaks into another
+contact or conference (and stopping while inactive clears it).
 The bottom is pinned to the **last delegate** (not the estimated
 `contentHeight`): `_scrollToLastItem()` force-lays out, positions the last
 index and retries (`_settleBottom`, bounded attempts) until the last delegate
@@ -2068,7 +2075,16 @@ preview drag and after every `_restack` (windows are briefly hidden) — and
 painted under the translucent bubble so it looks transparent instead of black;
 at 100 % opacity the whole rectangle is filled with the bubble color (straight
 corners) and no snapshot is taken. Wayland/unknown platforms always composite
-and use plain alpha. The tray icon's middle click
+and use plain alpha. Incoming XEP-0085 typing is routed to the actual conversation key:
+`JabberClient._on_chatstate` keeps a conference private message's `room/nick`
+identity through `_muc_pm_target` (including a real-JID PM with the MUC user
+extension), while normal 1:1 states still map to the bare JID and
+`groupchat`/`error` states stay ignored. `MainWindow._typing_chat_name` uses
+the occupant nick for `room/nick` and the roster name for a 1:1 JID, so
+`_on_typing`, `_on_chatstate_received` and `_maybe_osd_typing` update only the
+PM tab (not the room or another contact) with a readable name.
+
+The tray icon's middle click
 (`TrayIcon.cycle_unread_requested`, `ActivationReason.MiddleClick`) lets the
 user walk unread conversations: `MainWindow._on_tray_cycle_unread` opens the
 topmost roster contact whose **notification** unread count is positive, then

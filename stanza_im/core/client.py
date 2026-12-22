@@ -9447,11 +9447,17 @@ class JabberClient:
         mtype = str(msg["type"] or "")
         if mtype in ("groupchat", "error"):
             return
-        frm = str(msg["from"]).split("/")[0]
+        raw_from = str(msg["from"])
+        target = raw_from.split("/", 1)[0]
+        # A conference private message keeps its occupant key (room/nick):
+        # stripping the resource would route the indicator to the room tab.
+        pm = self._muc_pm_target(raw_from, msg)
+        if pm is not None:
+            target = f"{pm[0]}/{pm[1]}"
         state = str(msg["chat_state"])
-        self.emit("chatstate_received", frm, state)
+        self.emit("chatstate_received", target, state)
         if state in ("composing", "paused"):
-            self.emit("typing", frm, state == "composing")
+            self.emit("typing", target, state == "composing")
 
     def _on_receipt_received(self, msg) -> None:
         frm = str(msg["from"]).split("/")[0]
