@@ -435,6 +435,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                                getattr(self._theme, "_highlight_color",
                                        "#e53935"))
         self._root.setProperty("unreadLabel", tr("chat_unread_marker"))
+        self._root.setProperty("deliveredLabel", tr("msg_delivered"))
         placeholder = find_icon("wb-image.svg")
         self._root.setProperty(
             "mediaPlaceholder",
@@ -954,12 +955,18 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             return self._model.refAt(0)
         return ""
 
+    @staticmethod
+    def _row_matches_ref(row: dict, ref: str) -> bool:
+        return any(str(row.get(key) or "") == ref for key in (
+            "ref", "replyAbleId", "messageId", "stanzaId",
+            "origin_id", "message_id", "stanza_id", "archive_id"))
+
     def _source_ref_index(self, ref: str) -> int:
         ref = str(ref or "")
         if not ref:
             return -1
         for index, row in enumerate(self._source_rows):
-            if str(row.get("ref") or "") == ref:
+            if self._row_matches_ref(row, ref):
                 return index
         return -1
 
@@ -974,6 +981,25 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 row[key] = value
                 changed = True
         return changed
+
+    def _update_receipt(self, ref: str, values: dict) -> bool:
+        """Update a delivery/read mark on the row matched by any stable id."""
+        ref = str(ref or "")
+        if not ref:
+            return False
+        index = self._source_ref_index(ref)
+        changed = False
+        target = ref
+        if index >= 0:
+            row = self._source_rows[index]
+            target = str(row.get("ref") or ref)
+            changed = self._source_update(ref, values)
+        # The model can still hold a rendered row with the same stable id even
+        # if its source row lies outside the current source window.
+        rendered = bool(self._model.update_ref(target, values))
+        if not rendered and target != ref:
+            rendered = bool(self._model.update_ref(ref, values))
+        return changed or rendered
 
     def _replace_window_rows(self, rows: list[dict], anchor_ref: str = "",
                              anchor_offset: float = 0.0) -> None:
@@ -1290,14 +1316,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def mark_message_delivered(self, message_id: str) -> None:
         ref = str(message_id or "")
-        self._source_update(ref, {"delivered": True})
-        self._model.update_ref(ref, {"delivered": True})
+        self._update_receipt(ref, {"delivered": True})
 
     def mark_message_read(self, ref_id: str, title: str = "") -> None:
         ref = str(ref_id or "")
-        values = {"readTitle": str(title or "")}
-        self._source_update(ref, values)
-        self._model.update_ref(ref, values)
+        self._update_receipt(ref, {"readTitle": str(title or "")})
 
     def set_typing_indicator(self, text: str = "") -> None:
         self._set_property("typingText", str(text or ""))

@@ -32,6 +32,7 @@ Rectangle {
     property int mentionCount: 0
     property int reactionCount: 0
     property string unreadLabel: "Unread messages"
+    property string deliveredLabel: "Delivered"
     property string mediaPlaceholder: ""
     property string highlightRef: ""
     property string typingText: ""
@@ -2341,68 +2342,165 @@ Rectangle {
                             }
                             Item {
                                 id: timeBox
-                                width: Math.max(1, timeText.implicitWidth)
-                                height: Math.max(1, timeText.height)
-                                Text {
-                                    id: timeText
-                                    text: model.time || ""
-                                    color: root.mutedColor
-                                    font.family: root.timeFontFamily
-                                    font.pixelSize: Math.max(8,
-                                        root.timeFontSize)
-                                    width: parent.width
-                                    visible: !timeEditLoader.visible
-                                }
-                                Loader {
-                                    id: timeEditLoader
-                                    anchors.fill: parent
-                                    active: root._selectionSegmentActive(
-                                        index, "time")
-                                    sourceComponent: segmentEditComponent
-                                    visible: status === Loader.Ready
-                                    onLoaded: {
-                                        item.width = timeBox.width
-                                        item.height = timeBox.height
-                                        item.text = model.time || ""
-                                        item.color = root.mutedColor
-                                        item.font.family = root.timeFontFamily
-                                        item.font.pixelSize = Math.max(8,
+                                objectName: "messageTimeBox"
+                                property string readTitle: String(model.readTitle || "")
+                                property bool hasReceipts: !!model.outgoing
+                                    && (!!model.delivered || readTitle.length > 0)
+                                width: Math.max(timeTextArea.width,
+                                    receiptRow.visible ? receiptRow.implicitWidth : 0)
+                                height: Math.max(1, timeTextArea.height
+                                    + (receiptRow.visible ? receiptRow.height + 1 : 0))
+
+                                Item {
+                                    id: timeTextArea
+                                    width: Math.max(1, timeText.implicitWidth)
+                                    height: Math.max(1, timeText.height)
+
+                                    Text {
+                                        id: timeText
+                                        objectName: "messageTime"
+                                        text: model.time || ""
+                                        color: root.mutedColor
+                                        font.family: root.timeFontFamily
+                                        font.pixelSize: Math.max(8,
                                             root.timeFontSize)
-                                        root.setupSegmentEditor(index, "time",
-                                            item)
+                                        width: parent.width
+                                        visible: !timeEditLoader.visible
+                                    }
+                                    Loader {
+                                        id: timeEditLoader
+                                        anchors.fill: parent
+                                        active: root._selectionSegmentActive(
+                                            index, "time")
+                                        sourceComponent: segmentEditComponent
+                                        visible: status === Loader.Ready
+                                        onLoaded: {
+                                            item.width = timeTextArea.width
+                                            item.height = timeTextArea.height
+                                            item.text = model.time || ""
+                                            item.color = root.mutedColor
+                                            item.font.family = root.timeFontFamily
+                                            item.font.pixelSize = Math.max(8,
+                                                root.timeFontSize)
+                                            root.setupSegmentEditor(index,
+                                                "time", item)
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: timeSelect
+                                        objectName: "timeSelect"
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.LeftButton
+                                            | Qt.RightButton
+                                        hoverEnabled: true
+                                        preventStealing: true
+                                        cursorShape: Qt.IBeamCursor
+                                        onPressed: function(mouse) {
+                                            if (mouse.button
+                                                    === Qt.RightButton) {
+                                                row.showContext(mouse, "time",
+                                                    timeSelect)
+                                                return
+                                            }
+                                            root.startSegmentPress(index,
+                                                "time", mouse, timeSelect)
+                                        }
+                                        onPositionChanged: function(mouse) {
+                                            if (!pressed || !(mouse.buttons
+                                                    & Qt.LeftButton))
+                                                return
+                                            root.dragSegment(mouse, timeSelect)
+                                        }
+                                        onReleased: function(mouse) {
+                                            root.selectionDragging = false
+                                            if (mouse.button
+                                                    === Qt.LeftButton)
+                                                root.endSelection(index, "time",
+                                                    timeEditLoader.item,
+                                                    mouse.x, mouse.y,
+                                                    timeSelect)
+                                        }
+                                        onCanceled: root.cancelSegmentPress()
                                     }
                                 }
-                                MouseArea {
-                                    id: timeSelect
-                                    anchors.fill: parent
-                                    acceptedButtons: Qt.LeftButton
-                                        | Qt.RightButton
-                                    hoverEnabled: true
-                                    preventStealing: true
-                                    cursorShape: Qt.IBeamCursor
-                                    onPressed: function(mouse) {
-                                        if (mouse.button === Qt.RightButton) {
-                                            row.showContext(mouse, "time",
-                                                timeSelect)
-                                            return
+
+                                Row {
+                                    id: receiptRow
+                                    objectName: "receiptRow"
+                                    visible: timeBox.hasReceipts
+                                    anchors.left: parent.left
+                                    anchors.top: timeTextArea.bottom
+                                    anchors.topMargin: 1
+                                    spacing: 4
+                                    height: visible ? implicitHeight : 0
+
+                                    Item {
+                                        id: readReceipt
+                                        objectName: "readReceipt"
+                                        visible: timeBox.hasReceipts
+                                            && timeBox.readTitle.length > 0
+                                        width: visible
+                                            ? readReceiptGlyph.implicitWidth : 0
+                                        height: visible ? Math.max(1,
+                                            readReceiptGlyph.implicitHeight) : 0
+                                        Text {
+                                            id: readReceiptGlyph
+                                            objectName: "readReceiptGlyph"
+                                            text: "\uD83D\uDC41"
+                                            color: root.mutedColor
+                                            font.family: root.emojiFontFamily
+                                                || root.bodyFontFamily
+                                            font.pixelSize: Math.max(8,
+                                                root.timeFontSize)
                                         }
-                                        root.startSegmentPress(index, "time",
-                                            mouse, timeSelect)
+                                        MouseArea {
+                                            id: readReceiptMouse
+                                            anchors.fill: parent
+                                            acceptedButtons: Qt.NoButton
+                                            hoverEnabled: true
+                                            cursorShape: Qt.WhatsThisCursor
+                                        }
+                                        ToolTip {
+                                            objectName: "readReceiptToolTip"
+                                            visible: readReceiptMouse.containsMouse
+                                                && readReceipt.visible
+                                            text: timeBox.readTitle
+                                            delay: 250
+                                        }
                                     }
-                                    onPositionChanged: function(mouse) {
-                                        if (!pressed || !(mouse.buttons
-                                                & Qt.LeftButton))
-                                            return
-                                        root.dragSegment(mouse, timeSelect)
+                                    Item {
+                                        id: deliveryReceipt
+                                        objectName: "deliveryReceipt"
+                                        visible: timeBox.hasReceipts
+                                            && !!model.delivered
+                                        width: visible
+                                            ? deliveryReceiptGlyph.implicitWidth : 0
+                                        height: visible ? Math.max(1,
+                                            deliveryReceiptGlyph.implicitHeight) : 0
+                                        Text {
+                                            id: deliveryReceiptGlyph
+                                            objectName: "deliveryReceiptGlyph"
+                                            text: "\u2713"
+                                            color: root.mutedColor
+                                            font.family: root.timeFontFamily
+                                            font.pixelSize: Math.max(8,
+                                                root.timeFontSize)
+                                        }
+                                        MouseArea {
+                                            id: deliveryReceiptMouse
+                                            anchors.fill: parent
+                                            acceptedButtons: Qt.NoButton
+                                            hoverEnabled: true
+                                            cursorShape: Qt.WhatsThisCursor
+                                        }
+                                        ToolTip {
+                                            objectName: "deliveryReceiptToolTip"
+                                            visible: deliveryReceiptMouse.containsMouse
+                                                && deliveryReceipt.visible
+                                            text: root.deliveredLabel
+                                            delay: 250
+                                        }
                                     }
-                                    onReleased: function(mouse) {
-                                        root.selectionDragging = false
-                                        if (mouse.button === Qt.LeftButton)
-                                            root.endSelection(index, "time",
-                                                timeEditLoader.item,
-                                                mouse.x, mouse.y, timeSelect)
-                                    }
-                                    onCanceled: root.cancelSegmentPress()
                                 }
                             }
                         }

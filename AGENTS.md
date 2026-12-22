@@ -2911,7 +2911,17 @@ nick and the eye lives on the room's outgoing row; a private-message key is
 preferred when it is open. Its tooltip lists up to ten viewers plus «и ещё N».
 Both marks share a block `.receipt-row` under the timestamp — eye first, then
 the delivery check (`.receipt-row .read-receipt`/`.delivery` are inline), so
-the eye never adds a third line.
+the eye never adds a third line. The QML delegate renders the same receipt row
+(`messageTimeBox`/`receiptRow`): only for `model.outgoing`, each mark bound to
+`model.readTitle` / `model.delivered`, eye (`readReceipt`) left of the check
+(`deliveryReceipt`, tooltip `root.deliveredLabel` from `tr("msg_delivered")`),
+muted and non-interactive (`acceptedButtons: Qt.NoButton`, help cursor +
+`ToolTip`), while `timeSelect`/`timeEditLoader` cover only the timestamp text
+above so receipt glyphs never enter time selection. `QmlChatView.mark_message_
+delivered`/`mark_message_read` resolve the row by any stable id (ref, reply id,
+message id, stanza id, origin/archive ids) and update the source row and model
+by its canonical `ref`, so XEP-0184/XEP-0333 ids work when they differ from
+`ref`; updates happen in place without a model reset.
 [`tests/test_read_receipts.py`]
 `_mds_apply_remote` skips a state equal to `_mds_local` for live PEP events, but
 the startup catch-up passes `force=True`: the map is seeded at connect from the

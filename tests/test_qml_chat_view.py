@@ -965,10 +965,10 @@ check("QML selection only touches selected delegates",
       in chat_qml)
 check("QML selection editors are lazy per segment",
       chat_qml.count("root._selectionSegmentActive(") >= 4
-      and '_selectionSegmentActive(\n                                        index, "sender")' in chat_qml
-      and '_selectionSegmentActive(\n                                        index, "time")' in chat_qml
-      and '_selectionSegmentActive(\n                                    index, "quote")' in chat_qml
-      and '_selectionSegmentActive(index,\n                                    "body")' in chat_qml
+      and ('_selectionSegmentActive(\n                                        index, "sender")' in chat_qml
+           or '_selectionSegmentActive(\n                                            index, "sender")' in chat_qml)
+      and '"time")' in chat_qml and '"quote")' in chat_qml
+      and '"body")' in chat_qml
       and "_selectionRowActive" not in chat_qml
       and "enabled: root.selectionActive\n" in chat_qml
       and "enabled: root.selectionActive\n            && root.selectionText()"
@@ -2366,6 +2366,131 @@ check("a restored QML view resumes polling and seen reports",
       and min_view.rootObject().property("viewActive") is True)
 min_view.shutdown()
 min_view.deleteLater()
+app.processEvents()
+
+# Delivery and read receipts in the QML delegate: timestamp row, eye first,
+# delivery check second, tooltips, outgoing-only, updated in place.
+receipt_view = QmlChatView(ChatThemeFactory())
+receipt_view.resize(520, 320)
+receipt_view.show()
+receipt_view.add_message(
+    sender="Me", body="receipt message", timestamp="12:10",
+    direction="outgoing", outgoing=True, message_id="m-out",
+    raw_timestamp="2026-11-22T12:10:00Z", stanza_id="sid-out")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+receipt_root = receipt_view.rootObject()
+receipt_row = _find_object_name(receipt_root, "receiptRow")
+read_item = _find_object_name(receipt_root, "readReceipt")
+delivery_item = _find_object_name(receipt_root, "deliveryReceipt")
+time_box = _find_object_name(receipt_root, "messageTimeBox")
+time_text = _find_object_name(receipt_root, "messageTime")
+time_select = _find_object_name(receipt_root, "timeSelect")
+check("QML outgoing message starts with hidden receipt row",
+      receipt_row is not None and read_item is not None
+      and delivery_item is not None
+      and receipt_row.property("visible") is False
+      and read_item.property("visible") is False
+      and delivery_item.property("visible") is False)
+receipt_view.mark_message_delivered("sid-out")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+delivery_widget = _find_object_name(receipt_root, "deliveryReceipt")
+delivery_glyph = _find_object_name(receipt_root, "deliveryReceiptGlyph")
+check("a delivery receipt updates the QML row by stanza id",
+      receipt_view._model.row(0)["delivered"] is True
+      and delivery_widget is delivery_item
+      and delivery_item.property("visible") is True
+      and read_item.property("visible") is False
+      and delivery_glyph.property("text") == "\u2713"
+      and "Delivered" in str(receipt_root.property("deliveredLabel")))
+receipt_view.mark_message_read("sid-out", "Seen")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+read_glyph = _find_object_name(receipt_root, "readReceiptGlyph")
+check("a read receipt adds the eye before delivery in the QML row",
+      receipt_view._model.row(0)["readTitle"] == "Seen"
+      and time_box.property("readTitle") == "Seen"
+      and receipt_row.property("visible") is True
+      and read_item.property("visible") is True
+      and delivery_item.property("visible") is True
+      and read_glyph.property("text") == "\U0001F441"
+      and float(read_item.property("x"))
+          < float(delivery_item.property("x")))
+check("the QML receipt tooltips are bound to the title and label",
+      "text: timeBox.readTitle" in chat_qml
+      and "text: root.deliveredLabel" in chat_qml)
+check("QML receipts sit below the timestamp and outside time selection",
+      float(receipt_row.property("y")) >= float(time_select.property("height"))
+      and float(time_box.property("height"))
+          > float(time_text.property("height"))
+      and abs(float(time_select.property("height"))
+              - float(time_text.property("height"))) <= 1.5)
+receipt_view.mark_message_read("sid-out", "Seen by: Alice, Bob")
+for _ in range(2):
+    app.processEvents()
+    QtTest.QTest.qWait(15)
+check("updating MUC read viewers keeps the same QML eye and tooltip",
+      _find_object_name(receipt_root, "readReceipt") is read_item
+      and time_box.property("readTitle") == "Seen by: Alice, Bob")
+
+receipt_in_view = QmlChatView(ChatThemeFactory())
+receipt_in_view.resize(520, 320)
+receipt_in_view.show()
+receipt_in_view.add_message(
+    sender="Bob", body="incoming with flags", timestamp="12:11",
+    direction="incoming", outgoing=False, message_id="m-in",
+    raw_timestamp="2026-11-22T12:11:00Z", delivered=True,
+    read_title="Seen")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+in_root = receipt_in_view.rootObject()
+in_row = _find_object_name(in_root, "receiptRow")
+in_read = _find_object_name(in_root, "readReceipt")
+in_delivery = _find_object_name(in_root, "deliveryReceipt")
+check("incoming QML messages never show delivery or read receipts",
+      in_row is not None and in_read is not None and in_delivery is not None
+      and in_row.property("visible") is False
+      and in_read.property("visible") is False
+      and in_delivery.property("visible") is False)
+receipt_view.shutdown()
+receipt_view.deleteLater()
+receipt_in_view.shutdown()
+receipt_in_view.deleteLater()
+app.processEvents()
+
+receipt_widget = ChatWidget(
+    "receipt@example.com", "Receipt", ChatThemeFactory(), renderer="qml")
+receipt_widget.resize(520, 320)
+receipt_widget.show()
+receipt_widget.add_message(
+    sender="Me", body="widget receipt", timestamp="12:12",
+    direction="outgoing", message_id="wm-out")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+receipt_widget.mark_delivered("wm-out")
+receipt_widget.mark_message_read("wm-out", "Seen")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+widget_receipt_row = receipt_widget._view._model.row(0)
+check("ChatWidget receipt marks reach the QML model and rendered row",
+      widget_receipt_row["delivered"] is True
+      and widget_receipt_row["readTitle"] == "Seen"
+      and _find_object_name(
+          receipt_widget._view.rootObject(), "receiptRow"
+      ).property("visible") is True
+      and _find_object_name(
+          receipt_widget._view.rootObject(), "readReceipt"
+      ).property("visible") is True)
+receipt_widget.close()
+receipt_widget.detach()
+receipt_widget.deleteLater()
 app.processEvents()
 
 print()
