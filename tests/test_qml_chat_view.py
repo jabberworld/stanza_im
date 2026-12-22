@@ -1949,6 +1949,71 @@ paging_window.shutdown()
 paging_window.deleteLater()
 app.processEvents()
 
+# One floating-button click from deep in the sliding history must jump to the
+# real tail in one go (not walk 50-row window pages over many clicks).
+deep_jump_view = QmlChatView(ChatThemeFactory())
+deep_jump_view.set_window_rows(100)
+deep_jump_view.resize(500, 320)
+deep_jump_view.show()
+deep_jump_rows = [{
+    "sender": "Alice", "body": "deepjump %d " % index + "text " * 5,
+    "timestamp": "12:13", "direction": "incoming",
+    "ref": "deepjump-%03d" % index,
+    "raw_timestamp": "2026-12-10T12:13:%02dZ" % (index % 60),
+} for index in range(300)]
+deep_jump_view.replace_messages(deep_jump_rows)
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+for _page in range(4):
+    deep_jump_view._on_near_top_bridge()
+    for _ in range(4):
+        app.processEvents()
+        QtTest.QTest.qWait(20)
+check("a deep-history QML window really starts far from the tail",
+      deep_jump_view._window_start == 0
+      and deep_jump_view._window_end == 100
+      and deep_jump_view._model.row(0)["ref"] == "deepjump-000")
+deep_jump_root = deep_jump_view.rootObject()
+deep_jump_bottoms = []
+deep_jump_view.bottom_reached.connect(
+    lambda: deep_jump_bottoms.append(True))
+deep_jump_view._bridge.jumpClickedRequest()
+for _ in range(14):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("one floating jump click snaps the QML window to the tail",
+      deep_jump_view._window_start == 200
+      and deep_jump_view._window_end == 300
+      and deep_jump_view._model.rowCount() == 100
+      and deep_jump_view._model.row(99)["ref"] == "deepjump-299"
+      and deep_jump_root.property("atBottom") is True)
+check("the one-click deep jump reaches the bottom and newest message",
+      bool(deep_jump_bottoms)
+      and "deepjump-299" in deep_jump_view.visible_refs())
+# A direct scroll_to_bottom from another deep window does the same.
+deep_jump_bottoms.clear()
+for _page in range(2):
+    deep_jump_view._slide_window(-1)
+    for _ in range(4):
+        app.processEvents()
+        QtTest.QTest.qWait(20)
+check("the window is again away from the source tail",
+      deep_jump_view._window_end == 200)
+deep_jump_bottoms.clear()
+deep_jump_view.scroll_to_bottom()
+for _ in range(14):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("scroll_to_bottom snaps a deep QML window to the tail in one call",
+      deep_jump_view._window_end == 300
+      and deep_jump_view._model.row(99)["ref"] == "deepjump-299"
+      and deep_jump_root.property("atBottom") is True
+      and bool(deep_jump_bottoms))
+deep_jump_view.shutdown()
+deep_jump_view.deleteLater()
+app.processEvents()
+
 # A large, fully materialized history must keep its exact range after multiple
 # older pages are prepended.  The virtualized variant made contentHeight and the
 # real last delegate disagree by thousands of pixels; the next wheel then

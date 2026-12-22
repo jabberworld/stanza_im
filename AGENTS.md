@@ -1553,7 +1553,11 @@ even when `lastVisibleIndex` is -1 and clears the stale pad. Chat tabs use a 100
 unread/read-anchor/jump logic, while only the visible slice plus margins is
 materialized. Near the top/bottom the window slides within the loaded source (a
 near-bottom scroll starts the slide before `bottom_reached`); only at the source
-edge does it ask ChatWidget for an older/newer page. A live tail may grow by a
+edge does it ask ChatWidget for an older/newer page. An explicit jump to the
+bottom (`QmlChatView.scroll_to_bottom` → `_ensure_tail_window`) first snaps the
+window directly to the source tail (`preserve=False`) instead of walking one
+50-row slide per click, so even a deeply scrolled history reaches the newest
+message in a single click; manual scrolling keeps the incremental slides. A live tail may grow by a
 small slack (`QML_WINDOW_SLACK`, capped at half the window) before trimming back
 to the window, so every incoming message does not drop a prefix row and cause a
 second count change/layout. A window slide clears any active QML selection, so
@@ -1845,7 +1849,9 @@ bottom. The QML backend uses a **stable** `_unseen_anchor` instead of the
 two-step `_jumped_once`: it is captured by `seed_unseen` and never replaced by
 the moving `_unseen_target`. A click compares the anchor index with the visible
 `lastVisibleIndex`; above the anchor it returns to the anchor (so scrolling back
-up re-arms the jump), at/below the anchor it goes to the bottom.
+up re-arms the jump), at/below the anchor it goes to the bottom in one step
+(`scroll_to_bottom` snaps the sliding window to the source tail, so a deep
+history does not need repeated clicks).
 `lastVisibleIndex` uses the effective range (not a stale `contentHeight`) and
 returns -1 rather than the model tail when `indexAt` cannot resolve a
 non-bottom edge; at a ready real last delegate it falls back to the final row.

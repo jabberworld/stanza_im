@@ -1351,8 +1351,28 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     # ── ChatView API: scroll / viewport ──────────────────────────
 
+    def _ensure_tail_window(self) -> bool:
+        """Make the QML window contain the newest source rows.
+
+        A jump to the bottom must not walk the sliding window in 50-row steps:
+        reaching the end of an older window triggers one near-bottom slide and
+        the anchor preservation scrolls back to the old reading position, so a
+        single click only advanced one window page.  Apply the tail slice
+        directly (without an anchor) before scrolling to the last delegate.
+        """
+        if self._window_rows <= 0:
+            return False
+        total = len(self._source_rows)
+        if total <= self._window_rows:
+            return False
+        if self._window_end >= total:
+            return False
+        start = max(0, total - self._window_rows)
+        return self._apply_window(start, total, preserve=False)
+
     def scroll_to_bottom(self) -> None:
         self._cancel_anchor_state()
+        self._ensure_tail_window()
         self._call("scrollToBottom")
         QtCore.QTimer.singleShot(0, lambda: self._call("sendVisibleRefsNow"))
 
