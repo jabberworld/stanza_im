@@ -39,6 +39,11 @@ Rectangle {
     readonly property real receiptGutterWidth: Math.ceil(
         receiptEyeMetrics.implicitWidth
         + receiptCheckMetrics.implicitWidth + 14)
+    // Reserve the width of a full date+time stamp with wide digits so today's
+    // shorter HH:MM:SS timestamp keeps the action slot at the same indent as
+    // older dated messages (the WebEngine skin reserves 21ch likewise).
+    readonly property real timeReserveWidth: Math.max(1,
+        Math.ceil(timeReserveMetrics.implicitWidth))
     property string mediaPlaceholder: ""
     property string highlightRef: ""
     property string typingText: ""
@@ -2143,6 +2148,7 @@ Rectangle {
                             }
                             Item {
                                 id: messageActionsSlot
+                                objectName: "messageActionsSlot"
                                 width: root.actionSlotWidth
                                 height: root.actionBarHeight
                                 Loader {
@@ -2386,11 +2392,13 @@ Rectangle {
                                 property string readTitle: String(model.readTitle || "")
                                 property bool hasReceipts: !!model.outgoing
                                     && (!!model.delivered || readTitle.length > 0)
-                                width: Math.max(1, timeTextArea.width)
+                                width: root.timeReserveWidth
                                 height: Math.max(1, timeTextArea.height)
 
                                 Item {
                                     id: timeTextArea
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
                                     width: Math.max(1, timeText.implicitWidth)
                                     height: Math.max(1, timeText.height)
 
@@ -3216,6 +3224,14 @@ Rectangle {
         font.family: root.bodyFontFamily
         font.pixelSize: Math.max(9, root.senderFontSize)
         elide: Text.ElideRight
+    }
+
+    Text {
+        id: timeReserveMetrics
+        visible: false
+        text: "8888-88-88 88:88:88"
+        font.family: root.timeFontFamily
+        font.pixelSize: Math.max(8, root.timeFontSize)
     }
 
     Text {

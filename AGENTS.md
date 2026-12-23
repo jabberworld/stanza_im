@@ -1579,7 +1579,12 @@ actions still settle immediately.
 Message action buttons use the WebEngine geometry (17×14 in a 16 px
 bar with hover background), including the WebEngine-style `...` menu button;
 the action slot keeps a fixed width and uses opacity instead of visibility so
-the timestamp never shifts, while the painted background is a separate
+the timestamp never shifts; the normal-message `timeBox` also has a fixed
+`timeReserveWidth` measured from a hidden full date+time probe
+(`8888-88-88 88:88:88`, widest digits) with the actual timestamp right-aligned
+inside, so `senderBox`/`messageActionsSlot` keep the same indent on today's
+short `HH:MM:SS` rows and older `YYYY-MM-DD HH:MM:SS` rows (matching WebEngine
+`.time_initial { min-width: 21ch }`), while the painted background is a separate
 centered `Rectangle` inside a transparent slot-filling `Item` root (the Loader
 resizes only that wrapper, never the background): its width is
 `actionsRow.implicitWidth + 4` (2 px padding each side), so it wraps only the

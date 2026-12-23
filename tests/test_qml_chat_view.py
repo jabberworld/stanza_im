@@ -1116,6 +1116,63 @@ check("QML actions reserve a stable layout slot",
       and "id: messageActionsSlot" in chat_qml
       and "active: rowHover.hovered" in chat_qml
       and "sourceComponent: actionsComponent" in chat_qml)
+check("QML reserves the full date+time width for the timestamp box",
+      'text: "8888-88-88 88:88:88"' in chat_qml
+      and "root.timeReserveWidth" in chat_qml
+      and "width: root.timeReserveWidth" in chat_qml
+      and "width: Math.max(1, timeTextArea.width)" not in chat_qml
+      and 'objectName: "messageActionsSlot"' in chat_qml)
+
+slot_view = QmlChatView(ChatThemeFactory())
+slot_view.resize(520, 260)
+slot_view.show()
+slot_view.add_message(
+    sender="Alice", body="today message", timestamp="12:00:00",
+    direction="incoming", message_id="slot-today",
+    raw_timestamp="2026-12-23T12:00:00Z")
+slot_view.add_message(
+    sender="Alice", body="older message",
+    timestamp="2026-12-22 12:00:00", direction="incoming",
+    message_id="slot-old", raw_timestamp="2026-12-22T12:00:00Z")
+for _ in range(5):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+slot_root = slot_view.rootObject()
+slot_list = _find_class(slot_root, "QQuickListView")
+slot_samples = []
+if slot_list is not None:
+    for _idx in (0, 1):
+        _item = slot_list.itemAtIndex(_idx)
+        if _item is None:
+            break
+        _slot = _find_object_name(_item, "messageActionsSlot")
+        _box = _find_object_name(_item, "messageTimeBox")
+        _time = _find_object_name(_item, "messageTime")
+        if _slot is None or _box is None or _time is None:
+            break
+        _box_w = float(_box.property("width"))
+        _time_w = float(_time.property("width"))
+        slot_samples.append({
+            "slot_x": _item_map(_slot, _item)[0],
+            "box_w": _box_w,
+            "box_right": _item_map(_box, _item, _box_w, 0)[0],
+            "time_right": _item_map(_time, _item, _time_w, 0)[0],
+            "time_w": _time_w,
+        })
+check("messages with and without dates align their action slots",
+      len(slot_samples) == 2
+      and slot_samples[0]["time_w"] < slot_samples[1]["time_w"]
+      and abs(slot_samples[0]["slot_x"]
+              - slot_samples[1]["slot_x"]) <= 1.0
+      and abs(slot_samples[0]["box_w"]
+              - slot_samples[1]["box_w"]) <= 1.0
+      and abs(slot_samples[0]["box_right"]
+              - slot_samples[1]["box_right"]) <= 1.0
+      and abs(slot_samples[0]["time_right"]
+              - slot_samples[1]["time_right"]) <= 1.0)
+slot_view.shutdown()
+slot_view.deleteLater()
+app.processEvents()
 check("QML rows draw a separator line",
       "color: root.separatorColor" in chat_qml
       and "height: 1" in chat_qml)
