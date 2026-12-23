@@ -621,10 +621,12 @@ keeps a manual room tab open with the `muc_self_banned` status, while an
 auto-join closes the hidden tab and shows the same text in a tray balloon/OSD.
 Ordinary `muc_join_error` handling (forbidden/members-only/etc.) is unchanged.
 All status lines carry a normalized local timestamp: `ChatWidget.add_status`
-and `QmlChatView.add_status` run non-empty times through `ts_to_time`, the QML
-`statusText` delegate prefixes `model.time` before the body (skipping empty
-history markers), and the WebEngine `Status.html`/fallback renderers already
-show `%time%`/`(timestamp)`. [`tests/test_muc_moderation.py`]
+and `QmlChatView.add_status` run non-empty times through `ts_to_time`; the QML
+status row keeps the timestamp in a separate `statusTime` text at the top-right
+corner with the ordinary message timestamp typography/color (`timeFontFamily`/
+`timeFontSize`/muted contrast color, non-italic), while the body wraps on the
+left and empty history markers stay timestampless; WebEngine `Status.html` and
+the fallback already show `%time%`/`(timestamp)`. [`tests/test_muc_moderation.py`]
 `client._on_session_start` sends the initial presence **first**, before the
 roster request and bookmark/PEP work, then fetches the bookmark list in the
 background and joins the auto-join rooms from it; a room removed on another
@@ -1591,9 +1593,11 @@ the chat fonts with `PreserveAspectFit`; the text column is inset by its width.
 Status/unread text, quote blocks, media previews and quick-response/
 reaction rows are also Loader-backed and instantiated only when their row has
 that content; the first unread message row renders both its divider and the
-message (only `status` rows hide the message row). Status rows show their
-timestamp (`model.time`) before the text in `statusText`, omitted for
-timestampless markers such as the history-load link. A failed image preview shows
+message (only `status` rows hide the message row). Status rows put their
+timestamp (`model.time`) flush right/top in `statusTime` using the normal
+message time font/size/muted color (not the status italic), leaving the
+wrapping body on the left; timestampless markers such as the history-load link
+omit the time element and use the full width. A failed image preview shows
 a placeholder card (icon + file name, click opens the viewer) instead of a bare
 URL. A reaction chip's `ToolTip`
 shows the same `compute_reactions` `title` (reactors and times) as the WebEngine

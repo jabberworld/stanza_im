@@ -1665,7 +1665,9 @@ Template files:
 - `Outgoing/Content.html` — first message from self
 - `Outgoing/NextContent.html` — consecutive message from self
 - `Status.html` — system/status messages (renders `%time%`; the QML status row
-  prefixes the same normalized `HH:MM:SS` timestamp and omits it when empty)
+  shows the same normalized timestamp in a separate top-right `statusTime`
+  element with the ordinary message time typography/muted color, and omits it
+  when empty)
 - `main.css` — base stylesheet
 - `Variants/*.css` — 27 color variant stylesheets
 
@@ -2094,9 +2096,11 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   join keeps its tab with the `muc_self_banned` status, an auto-join closes the
   tab and shows the same text via tray/OSD. Ordinary forbidden/members-only
   join errors keep the existing `_abort_muc_join` path. Status lines carry the
-  local timestamp from `ts_to_time`; the QML `statusText` delegate prefixes it
-  (empty history-load markers remain timestampless), matching the WebEngine
-  `Status.html` and QTextBrowser status rendering.
+  local timestamp from `ts_to_time`; the QML status row renders it in a separate
+  right/top `statusTime` with the ordinary message timestamp font/size/muted
+  color, while the body wraps left (empty history-load markers remain
+  timestampless), matching the WebEngine `Status.html` and QTextBrowser status
+  rendering.
 - A MUC join error presence is caught by a dedicated `MatchXPath` handler
   (`client._on_muc_join_error_stanza`) because `join_muc_wait` does not reliably
   raise for it and slixmpp routes it to `muc::<room>::presence-error` rather than

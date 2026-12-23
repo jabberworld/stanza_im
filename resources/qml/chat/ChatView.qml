@@ -1967,24 +1967,53 @@ Rectangle {
 
                 Component {
                     id: statusTextComponent
-                    Text {
-                        objectName: "statusText"
+                    Item {
+                        id: statusRow
+                        objectName: "statusRow"
                         width: parent ? parent.width : 0
-                        text: model.unreadMarker
-                            ? root.unreadLabel
-                            : (model.kind === "status"
-                                ? (((model.time || "").length > 0
-                                    ? model.time + " " : "")
-                                   + (model.bodyHtml || ""))
-                                : "")
-                        color: root.mutedColor
-                        font.family: root.bodyFontFamily
-                        font.pixelSize: Math.max(9, root.senderFontSize)
-                        font.italic: true
-                        wrapMode: Text.Wrap
-                        textFormat: Text.RichText
-                        onLinkActivated: function(link) {
-                            chatBridge.openLink(link)
+                        property int timeGap: 6
+                        readonly property bool hasTime: !model.unreadMarker
+                            && model.kind === "status"
+                            && String(model.time || "").length > 0
+                        implicitWidth: width
+                        implicitHeight: Math.max(1,
+                            statusText.implicitHeight,
+                            statusTime.visible
+                                ? statusTime.implicitHeight : 0)
+                        height: implicitHeight
+
+                        Text {
+                            id: statusText
+                            objectName: "statusText"
+                            width: Math.max(0, parent.width
+                                - (statusTime.visible
+                                    ? statusTime.implicitWidth
+                                      + statusRow.timeGap : 0))
+                            text: model.unreadMarker
+                                ? root.unreadLabel
+                                : (model.kind === "status"
+                                    ? (model.bodyHtml || "") : "")
+                            color: root.mutedColor
+                            font.family: root.bodyFontFamily
+                            font.pixelSize: Math.max(9, root.senderFontSize)
+                            font.italic: true
+                            wrapMode: Text.Wrap
+                            textFormat: Text.RichText
+                            onLinkActivated: function(link) {
+                                chatBridge.openLink(link)
+                            }
+                        }
+                        Text {
+                            id: statusTime
+                            objectName: "statusTime"
+                            visible: statusRow.hasTime
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            text: statusRow.hasTime
+                                ? String(model.time || "") : ""
+                            color: root.mutedColor
+                            font.family: root.timeFontFamily
+                            font.pixelSize: Math.max(8, root.timeFontSize)
                         }
                     }
                 }

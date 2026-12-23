@@ -2626,30 +2626,67 @@ app.processEvents()
 
 # Status/system rows show their timestamp (and leave it off when empty).
 _status_view = QmlChatView(ChatThemeFactory())
-_status_view.resize(520, 320)
+_status_view.resize(520, 500)
 _status_view.show()
 _status_iso = "2026-12-22T12:34:56Z"
 _status_iso_time = ts_to_time(_status_iso)
 _status_view.add_status("Alice entered", "12:01:02")
 _status_view.add_status("OMEMO enabled", _status_iso)
 _status_view.add_status("history marker", "")
+_status_long = " ".join("verbose" for _ in range(48))
+_status_view.add_status(_status_long, "12:03:04")
 for _ in range(6):
     app.processEvents()
     QtTest.QTest.qWait(25)
 _status_root = _status_view.rootObject()
 _status_list = _find_class(_status_root, "QQuickListView")
 _status_texts = []
+_status_times = []
+_status_geometry = []
 if _status_list is not None:
-    for _idx in range(3):
+    for _idx in range(4):
         _it = _status_list.itemAtIndex(_idx)
         if _it is not None:
+            _row = _find_object_name(_it, "statusRow")
             _txt = _find_object_name(_it, "statusText")
+            _time = _find_object_name(_it, "statusTime")
             _status_texts.append("" if _txt is None else str(
                 _txt.property("text") or ""))
-check("QML status rows show their time before the text",
-      _status_texts == ["12:01:02 Alice entered",
-                        _status_iso_time + " OMEMO enabled",
-                        "history marker"])
+            _status_times.append(("" if _time is None
+                                  else str(_time.property("text") or ""),
+                                  bool(_time.property("visible"))
+                                  if _time is not None else False))
+            _status_geometry.append((_row, _txt, _time))
+check("QML status rows show only the body text on the left",
+      _status_texts == ["Alice entered", "OMEMO enabled", "history marker",
+                        _status_long])
+check("QML status rows show normalized time at the corner",
+      _status_times == [("12:01:02", True),
+                        (_status_iso_time, True), ("", False),
+                        ("12:03:04", True)])
+check("QML status timestamps sit at the top right of the status row",
+      len(_status_geometry) == 4
+      and all(_row is not None and _txt is not None and _time is not None
+              for _row, _txt, _time in _status_geometry)
+      and all(
+          abs(float(_time.property("y"))) <= 1.0
+          and float(_time.property("x"))
+              + float(_time.property("width"))
+              >= float(_row.property("width")) - 1.0
+          and float(_txt.property("width"))
+              <= float(_time.property("x")) + 0.5
+          for _row, _txt, _time in _status_geometry[:2])
+      and float(_status_geometry[2][1].property("width"))
+          >= float(_status_geometry[2][0].property("width")) - 1.0)
+_long_row, _long_txt, _long_time = _status_geometry[3]
+check("a wrapped status body stays left of its top-right timestamp",
+      float(_long_txt.property("height"))
+          > float(_long_time.property("height")) + 4.0
+      and float(_long_txt.property("width"))
+          <= float(_long_time.property("x")) + 0.5
+      and float(_long_row.property("height"))
+          >= float(_long_txt.property("height")) - 1.0
+      and abs(float(_long_time.property("y"))) <= 1.0)
 check("QML status rows keep normalized local time",
       "T" not in _status_iso_time
       and _status_view._model.row(1)["time"] == _status_iso_time)
@@ -2657,6 +2694,17 @@ check("ChatWidget normalizes ISO status timestamps",
       ChatWidget._status_timestamp(_status_iso) == _status_iso_time
       and ChatWidget._status_timestamp("") == ""
       and ChatWidget._status_timestamp("12:01:02") == "12:01:02")
+_status_qml = chat_qml.split("id: statusTextComponent", 1)[1].split(
+    "id: messageRow", 1)[0]
+_status_time_qml = _status_qml.split("id: statusTime", 1)[1]
+check("QML status timestamps use ordinary timestamp typography",
+      "font.family: root.timeFontFamily" in _status_time_qml
+      and "font.pixelSize: Math.max(8, root.timeFontSize)"
+      in _status_time_qml
+      and "color: root.mutedColor" in _status_time_qml
+      and "font.italic" not in _status_time_qml
+      and "anchors.top: parent.top" in _status_time_qml
+      and "anchors.right: parent.right" in _status_time_qml)
 _status_view.shutdown()
 _status_view.deleteLater()
 app.processEvents()
