@@ -436,6 +436,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                                        "#e53935"))
         self._root.setProperty("unreadLabel", tr("chat_unread_marker"))
         self._root.setProperty("deliveredLabel", tr("msg_delivered"))
+        self._root.setProperty("reactionMoreTooltip",
+                               tr("reaction_list_title"))
         placeholder = find_icon("wb-image.svg")
         self._root.setProperty(
             "mediaPlaceholder",

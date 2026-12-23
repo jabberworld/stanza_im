@@ -2974,9 +2974,14 @@ copies are emitted as `muc_private_message` and sent copies as
   the left in the normal font, the emoji on the right drawn with `emoji_font`).
   `ChatView.update_reactions` re-pins the view to the bottom when a reaction
   grows the last message (so the "jump to end" button does not appear for a
-  message the user was reading at the end). All these relays fall back to
-  `data-reply-id` when `data-stanza-id` is missing. History stores reactions in
-  the `reactions` JSON column (SQLite migration).
+  message the user was reading at the end). The QML delegate reserves a fixed
+  20 px `reactionSlot` after content and before quick responses; its inactive
+  `reactionsLoader` leaves an empty slot rather than collapsing, so reaction
+  add/remove never changes delegate height, `lastItemBottomPx`, scroll position
+  or the viewport; the clipped `Flow` shows up to `reactionChipLimit` (6) chips
+  plus `+N` opening `stanza:reactions:<ref>` → `ReactionsListDialog`. All these
+  relays fall back to `data-reply-id` when `data-stanza-id` is missing. History
+  stores reactions in the `reactions` JSON column (SQLite migration).
 - A third floating button (`♥`, right of `▼ N` in `#stanza-fabs`; see the
   jump-to-bottom bullet) counts the reactions **others put on our own
   messages**. `MainWindow._reaction_pending` maps each chat-tab key to an

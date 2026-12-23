@@ -3246,7 +3246,16 @@ emoji on the right drawn with `emoji_font`, so the reactor text keeps the normal
 font). `ChatView.update_reactions` keeps the view pinned to the bottom when a
 reaction grows the last message, so the "jump to end" button never pops up for a
 message the user was already reading at the end. All these relays fall back to
-`data-reply-id` when `data-stanza-id` is absent. Feature advertised as
+`data-reply-id` when `data-stanza-id` is absent. The QML delegate reserves a
+fixed one-row `reactionSlot` (`reactionSlotHeight` = 20 px) after the message
+content and before quick responses; `reactionsLoader` fills that slot and is
+inactive when there are no reactions, so adding/removing chips never changes
+any delegate height, `lastItemBottomPx`, the scroll position or the viewport
+(the latest reaction draws inside the already-reserved slot instead of moving
+the chat or overflowing the bottom). The QML `Flow` is clipped to the slot and
+shows at most `reactionChipLimit` (6) chips plus a `+N` chip that opens the same
+`stanza:reactions:<ref>` → `ReactionsListDialog` path; runtime checks keep this
+slot and overflow path in `test_qml_chat_view.py`. Feature advertised as
 `urn:xmpp:reactions:0`. [`tests/test_reactions.py`]
 
 **Quick Response (XEP-0439, Deferred, `urn:xmpp:tmp:quick-response`)**:

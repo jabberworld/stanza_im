@@ -31,8 +31,13 @@ Rectangle {
     property int unseenCount: 0
     property int mentionCount: 0
     property int reactionCount: 0
+    // One reaction row is reserved under every message content, so adding or
+    // removing chips never changes the delegate height or shifts the chat.
+    readonly property real reactionSlotHeight: 20
+    readonly property int reactionChipLimit: 6
     property string unreadLabel: "Unread messages"
     property string deliveredLabel: "Delivered"
+    property string reactionMoreTooltip: ""
     // Fixed right gutter for outgoing receipt marks (eye + check + spacing
     // 4 + a 10 px gap before the wrapped body).  Reserved before the marks
     // appear so delivered/read updates never reflow the message text.
@@ -2888,22 +2893,33 @@ Rectangle {
                             }
                         }
 
-                        Loader {
-                            id: reactionsLoader
-                            objectName: "reactionsLoader"
+                        Item {
+                            id: reactionSlot
+                            objectName: "reactionSlot"
                             width: parent.width
-                            active: row.reactionsData.length > 0
-                            sourceComponent: reactionsComponent
+                            height: root.reactionSlotHeight
+
+                            Loader {
+                                id: reactionsLoader
+                                objectName: "reactionsLoader"
+                                anchors.fill: parent
+                                active: row.reactionsData.length > 0
+                                sourceComponent: reactionsComponent
+                            }
                         }
                         Component {
                             id: reactionsComponent
                             Flow {
                                 width: reactionsLoader.width
+                                height: reactionsLoader.height
+                                clip: true
                                 spacing: 4
                             Repeater {
-                                model: row.reactionsData
+                                model: row.reactionsData.slice(
+                                    0, root.reactionChipLimit)
                                 delegate: Rectangle {
-                                    height: 20
+                                    objectName: "reactionChip"
+                                    height: root.reactionSlotHeight
                                     radius: 10
                                     width: chipText.implicitWidth + 10
                                     color: modelData.mine
@@ -2942,6 +2958,42 @@ Rectangle {
                                             delay: 400
                                         }
                                     }
+                                }
+                            }
+                            Rectangle {
+                                id: reactionMoreChip
+                                objectName: "reactionMoreChip"
+                                visible: row.reactionsData.length
+                                    > root.reactionChipLimit
+                                height: root.reactionSlotHeight
+                                radius: 10
+                                width: reactionMoreText.implicitWidth + 10
+                                color: "#e8f0fe"
+                                Text {
+                                    id: reactionMoreText
+                                    objectName: "reactionMoreText"
+                                    anchors.centerIn: parent
+                                    text: "+" + (row.reactionsData.length
+                                        - root.reactionChipLimit)
+                                    font.family: root.timeFontFamily
+                                    font.pixelSize: Math.max(9,
+                                        root.senderFontSize)
+                                }
+                                MouseArea {
+                                    id: reactionMoreMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: chatBridge.openLink(
+                                        "stanza:reactions:"
+                                        + encodeURIComponent(
+                                            row.stableRef || ""))
+                                }
+                                ToolTip {
+                                    objectName: "reactionMoreToolTip"
+                                    visible: reactionMoreMouse.containsMouse
+                                    text: root.reactionMoreTooltip
+                                    delay: 400
                                 }
                             }
                             }

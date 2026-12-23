@@ -82,6 +82,13 @@ def _item_map(item, ancestor, x=0.0, y=0.0):
     return float(point.x()), float(point.y())
 
 
+def _count_object_name(item, name):
+    count = 1 if item.objectName() == name else 0
+    for child in item.childItems():
+        count += _count_object_name(child, name)
+    return count
+
+
 view = QmlChatView(ChatThemeFactory())
 view.resize(520, 360)
 view.show()
@@ -774,7 +781,7 @@ if _stack_list is not None:
             _stack_items.append((_item,
                 _find_object_name(_item, "messageBodyBox"),
                 _find_object_name(_item, "mediaImageLoader"),
-                _find_object_name(_item, "reactionsLoader")))
+                _find_object_name(_item, "reactionSlot")))
 check("both QML media rows are materialized for layout checks",
       len(_stack_items) == 2
       and all(body is not None and media is not None
@@ -800,6 +807,150 @@ if len(_stack_items) == 2:
               <= float(_cap_reactions.property("y")))
 _stack_view.shutdown()
 _stack_view.deleteLater()
+app.processEvents()
+
+# Every message reserves one reaction row under its content: adding/removing
+# chips must not change any delegate height, scroll position or last bottom.
+reserve_view = QmlChatView(ChatThemeFactory())
+reserve_view.resize(520, 320)
+reserve_view.show()
+reserve_rows = [{
+    "sender": "Bob", "body": "reserve %d " % index + "long text " * 8,
+    "timestamp": "12:%02d" % index, "direction": "incoming",
+    "message_id": "reserve-%d" % index,
+    "raw_timestamp": "2026-11-22T12:%02d:00Z" % index,
+} for index in range(6)]
+reserve_view.replace_messages(reserve_rows)
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+reserve_view.scroll_to_bottom()
+for _ in range(10):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+reserve_root = reserve_view.rootObject()
+reserve_list = _find_class(reserve_root, "QQuickListView")
+reserve_items = [reserve_list.itemAtIndex(i) for i in range(6)] \
+    if reserve_list is not None else []
+reserve_slots = [_find_object_name(item, "reactionSlot")
+                 for item in reserve_items]
+check("every QML message keeps a fixed empty reaction slot",
+      len(reserve_items) == 6
+      and all(item is not None and slot is not None
+              for item, slot in zip(reserve_items, reserve_slots))
+      and all(abs(float(slot.property("height")) - 20.0) <= 0.5
+              and abs(float(slot.property("height"))
+                      - float(reserve_root.property("reactionSlotHeight")))
+              <= 0.5
+              for slot in reserve_slots)
+      and all(_find_object_name(item, "reactionsLoader").property("active")
+              is False for item in reserve_items))
+reserve_before_geom = [
+    (float(item.property("y")), float(item.property("height")))
+    for item in reserve_items]
+reserve_before_scroll = (
+    float(reserve_list.property("contentY")),
+    float(reserve_root.property("lastItemBottomPx")),
+)
+reserve_last_body = _find_object_name(reserve_items[-1], "bodyText")
+reserve_before_body = _item_map(reserve_last_body, reserve_items[-1])
+reserve_last_slot = reserve_slots[-1]
+reserve_slot_before = _item_map(reserve_last_slot, reserve_items[-1])
+reserve_view.update_reactions_data(
+    "reserve-5", [{"emoji": "👍", "count": 1, "mine": False,
+                   "title": "Bob"}])
+for _ in range(5):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+reserve_after_geom = [
+    (float(item.property("y")), float(item.property("height")))
+    for item in reserve_items]
+reserve_after_scroll = (
+    float(reserve_list.property("contentY")),
+    float(reserve_root.property("lastItemBottomPx")),
+)
+reserve_after_body = _item_map(reserve_last_body, reserve_items[-1])
+reserve_after_slot = _item_map(reserve_last_slot, reserve_items[-1])
+reserve_loader = _find_object_name(reserve_items[-1], "reactionsLoader")
+reserve_chip = _find_object_name(reserve_items[-1], "reactionChip")
+reserve_chip_tl = _item_map(reserve_chip, reserve_items[-1])
+reserve_chip_br = _item_map(
+    reserve_chip, reserve_items[-1],
+    float(reserve_chip.property("width")),
+    float(reserve_chip.property("height")))
+reserve_root_bottom = _item_map(
+    reserve_root, reserve_root,
+    float(reserve_list.property("width")),
+    float(reserve_list.property("height")))[1]
+check("adding a QML reaction does not shift rows or the bottom range",
+      all(abs(after[0] - before[0]) <= 0.5
+          and abs(after[1] - before[1]) <= 0.5
+          for after, before in zip(reserve_after_geom, reserve_before_geom))
+      and abs(reserve_after_scroll[0] - reserve_before_scroll[0]) <= 0.5
+      and abs(reserve_after_scroll[1] - reserve_before_scroll[1]) <= 0.5
+      and abs(reserve_after_body[0] - reserve_before_body[0]) <= 0.5
+      and abs(reserve_after_body[1] - reserve_before_body[1]) <= 0.5
+      and abs(reserve_after_slot[0] - reserve_slot_before[0]) <= 0.5
+      and abs(float(reserve_last_slot.property("height")) - 20.0) <= 0.5)
+check("a QML reaction draws inside the reserved slot and viewport",
+      reserve_loader.property("active") is True
+      and reserve_chip is not None
+      and reserve_chip_tl[1] >= reserve_after_slot[1] - 0.5
+      and reserve_chip_br[1] <= reserve_after_slot[1] + 20.5
+      and reserve_chip_br[1] <= reserve_root_bottom + 1.0)
+reserve_view.update_reactions_data("reserve-5", [])
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+reserve_after_remove_geom = [
+    (float(item.property("y")), float(item.property("height")))
+    for item in reserve_items]
+check("removing reactions leaves the reserved slot and row geometry intact",
+      reserve_loader.property("active") is False
+      and all(abs(after[0] - before[0]) <= 0.5
+              and abs(after[1] - before[1]) <= 0.5
+              for after, before in zip(reserve_after_remove_geom,
+                                       reserve_before_geom))
+      and abs(float(reserve_last_slot.property("height")) - 20.0) <= 0.5)
+
+many_reactions = [
+    {"emoji": emoji, "count": 1, "mine": False, "title": "Bob"}
+    for emoji in ("😀", "👍", "🎉", "❤️", "🔥", "😢", "😮", "😂")
+]
+reserve_view.update_reactions_data("reserve-5", many_reactions)
+for _ in range(5):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+reserve_items_after = [reserve_list.itemAtIndex(i) for i in range(6)]
+check("QML caps visible reactions to one reserved row with an overflow chip",
+      _count_object_name(reserve_items_after[-1], "reactionChip") == 6
+      and _find_object_name(
+          reserve_items_after[-1], "reactionMoreChip").property("visible")
+      is True
+      and str(_find_object_name(
+          reserve_items_after[-1], "reactionMoreText").property("text")) == "+2"
+      and all(abs(float(item.property("height"))
+                  - before[1]) <= 0.5
+              for item, before in zip(reserve_items_after,
+                                      reserve_before_geom)))
+reserve_links = []
+reserve_view.link_clicked.connect(reserve_links.append)
+more_chip = _find_object_name(reserve_items_after[-1], "reactionMoreChip")
+more_x, more_y = _item_map(
+    more_chip, reserve_root,
+    float(more_chip.property("width")) / 2.0,
+    float(more_chip.property("height")) / 2.0)
+QtTest.QTest.mouseClick(
+    reserve_view, QtCore.Qt.MouseButton.LeftButton,
+    QtCore.Qt.KeyboardModifier.NoModifier,
+    QtCore.QPoint(round(more_x), round(more_y)))
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(15)
+check("the QML overflow chip opens the reaction list",
+      reserve_links == ["stanza:reactions:reserve-5"])
+reserve_view.shutdown()
+reserve_view.deleteLater()
 app.processEvents()
 
 # QML rows request previews lazily for visible rows only, and respect the
