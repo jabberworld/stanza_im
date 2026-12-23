@@ -41,6 +41,15 @@ checks = [
     ("the merged window contains one copy", len(entries) == 1),
     ("the stored MAM copy is the one rendered",
      entries and entries[0].get("stanza_id") == "1794826643858807"),
+    ("a reused fallback message_id is not a shared identity",
+     cw._entry_key({"origin_id": "request_47",
+                    "message_id": "request_47",
+                    "body": "Admin: 4209 км",
+                    "timestamp": "2026-11-23T21:15:43Z"})
+     != cw._entry_key({"origin_id": "request_47",
+                       "message_id": "request_47",
+                       "body": "Всего команд",
+                       "timestamp": "2026-12-23T20:38:27Z"})),
 ]
 failures = []
 for name, ok in checks:

@@ -207,7 +207,7 @@ check("content unique index created",
 check("stanza-id unique index created",
       "idx_messages_stanza_unique" in indexes)
 check("user_version bumped",
-      conn.execute("PRAGMA user_version").fetchone()[0] == 4)
+      conn.execute("PRAGMA user_version").fetchone()[0] == 5)
 
 # 6b. live UUID + MAM server numbers are one message --------------------------
 jid7 = "dedup-live-uuid-mam@example.com"
@@ -315,6 +315,107 @@ check("v4 migration merges id-less near copies",
       len(rows11) == 1
       and rows11[0]["timestamp"] == "2026-01-01T18:00:00.127000Z"
       and history.count_messages(jid11) == 1)
+
+# 6g. a reused XMPP message_id never merges unrelated messages ---------------
+jid_reuse = "dedup-reused-message-id@example.com"
+history.store_message(
+    jid_reuse, "incoming", "Admin: 4209 км", sender="NemIsida",
+    timestamp="2026-11-23T21:15:43.428698Z",
+    archive_id="1795468543428698", stanza_id="1795468543428698",
+    origin_id="1795468543428698", message_id="request_47", archived=True)
+new_reply = history.store_message(
+    jid_reuse, "incoming", "Всего команд: 234", sender="NemIsida",
+    timestamp="2026-12-23T20:38:27.826418Z",
+    stanza_id="1798058307533834", origin_id="1798058307533834",
+    message_id="request_47")
+reuse_rows = history.load_history(jid_reuse, 10)
+check("a reused message_id keeps both messages",
+      new_reply is True and len(reuse_rows) == 2
+      and {row["body"] for row in reuse_rows} == {
+          "Admin: 4209 км", "Всего команд: 234"}
+      and reuse_rows[0]["timestamp"] == "2026-11-23T21:15:43.428698Z"
+      and reuse_rows[1]["timestamp"] == "2026-12-23T20:38:27.826418Z")
+
+# 6h. a reused fallback origin_id with a different body stays distinct ---------
+jid_origin_reuse = "dedup-reused-origin@example.com"
+history.store_message(
+    jid_origin_reuse, "incoming", "first fallback", sender="Bot",
+    timestamp="2026-11-23T10:00:00.000000Z",
+    origin_id="request_99", message_id="request_99")
+history.store_message(
+    jid_origin_reuse, "incoming", "second fallback", sender="Bot",
+    timestamp="2026-12-23T10:00:00.000000Z",
+    origin_id="request_99", message_id="request_99")
+check("a reused fallback origin with another body is not merged",
+      history.count_messages(jid_origin_reuse) == 2
+      and len(history.load_history(jid_origin_reuse, 10)) == 2)
+
+# 6i. the same fallback id with an identical body far apart is also distinct ---
+jid_origin_same = "dedup-reused-origin-same@example.com"
+history.store_message(
+    jid_origin_same, "incoming", ".test", sender="Bot",
+    timestamp="2026-11-23T10:00:00.000000Z",
+    origin_id="request_98", message_id="request_98")
+history.store_message(
+    jid_origin_same, "incoming", ".test", sender="Bot",
+    timestamp="2026-12-23T10:00:00.000000Z",
+    origin_id="request_98", message_id="request_98")
+check("a reused fallback id across days keeps both identical bodies",
+      history.count_messages(jid_origin_same) == 2
+      and len(history.load_history(jid_origin_same, 10)) == 2)
+
+# 6j. v5 migration repairs a message_id-collision row and queues a MAM refill --
+jid_repair = "dedup-migrate-collision@example.com"
+path_repair = history._path(jid_repair)
+raw_repair = sqlite3.connect(path_repair)
+raw_repair.executescript(history._SCHEMA)
+raw_repair.execute(
+    "INSERT INTO messages (direction, sender, body, timestamp, archive_id, "
+    "stanza_id, origin_id, message_id, markup, source) VALUES "
+    "('incoming', 'NemIsida', 'Admin: 4209 км', "
+    "'2026-12-23T20:38:27.826418Z', '1795468543428698', "
+    "'1795468543428698', '1795610555158319', 'request_47', "
+    "'{\"spans\":[{\"start\":76,\"end\":86}]}', 'archive')")
+raw_repair.execute(
+    "INSERT INTO messages (direction, sender, body, timestamp, archive_id, "
+    "stanza_id, origin_id, message_id, source) VALUES "
+    "('incoming', 'Ultranix', '.ping', '2026-10-14T06:31:35.533000Z', "
+    "'1791963914249187', '1791963914249187', '1791963914249187', "
+    "'1791963914249187', '')")
+raw_repair.execute("PRAGMA user_version = 4")
+raw_repair.commit()
+raw_repair.close()
+repair_rows = history.load_history(jid_repair, 10)
+by_body = {row["body"]: row for row in repair_rows}
+check("v5 migration restores the archived timestamp and origin fallback",
+      by_body["Admin: 4209 км"]["timestamp"]
+      == "2026-11-23T21:15:43.428698Z"
+      and by_body["Admin: 4209 км"]["origin_id"]
+      == "1795468543428698"
+      and by_body["Admin: 4209 км"].get("markup") is None)
+check("v5 migration leaves a legitimate non-collision row untouched",
+      by_body[".ping"]["timestamp"] == "2026-10-14T06:31:35.533000Z")
+repair_start = history.history_repair_start(jid_repair)
+check("v5 migration queues a MAM refill from the wrong timestamp",
+      repair_start == "2026-12-23T20:37:27.826418Z")
+history.finish_history_repair(jid_repair, repair_start)
+check("finishing the repair clears the marker",
+      history.history_repair_start(jid_repair) == ""
+      and history._connection(jid_repair).execute(
+          "PRAGMA user_version").fetchone()[0] == 5)
+history._connection(jid_repair).execute(
+    "PRAGMA user_version = 5")
+# The old collision row and the refetched replacement can now coexist.
+history.store_message(
+    jid_repair, "incoming", "Всего команд: 234", sender="NemIsida",
+    timestamp="2026-12-23T20:38:27.826418Z",
+    stanza_id="1798058307533834", origin_id="1798058307533834",
+    message_id="request_47")
+repair_rows = history.load_history(jid_repair, 10)
+check("the refetched lost reply stores beside the repaired old row",
+      len(repair_rows) == 3
+      and {row["body"] for row in repair_rows} == {
+          "Admin: 4209 км", "Всего команд: 234", ".ping"})
 
 # 7. load_day returns no duplicates ------------------------------------------
 day = history.load_day(jid5, "2026-01-01")

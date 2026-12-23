@@ -551,18 +551,26 @@ outgoing row and its later MAM copy share a key and render once when a resumed
 tab reloads its history; the MAM parser and
 the join-replay writer now use the same priority, so the replay, MAM and live
 copies of one message share an id even when the server only provides numbers.
-`history._insert` compares any incoming id with **all four** id columns
-(archive/stanza/origin/message); if no id matches but one row is a live copy
-(no archive/stanza) and the other is its MAM copy, it merges the ids/metadata
-instead of adding a duplicate. The messages table records `source`
-(`live`/`archive`); an id-less live/archive pair is merged only when its content
-matches and its timestamps are within 0.2 s, with the server/archive timestamp
-kept when possible. Two live or two archive copies with identical text are
-never collapsed by this path. An archived row that finds no id match still
-**adopts** one id-less twin with the same direction/sender/body (an older build
-stored the replay as live with the receive time): the ids are written onto that
-row and its timestamp repaired. Distinct archived rows with different archive
-ids are never collapsed. Local paging is independent of the server archive: a
+`history._insert` **never treats XMPP `message_id` as an identity** (stanza ids
+such as a bot's `request_N` are reused across days and must store separate
+rows). Server `archive_id`/`stanza_id` values are the strong identity and may
+match archive/stanza/origin columns; an `origin_id` match must pass body and
+timestamp validation (a fallback `origin_id == message_id` is merged only
+within 300 s), and a different body is never merged except the explicit OMEMO
+fallback upgrade. A live copy (no archive/stanza) and its MAM copy merge by
+same direction/sender/body within 5 s (0.2 s for both id-less); the
+server/archive timestamp is kept when possible, and only a validated identity
+may update `timestamp`/metadata. Ambiguous or conflicting matches are logged
+(`HISTORY[dedup-ambiguous]`/`[dedup-conflict]`) and never silently collapsed.
+The messages table records `source` (`live`/`archive`); two live or two archive
+copies with identical text stay distinct. An archived row that finds no id
+match still **adopts** one id-less twin with the same direction/sender/body
+(an older build stored the replay as live with the receive time): the ids are
+written onto that row and its timestamp repaired. Distinct archived rows with
+different archive ids are never collapsed. The read-side `history._entry_key`
+and `ChatWidget._entry_key` likewise keep non-UUID fallback origin ids with
+their content/timestamp instead of collapsing repeated `request_N` values.
+Local paging is independent of the server archive: a
 room without MAM
 (or a failed query, `mam_unavailable`) gets
 `ChatWidget.set_server_archive_available(False)`, which only stops server
@@ -570,15 +578,25 @@ requests — scrolling up keeps loading the SQLite pages (`_on_near_top` no
 longer treats `_server_exhausted` as "no history at all"). A near-top event
 before the first local window is applied (`_initial_load_done`, set by
 `set_history`) does nothing, so opening a room never fires a premature MAM
-query or flashes the "loading from server" status. `history._insert` also
-**repairs a stale timestamp** when any id already exists with a different one
-(the body is never rewritten — an edit is a separate update), so an old
-malformed row cannot hide the new messages forever. The one-time
+query or flashes the "loading from server" status. `history._insert` updates a
+stale timestamp only for a body-compatible validated match (edits stay a
+separate update). The one-time
 `user_version = 3` migration merges legacy live/MAM duplicate pairs in an
 existing database (exact direction/sender/body/timestamp, one live row plus
 one archived row), combining their ids so the cleanup cannot recur; version 4
 removes legacy id-less live/archive near-duplicates using the same 0.2 s
 content rule and millisecond-stamp heuristic for old rows without provenance.
+Version 5 repairs histories damaged by the old reused-`message_id` merge:
+rows whose numeric microsecond `archive_id`/`stanza_id` decodes to a timestamp
+over 5 minutes away from `timestamp` (with a changed numeric `origin_id` and a
+non-empty `message_id`) get back the archive timestamp and origin fallback,
+copied markup/reply/media fields cleared, and a `history_repair` row records
+the earliest wrong timestamp minus one minute. `MainWindow._load_history_async`
+then schedules `_repair_history_from_mam` (`fetch_history_mam_after_bounds`
+with `max_pages=200`) to refill the lost messages from the server archive;
+completion clears the marker and reloads the active tab (or queues a forced
+tail refresh for a background tab), while an incomplete/failed walk leaves the
+marker pending for a later load. [`tests/test_history_repair.py`]
 [`tests/test_history_tail_refresh.py`, `tests/test_history_dedup.py`,
 `tests/test_mam_forward.py`]
 

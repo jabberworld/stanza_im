@@ -177,6 +177,7 @@ def _recon(shared_sid, read_ts, *, unread=0):
     r._mds_reconciling = set()
     r._mds_reconciled = set()
     r._history_gap_checked = {}
+    r._mds_force_done = set()
     r._recount_unread = lambda: None
     r._refresh_unread_badge = lambda _jid: None
     r._push_unread_to_chat = lambda _jid: None
@@ -262,6 +263,7 @@ def _run_broken_shared_id():
     r._mds_reconciling = set()
     r._mds_reconciled = set()
     r._history_gap_checked = {}
+    r._mds_force_done = set()
     r._recount_unread = lambda: None
     r._refresh_unread_badge = lambda _jid: None
     r._push_unread_to_chat = lambda _jid: None

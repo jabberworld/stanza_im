@@ -576,6 +576,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # must wait for the final reload.
         self._history_sync_pending: set[str] = set()
         self._history_reload_pending: set[str] = set()
+        self._history_repair_running: set[str] = set()
+        self._history_repair_tried: set[str] = set()
         self._render_warmup_scheduled = False
         self._render_warmup_queue: list[str] = []
         self._render_warmup_active = False
@@ -8035,6 +8037,12 @@ class MainWindow(QtWidgets.QMainWindow):
         logger.info("CHAT[open] jid=%s rows=%d prepared=%s elapsed_ms=%d",
                     jid, len(entries), bool(prepared),
                     int((time.monotonic() - started) * 1000))
+        try:
+            repair_start = await history.history_repair_start_async(jid)
+        except Exception:  # noqa: BLE001 - repair marker is best effort
+            repair_start = ""
+        if repair_start:
+            self._queue_history_repair(jid, repair_start)
         entry = self._unread_chats.get(jid)
         active = (not background and self._chat_area_available()
                   and self._chat_window.current_jid() == jid)
@@ -8069,6 +8077,78 @@ class MainWindow(QtWidgets.QMainWindow):
         if active:
             QtCore.QTimer.singleShot(
                 0, lambda key=jid: self._apply_visible_unread(key))
+
+    def _queue_history_repair(self, jid: str, start_ts: str) -> None:
+        """Schedule one forward MAM walk for a migrated damaged history."""
+        if not jid or not start_ts:
+            return
+        client = self.__dict__.get("_client")
+        if client is None:
+            return
+        running = self.__dict__.setdefault("_history_repair_running", set())
+        tried = self.__dict__.setdefault("_history_repair_tried", set())
+        if jid in running or jid in tried:
+            return
+        running.add(jid)
+        tried.add(jid)
+        self._start_task(self._repair_history_from_mam(
+            jid, str(start_ts), running, tried))
+
+    async def _repair_history_from_mam(self, jid: str, start_ts: str,
+                                       running: set, tried: set) -> bool:
+        """Refill messages overwritten by the old message_id dedup collision.
+
+        Starts just before the earliest corrupted timestamp and walks forward
+        through the server archive.  The fixed history dedup keeps existing old
+        rows intact and inserts the messages that were previously lost.  On
+        completion the active tab reloads and a background tab gets a tail
+        refresh, so opening the chat immediately shows the repaired history.
+        """
+        from stanza_im.core import history
+        try:
+            client = self.__dict__.get("_client")
+            if client is None:
+                tried.discard(jid)
+                return False
+            is_muc = bool(self._is_conference_jid(jid))
+            if is_muc and jid not in self.__dict__.get("_muc_joined", set()):
+                tried.discard(jid)
+                return False
+            result = await client.fetch_history_mam_after_bounds(
+                jid, start_ts=start_ts, limit=200, is_muc=is_muc,
+                max_pages=200)
+            if result is None:
+                tried.discard(jid)
+                return False
+            incoming, last_ts, last_id, complete = result
+            logger.info(
+                "HISTORY[repair] jid=%s start=%s incoming=%d complete=%s "
+                "last_ts=%s last_id=%s", jid, start_ts, int(incoming or 0),
+                bool(complete), last_ts, last_id)
+            if not complete:
+                tried.discard(jid)
+                return False
+            await history.finish_history_repair_async(jid, start_ts)
+            tried.discard(jid)
+            chat = (self._chat_window.get_chat(jid)
+                    if self.__dict__.get("_chat_window") is not None else None)
+            if chat is not None:
+                active = (self._chat_area_available()
+                          and self._chat_window.current_jid() == jid)
+                if active:
+                    self._reload_chat_after_sync(jid)
+                else:
+                    schedule = getattr(chat, "schedule_tail_refresh", None)
+                    if callable(schedule):
+                        schedule(0, force=True)
+            return True
+        except Exception:  # noqa: BLE001 - repair retries on a later load
+            tried.discard(jid)
+            logger.debug("HISTORY[repair] failed for %s", jid,
+                         exc_info=True)
+            return False
+        finally:
+            running.discard(jid)
 
     def _on_contact_context(self, jid: str, pos):
         menu = QtWidgets.QMenu(self)

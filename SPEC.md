@@ -2772,17 +2772,29 @@ copies are emitted as `muc_private_message` and sent copies as
   A groupchat message's stable id is its `origin-id` (then the room
   `stanza-id`, the MAM archive id and the stanza `id`); the MUC MAM parser and
   join-replay writer use the same priority, so live and MAM copies share the
-  sender's origin id when present. `_insert` matches an incoming id against all
-  four stored id columns, and merges a live row with its MAM twin when no id
-  overlaps but exactly one side is archived/live; distinct archive ids are
-  never collapsed. An archived row without an id match adopts one id-less twin
-  (same direction/sender/body) and repairs its timestamp instead of
-  duplicating an older build's live copy. Rows carry `source` (`live` or
-  `archive`); an id-less live/archive pair is merged only within a 0.2 s
-  content match, while two live/archive rows of the same provenance stay
-  distinct. The `user_version = 3` migration merges existing live/MAM pairs;
-  version 4 also collapses legacy id-less live/archive near-duplicates using
-  the millisecond/microsecond stamp heuristic.
+  sender's origin id when present. `history._insert` never treats the mutable
+  XMPP `message_id` as identity (bot `request_N` ids repeat across days):
+  server `archive_id`/`stanza_id` are the strong identity, an `origin_id`
+  match requires body/time validation (a fallback `origin_id == message_id`
+  merges only within 300 s), and a different body is never merged except the
+  omemo fallback upgrade; unambiguous live/MAM copies merge by
+  direction/sender/body within 5 s (0.2 s when both are id-less), with the
+  archived timestamp kept. Conflicts/ambiguities are logged and left distinct.
+  The read-side `history._entry_key`/`ChatWidget._entry_key` keep non-UUID
+  fallback origin ids with content/timestamp too. An archived row without an
+  id match adopts one id-less twin (same direction/sender/body) and repairs
+  its timestamp instead of duplicating an older build's live copy. Rows carry
+  `source` (`live` or `archive`); distinct archive ids are never collapsed.
+  The `user_version = 3` migration merges existing live/MAM pairs; version 4
+  collapses legacy id-less live/archive near-duplicates; version 5 repairs
+  rows damaged by the old reused-`message_id` merge (numeric microsecond
+  archive/stanza id disagrees with `timestamp` by >5 min and a numeric
+  `origin_id` was replaced): restores the archive timestamp/origin fallback,
+  clears copied metadata, records `history_repair.start_ts`, and
+  `MainWindow._load_history_async` schedules `_repair_history_from_mam`
+  (`fetch_history_mam_after_bounds`, max_pages 200) to refill lost messages;
+  completion clears the marker and reloads the active tab or tail-refreshes a
+  background tab (incomplete walks retry on a later load).
 - **Partial progress**: the scroll poll returns all visible message refs, but
   the divider moves only on focus/activation, the start of an upward user
   scroll away from the bottom, or reaching the bottom (`anchor_update_action`,

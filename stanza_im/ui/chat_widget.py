@@ -465,6 +465,12 @@ class _ModerateDialog(QtWidgets.QDialog):
         return self._reason.text().strip()
 
 
+def _uuid_like(value: str) -> bool:
+    text = str(value or "").replace("-", "").lower()
+    return (len(text) == 32
+            and all(char in "0123456789abcdef" for char in text))
+
+
 class ChatWidget(QtWidgets.QWidget):
     """A single chat tab's content: header info + message view + input bar."""
 
@@ -3374,17 +3380,19 @@ class ChatWidget(QtWidgets.QWidget):
         # its later MAM copy; the MAM copy also carries server stanza/archive
         # ids, while the live row often has only the origin id.  Prefer it over
         # the server ids so a resumed tab does not render both copies.
-        if entry.get("origin_id"):
-            return ("origin", entry["origin_id"])
-        if entry.get("message_id"):
-            return ("message", entry["message_id"])
+        origin = str(entry.get("origin_id") or "")
+        message = str(entry.get("message_id") or "")
+        if origin and (origin != message or _uuid_like(origin)):
+            return ("origin", origin)
         if entry.get("stanza_id"):
             return ("stanza", entry["stanza_id"])
         if entry.get("archive_id"):
             return ("archive", entry["archive_id"])
+        # A fallback origin/message id (e.g. a bot's repeated request_N) is
+        # not unique across days; include the content and timestamp.
         return (entry.get("direction", "incoming"),
                 entry.get("sender", ""), entry.get("body", ""),
-                entry.get("timestamp", ""))
+                entry.get("timestamp", ""), origin, message)
 
     def _rendered_cap(self) -> int:
         """How many message nodes the view keeps in its document."""

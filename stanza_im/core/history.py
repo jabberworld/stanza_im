@@ -86,6 +86,11 @@ CREATE TABLE IF NOT EXISTS mam_sync (
     complete_down INTEGER NOT NULL DEFAULT 0,
     updated_at REAL NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS history_repair (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    start_ts TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL DEFAULT 0
+);
 """
 
 _REACTION_ID_SQL = ("(message_id = ? OR origin_id = ? "
@@ -243,6 +248,89 @@ def _merge_idless_near_duplicates(conn: sqlite3.Connection) -> int:
     return removed
 
 
+def _repair_collided_server_rows(conn: sqlite3.Connection) -> int:
+    """Repair rows overwritten by a reused XMPP message_id collision.
+
+    A previous dedup implementation matched incoming live messages by
+    ``message_id`` against old archived rows (bots reuse ``request_N`` ids),
+    moving the new timestamp/markup onto the old body.  Numeric microsecond
+    server ids reveal the original archived time; restore it, clear fields
+    copied from the colliding message and queue a MAM refill from the earliest
+    wrong timestamp so the lost messages themselves come back from the server.
+    """
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS history_repair ("
+            "id INTEGER PRIMARY KEY CHECK (id = 1), "
+            "start_ts TEXT NOT NULL DEFAULT '', "
+            "updated_at REAL NOT NULL DEFAULT 0)")
+    except sqlite3.Error:
+        pass
+    rows = conn.execute(
+        "SELECT id, timestamp, archive_id, stanza_id, origin_id, message_id, "
+        "body FROM messages ORDER BY id").fetchall()
+    wrong_stamps: list[datetime.datetime] = []
+    repaired = 0
+    for row_id, timestamp, archive_id, stanza_id, origin_id, message_id, \
+            body in rows:
+        archive = str(archive_id or "")
+        stanza = str(stanza_id or "")
+        server_id = archive or stanza
+        server_dt = _server_id_time(server_id)
+        if server_dt is None and archive and stanza:
+            server_id = stanza
+            server_dt = _server_id_time(server_id)
+        if server_dt is None or not str(message_id or ""):
+            continue
+        old_origin = str(origin_id or "")
+        if (not old_origin or old_origin in (archive, stanza)
+                or _server_id_time(old_origin) is None):
+            continue
+        stored = _parse_timestamp(timestamp)
+        if stored is None or abs((stored - server_dt).total_seconds()) <= 300:
+            continue
+        fixed_ts = _format_utc(server_dt)
+        try:
+            conn.execute(
+                "UPDATE messages SET timestamp = ?, archive_id = ?, "
+                "stanza_id = ?, origin_id = ?, markup = NULL, "
+                "quick_response = NULL, reply_to = NULL, reply_id = NULL, "
+                "media = NULL WHERE id = ?",
+                (fixed_ts, server_id, server_id, server_id, row_id))
+        except sqlite3.IntegrityError:
+            # A unique archive/stanza id belongs to another row: keep the
+            # original ids, still restore the timestamp/origin and clear
+            # metadata copied by the collision.
+            conn.execute(
+                "UPDATE messages SET timestamp = ?, origin_id = ?, "
+                "markup = NULL, quick_response = NULL, reply_to = NULL, "
+                "reply_id = NULL, media = NULL WHERE id = ?",
+                (fixed_ts, server_id, row_id))
+        wrong_stamps.append(stored)
+        repaired += 1
+    if repaired and wrong_stamps:
+        earliest = min(wrong_stamps) - datetime.timedelta(seconds=60)
+        start_ts = _format_utc(earliest)
+        try:
+            existing = conn.execute(
+                "SELECT start_ts FROM history_repair WHERE id = 1"
+            ).fetchone()
+            previous = _parse_timestamp(existing[0]) if existing else None
+            if previous is not None and previous <= earliest:
+                start_ts = _format_utc(previous)
+            conn.execute(
+                "INSERT INTO history_repair (id, start_ts, updated_at) "
+                "VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                "start_ts = excluded.start_ts, updated_at = excluded.updated_at",
+                (start_ts, time.time()))
+        except sqlite3.Error:
+            logger.debug("History repair marker write failed", exc_info=True)
+        logger.info(
+            "HISTORY[repair] corrected=%d rows queued MAM refill from=%s",
+            repaired, start_ts)
+    return repaired
+
+
 def _migrate_dedup(conn: sqlite3.Connection) -> None:
     """One-time maintenance: drop duplicate rows and add unique indexes.
 
@@ -306,10 +394,56 @@ def _migrate_dedup(conn: sqlite3.Connection) -> None:
         except sqlite3.Error as exc:
             logger.warning("History live/archive dedup migration failed: %s",
                            exc)
+    if version < 5:
+        try:
+            _repair_collided_server_rows(conn)
+        except sqlite3.Error as exc:
+            logger.warning("History collision repair migration failed: %s",
+                           exc)
     try:
-        conn.execute("PRAGMA user_version = 4")
+        conn.execute("PRAGMA user_version = 5")
     except sqlite3.Error:
         pass
+
+
+def history_repair_start(jid: str) -> str:
+    """Start timestamp of a pending post-migration MAM refill, or ``""``."""
+    if not jid:
+        return ""
+    try:
+        with _lock:
+            conn = _connection(jid)
+            row = conn.execute(
+                "SELECT start_ts FROM history_repair WHERE id = 1").fetchone()
+            return str(row[0] or "") if row else ""
+    except sqlite3.Error:
+        return ""
+
+
+def finish_history_repair(jid: str, start_ts: str = "") -> None:
+    """Clear the pending refill marker once the forward MAM walk finished."""
+    if not jid:
+        return
+    try:
+        with _lock:
+            conn = _connection(jid)
+            if start_ts:
+                conn.execute(
+                    "DELETE FROM history_repair WHERE id = 1 AND start_ts = ?",
+                    (str(start_ts),))
+            else:
+                conn.execute("DELETE FROM history_repair WHERE id = 1")
+            conn.commit()
+    except sqlite3.Error:
+        logger.debug("History repair marker clear failed", exc_info=True)
+
+
+async def history_repair_start_async(jid: str) -> str:
+    return await asyncio.to_thread(history_repair_start, jid)
+
+
+async def finish_history_repair_async(jid: str, start_ts: str = "") -> None:
+    await asyncio.to_thread(finish_history_repair, jid, start_ts)
 
 
 def _connection(jid: str) -> sqlite3.Connection:
@@ -471,18 +605,25 @@ def _row_to_entry(row) -> dict:
     }
 
 
+def _uuid_like(value: str) -> bool:
+    text = str(value or "").replace("-", "").lower()
+    return (len(text) == 32
+            and all(char in "0123456789abcdef" for char in text))
+
+
 def _entry_key(entry: dict) -> tuple:
-    """Stable identity for a stored entry (stable ids preferred over content)."""
+    """Stable identity for a stored entry (never XMPP message_id alone)."""
     if entry.get("stanza_id"):
         return ("stanza", entry["stanza_id"])
     if entry.get("archive_id"):
         return ("archive", entry["archive_id"])
-    if entry.get("origin_id"):
-        return ("origin", entry["origin_id"])
-    if entry.get("message_id"):
-        return ("message", entry["message_id"])
+    origin = str(entry.get("origin_id") or "")
+    message = str(entry.get("message_id") or "")
+    if origin and (origin != message or _uuid_like(origin)):
+        return ("origin", origin)
     return ("content", entry.get("direction", ""), entry.get("sender", ""),
-            entry.get("body", ""), entry.get("timestamp", ""))
+            entry.get("body", ""), entry.get("timestamp", ""),
+            origin, message)
 
 
 def _timestamp_seconds(value: str) -> float | None:
@@ -644,6 +785,79 @@ def _is_omemo_fallback_body(body: str) -> bool:
             or "does not seem to support" in text)
 
 
+def _server_id_time(value: str) -> datetime.datetime | None:
+    """Decode a numeric microsecond server-id timestamp when plausible.
+
+    Some archives (the one seeing this corruption) use 16-digit epoch
+    microseconds as XEP-0359 stanza/archive ids.  Only used for diagnostics
+    and the one-time v5 repair of rows damaged by ``message_id`` collisions;
+    ordinary rendering treats ids as opaque strings.
+    """
+    text = str(value or "").strip()
+    if not text.isdigit() or not (15 <= len(text) <= 16):
+        return None
+    micros = int(text)
+    seconds = micros / 1_000_000.0
+    if not (946_684_800 <= seconds <= 4_102_444_800):
+        return None
+    try:
+        return datetime.datetime.fromtimestamp(
+            seconds, datetime.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _parse_timestamp(value: str) -> datetime.datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc)
+
+
+def _timestamp_delta(first: str, second: str) -> float | None:
+    left = _parse_timestamp(first)
+    right = _parse_timestamp(second)
+    if left is None or right is None:
+        return None
+    return abs((left - right).total_seconds())
+
+
+def _format_utc(value: datetime.datetime) -> str:
+    return value.astimezone(datetime.timezone.utc).replace(
+        tzinfo=None).isoformat(timespec="microseconds") + "Z"
+
+
+_CONTENT_NEAR_WINDOW_S = 5.0
+_ORIGIN_REUSE_WINDOW_S = 300.0
+
+
+def _body_compatible(old_body: str, new_body: str, encrypted: bool) -> bool:
+    """Whether *new_body* may describe the same row as *old_body*."""
+    old = str(old_body or "")
+    incoming = str(new_body or "")
+    if old == incoming:
+        return True
+    # An encrypted fallback body can be upgraded in place by the decrypted
+    # plaintext; every other body difference means a different message.
+    return (bool(encrypted) and _is_omemo_fallback_body(old)
+            and not _is_omemo_fallback_body(incoming))
+
+
+def _row_body_compatible(row, body: str, encrypted: bool) -> bool:
+    return _body_compatible(str(row[6] or ""), body, encrypted)
+
+
+def _ids_match(row, values) -> bool:
+    stored = (str(row[1] or ""), str(row[2] or ""), str(row[3] or ""))
+    return any(value and value in stored for value in values)
+
+
 def _merge_existing(conn: sqlite3.Connection, row, *,
                     archive_id: str, stanza_id: str, origin_id: str,
                     message_id: str, timestamp: str, body: str,
@@ -651,10 +865,26 @@ def _merge_existing(conn: sqlite3.Connection, row, *,
                     encrypted: bool, encryption: str,
                     quick_response: str = "", source: str = "",
                     timestamp_override: bool = False) -> bool:
-    """Merge missing ids/metadata into an existing matching row."""
+    """Merge missing ids/metadata into an existing matching row.
+
+    Never merges unrelated content: a different body (apart from the OMEMO
+    fallback upgrade) rejects the merge instead of moving another message's
+    timestamp/markup onto this row.  ``timestamp_override`` is supplied only
+    by the caller after validating identity/content compatibility.
+    """
     (row_id, old_archive, old_stanza, old_origin, old_message, old_ts,
      old_body, old_encrypted, old_reply_to, old_reply_id, old_media,
      old_markup, old_encryption, old_quick_response, old_source) = row
+    incoming_body = str(body or "")
+    old_body = str(old_body or "")
+    body_ok = old_body == incoming_body
+    omemo_upgrade = (bool(encrypted) and _is_omemo_fallback_body(old_body)
+                     and not _is_omemo_fallback_body(incoming_body))
+    if not body_ok and not omemo_upgrade:
+        logger.debug(
+            "HISTORY[dedup-conflict] row=%s old_body=%r new_body=%r",
+            row_id, old_body[:80], incoming_body[:80])
+        return False
     updates: dict[str, object] = {}
     old_archive = str(old_archive or "")
     old_stanza = str(old_stanza or "")
@@ -678,8 +908,7 @@ def _merge_existing(conn: sqlite3.Connection, row, *,
     if source and (not old_source or source == "archive"):
         updates["source"] = source
     if (timestamp and timestamp != (old_ts or "")
-            and (timestamp_override or archive_id or stanza_id
-                 or origin_id or message_id)):
+            and timestamp_override):
         updates["timestamp"] = timestamp
     if reply_to and not (old_reply_to or ""):
         updates["reply_to"] = reply_to
@@ -695,9 +924,8 @@ def _merge_existing(conn: sqlite3.Connection, row, *,
         updates["encrypted"] = 1
         if encryption and not (old_encryption or ""):
             updates["encryption"] = encryption
-    if (encrypted and _is_omemo_fallback_body(old_body)
-            and not _is_omemo_fallback_body(body)):
-        updates["body"] = body
+    if omemo_upgrade:
+        updates["body"] = incoming_body
         updates["encrypted"] = 1
         if media:
             updates["media"] = media
@@ -715,6 +943,35 @@ def _merge_existing(conn: sqlite3.Connection, row, *,
     return True
 
 
+def _content_near_row(conn: sqlite3.Connection, direction: str, sender: str,
+                      body: str, timestamp: str, archive_like: bool,
+                      window: float):
+    """Find the unique live/archive copy of one message by content + time."""
+    rows = conn.execute(
+        "SELECT " + _ROW_FIELDS + " FROM messages WHERE "
+        "direction = ? AND sender = ? AND body = ? ORDER BY id",
+        (direction, sender, body)).fetchall()
+    candidates = []
+    for row in rows:
+        has_server_id = bool(str(row[1] or "") or str(row[2] or ""))
+        # An archive-like copy may adopt a live row with no server ids; a
+        # live copy may merge into an already archived row.
+        if archive_like and has_server_id:
+            continue
+        if not archive_like and not has_server_id:
+            continue
+        delta = _timestamp_delta(timestamp, str(row[5] or ""))
+        if delta is None or delta > window:
+            continue
+        candidates.append(row)
+    if len(candidates) == 1:
+        return candidates[0]
+    if len(candidates) > 1:
+        logger.debug("HISTORY[dedup-ambiguous] near candidates=%d",
+                     len(candidates))
+    return None
+
+
 def _insert(conn: sqlite3.Connection, direction: str, body: str, ts: str,
             sender: str, archive_id: str, stanza_id: str, origin_id: str,
             reply_to: str, reply_id: str, message_id: str, edited: bool,
@@ -726,119 +983,162 @@ def _insert(conn: sqlite3.Connection, direction: str, body: str, ts: str,
             quick_response: str = "", source: str = "") -> bool:
     """Insert one row; returns True when a row was actually written.
 
-    *archived* marks a message that came from a server replay or a MAM page.
-    Such a row may adopt an existing id-less twin (an older build stored the
-    same replay as a live message with the receive time), so the historical
-    copy is not duplicated.
+    Stable identities are server archive/stanza ids and validated origin ids;
+    XMPP ``message_id`` is a per-stream stanza id (bots reuse ``request_N``)
+    and is never an identity.  Content is checked before any metadata merge.
     """
     effective_source = str(source or ("archive" if archived else "live"))
+    archive_like = bool(archived or archive_id)
     if skip_existing:
-        id_values = tuple(dict.fromkeys(
-            str(value) for value in
-            (archive_id, stanza_id, origin_id, message_id) if value))
-        row = None
-        if id_values:
-            # Compare every incoming id with every stored id column.  Live
-            # copies and MAM copies often put the same value in different
-            # columns (origin_id vs archive_id), so same-column matching is
-            # not enough.
+        server_ids = [value for value in
+                      (str(archive_id or ""), str(stanza_id or "")) if value]
+        origin = str(origin_id or "")
+        message = str(message_id or "")
+        match_ids = list(dict.fromkeys(
+            server_ids + ([origin] if origin else [])))
+        strong: list[tuple] = []
+        weak: list[tuple] = []
+        conflict = False
+        if match_ids:
             clauses = []
-            params: list = []
-            for value in id_values:
+            params: list[str] = []
+            for value in match_ids:
                 clauses.append(
-                    "(archive_id = ? OR stanza_id = ? OR origin_id = ? "
-                    "OR message_id = ?)")
-                params.extend((value, value, value, value))
-            row = conn.execute(
+                    "(archive_id = ? OR stanza_id = ? OR origin_id = ?)")
+                params.extend((value, value, value))
+            rows = conn.execute(
                 "SELECT " + _ROW_FIELDS + " FROM messages WHERE ("
-                + " OR ".join(clauses) + ") LIMIT 1", params).fetchone()
+                + " OR ".join(clauses) + ") ORDER BY id", params).fetchall()
+            for row in rows:
+                is_strong = any(value in (
+                    str(row[1] or ""), str(row[2] or ""),
+                    str(row[3] or "")) for value in server_ids)
+                is_origin = origin and origin in (
+                    str(row[1] or ""), str(row[2] or ""),
+                    str(row[3] or ""))
+                if is_strong:
+                    if _row_body_compatible(row, body, encrypted):
+                        strong.append(row)
+                    else:
+                        conflict = True
+                    continue
+                if is_origin:
+                    if not _row_body_compatible(row, body, encrypted):
+                        continue
+                    delta = _timestamp_delta(ts, str(row[5] or ""))
+                    if origin == message:
+                        # A fallback origin is the mutable stanza id; only
+                        # near-in-time copies of the same message may merge.
+                        if delta is None or delta > _ORIGIN_REUSE_WINDOW_S:
+                            continue
+                    weak.append(row)
+        if strong:
+            unique = {int(row[0]): row for row in strong}
+            if len(unique) == 1:
+                row = next(iter(unique.values()))
+                return _merge_existing(
+                    conn, row, archive_id=archive_id, stanza_id=stanza_id,
+                    origin_id=origin_id, message_id=message_id,
+                    timestamp=ts, body=body, reply_to=reply_to,
+                    reply_id=reply_id, media=media, markup=markup,
+                    encrypted=encrypted, encryption=encryption,
+                    quick_response=quick_response,
+                    source=effective_source, timestamp_override=True)
+            logger.debug("HISTORY[dedup-ambiguous] strong rows=%d",
+                         len(unique))
+            return False
+        if conflict:
+            logger.debug("HISTORY[dedup-conflict] server id body mismatch "
+                         "ids=%r body=%r", server_ids, str(body or "")[:80])
+            return False
+        if weak:
+            unique = {int(row[0]): row for row in weak}
+            if len(unique) == 1:
+                row = next(iter(unique.values()))
+                return _merge_existing(
+                    conn, row, archive_id=archive_id, stanza_id=stanza_id,
+                    origin_id=origin_id, message_id=message_id,
+                    timestamp=ts, body=body, reply_to=reply_to,
+                    reply_id=reply_id, media=media, markup=markup,
+                    encrypted=encrypted, encryption=encryption,
+                    quick_response=quick_response,
+                    source=effective_source, timestamp_override=True)
+            logger.debug("HISTORY[dedup-ambiguous] origin rows=%d",
+                         len(unique))
+            return False
 
-        if row is None:
-            # Exact content match for rows without any ids (legacy).
-            row = conn.execute(
-                "SELECT " + _ROW_FIELDS + " FROM messages WHERE "
-                + _NO_IDS_SQL + " AND direction = ? AND sender = ? "
-                "AND body = ? AND timestamp = ? LIMIT 1",
-                (direction, sender, body, ts)).fetchone()
-
-        timestamp_override = False
-        if row is None and not id_values:
+        if not match_ids:
             near = _find_near_idless(
                 conn, direction, sender, body, ts, effective_source)
             if near is not None:
-                row = near
-                timestamp_override = effective_source == "archive"
-                logger.debug(
-                    "HISTORY[dedup-near] sender=%r delta=%s source=%s",
-                    sender, abs((_timestamp_seconds(ts) or 0)
-                                - (_timestamp_seconds(str(near[5] or "")) or 0)),
-                    effective_source)
+                return _merge_existing(
+                    conn, near, archive_id=archive_id, stanza_id=stanza_id,
+                    origin_id=origin_id, message_id=message_id,
+                    timestamp=ts, body=body, reply_to=reply_to,
+                    reply_id=reply_id, media=media, markup=markup,
+                    encrypted=encrypted, encryption=encryption,
+                    quick_response=quick_response,
+                    source=effective_source,
+                    timestamp_override=effective_source == "archive")
 
-        if row is None and (archive_id or stanza_id):
-            # A MAM/replay copy may have server ids while the live copy only
-            # has the sender's origin/message id.  Adopt the live row and add
-            # the server ids; two *distinct* archived rows are never merged.
-            row = conn.execute(
+        # Legacy join replay (no server ids in the replay) adopting an older
+        # live copy with no ids at all: body/sender/direction must match.
+        if (archive_like and (archive_id or stanza_id
+                              or origin_id or message_id)):
+            legacy_rows = conn.execute(
                 "SELECT " + _ROW_FIELDS + " FROM messages WHERE "
-                "(archive_id IS NULL OR archive_id = '') "
-                "AND (stanza_id IS NULL OR stanza_id = '') "
-                "AND direction = ? AND sender = ? AND body = ? "
-                "AND timestamp = ? LIMIT 1",
-                (direction, sender, body, ts)).fetchone()
-        elif row is None and not (archive_id or stanza_id):
-            # The reverse order: MAM was stored first, then the live copy.
-            row = conn.execute(
-                "SELECT " + _ROW_FIELDS + " FROM messages WHERE "
-                "((archive_id IS NOT NULL AND archive_id <> '') "
-                " OR (stanza_id IS NOT NULL AND stanza_id <> '')) "
-                "AND direction = ? AND sender = ? AND body = ? "
-                "AND timestamp = ? LIMIT 1",
-                (direction, sender, body, ts)).fetchone()
+                + _NO_IDS_SQL + " AND direction = ? AND sender = ? "
+                "AND body = ? ORDER BY id", (direction, sender, body)
+            ).fetchall()
+            exact = [row for row in legacy_rows
+                     if str(row[5] or "") == str(ts or "")]
+            candidates = exact if exact else legacy_rows
+            if len(candidates) == 1:
+                return _merge_existing(
+                    conn, candidates[0], archive_id=archive_id,
+                    stanza_id=stanza_id, origin_id=origin_id,
+                    message_id=message_id, timestamp=ts, body=body,
+                    reply_to=reply_to, reply_id=reply_id, media=media,
+                    markup=markup, encrypted=encrypted,
+                    encryption=encryption, quick_response=quick_response,
+                    source=effective_source, timestamp_override=True)
+            if len(candidates) > 1:
+                logger.debug("HISTORY[dedup-ambiguous] legacy rows=%d",
+                             len(candidates))
 
-        if row is not None:
+        incoming_idless = not (archive_id or stanza_id or origin_id
+                               or message_id)
+        window = (0.2 if incoming_idless else _CONTENT_NEAR_WINDOW_S)
+        near = _content_near_row(
+            conn, direction, sender, body, ts, archive_like, window)
+        if near is not None:
             return _merge_existing(
-                conn, row, archive_id=archive_id, stanza_id=stanza_id,
+                conn, near, archive_id=archive_id, stanza_id=stanza_id,
                 origin_id=origin_id, message_id=message_id, timestamp=ts,
                 body=body, reply_to=reply_to, reply_id=reply_id, media=media,
                 markup=markup, encrypted=encrypted, encryption=encryption,
                 quick_response=quick_response, source=effective_source,
-                timestamp_override=timestamp_override)
-
-        if archived and (archive_id or stanza_id or origin_id or message_id):
-            # The same message may already be stored without any stable id by
-            # an older build (a join replay rendered as live with the receive
-            # time).  Adopt that row instead of adding a duplicate.
-            legacy = conn.execute(
-                "SELECT id FROM messages WHERE " + _NO_IDS_SQL +
-                " AND direction = ? AND sender = ? AND body = ? "
-                "ORDER BY id LIMIT 1",
-                (direction, sender, body)).fetchone()
-            if legacy is not None:
-                conn.execute(
-                    "UPDATE messages SET archive_id = ?, stanza_id = ?, "
-                    "origin_id = ?, message_id = ?, timestamp = ?, "
-                    "source = ? WHERE id = ?",
-                    (archive_id or None, stanza_id or None, origin_id or None,
-                     message_id or None, ts, effective_source, legacy[0]))
-                logger.debug(
-                    "HISTORY[dedup] adopted legacy row id=%s sender=%r body=%r",
-                    legacy[0], sender, body[:40])
-                return True
-    conn.execute(
-        "INSERT INTO messages "
-        "(direction, sender, body, timestamp, archive_id, stanza_id, "
-        "origin_id, reply_to, reply_id, message_id, edited, "
-        "retracted, retract_marker, retract_reason, retract_by, media, "
-        "markup, quick_response, encrypted, encryption, source) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (direction, sender, body, ts, archive_id or None, stanza_id or None,
-         origin_id or None, reply_to or None, reply_id or None,
-         message_id or None, 1 if edited else 0,
-         1 if retracted else 0, 1 if retract_marker else 0,
-         retract_reason or None, retract_by or None, media or None,
-         markup or None, quick_response or None,
-         1 if encrypted else 0, encryption or None, effective_source),
-    )
+                timestamp_override=archive_like)
+    try:
+        conn.execute(
+            "INSERT INTO messages "
+            "(direction, sender, body, timestamp, archive_id, stanza_id, "
+            "origin_id, reply_to, reply_id, message_id, edited, "
+            "retracted, retract_marker, retract_reason, retract_by, media, "
+            "markup, quick_response, encrypted, encryption, source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (direction, sender, body, ts, archive_id or None,
+             stanza_id or None, origin_id or None, reply_to or None,
+             reply_id or None, message_id or None, 1 if edited else 0,
+             1 if retracted else 0, 1 if retract_marker else 0,
+             retract_reason or None, retract_by or None, media or None,
+             markup or None, quick_response or None,
+             1 if encrypted else 0, encryption or None, effective_source),
+        )
+    except sqlite3.IntegrityError as exc:
+        logger.debug("HISTORY[dedup-unique] rejected duplicate %s: %s",
+                     str(body or "")[:80], exc)
+        return False
     return True
 
 
