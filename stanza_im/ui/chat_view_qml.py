@@ -382,6 +382,9 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         palette = QtGui.QGuiApplication.palette()
         bg = self._theme._chat_bg_color or palette.base().color().name()
         text = self._theme._chat_text_color or palette.text().color().name()
+        bg_color = QtGui.QColor(bg)
+        unread = ("#60a5fa" if bg_color.isValid()
+                  and bg_color.lightnessF() < 0.5 else "#1d4ed8")
         muted = (self._theme._chat_muted_color
                  or palette.placeholderText().color().name())
         colors = {"incoming": "#333333", "outgoing": "#0066cc",
@@ -413,6 +416,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         action_fg = palette.text().color().name()
         self._root.setProperty("backgroundColor", bg)
         self.setClearColor(QtGui.QColor(bg))
+        self._root.setProperty("unreadColor", unread)
         self._root.setProperty("textColor", text)
         self._root.setProperty("mutedColor", muted)
         self._root.setProperty("actionBgColor", action_bg)
@@ -2113,6 +2117,18 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def pause_media(self) -> None:
         self._call("pauseMedia")
+
+    def event(self, event) -> bool:
+        if (event.type() == QtCore.QEvent.Type.ApplicationPaletteChange
+                and getattr(self, "_root", None) is not None):
+            self._apply_theme()
+        return super().event(event)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if (event.type() == QtCore.QEvent.Type.PaletteChange
+                and getattr(self, "_root", None) is not None):
+            self._apply_theme()
 
     def shutdown(self) -> None:
         """Tear down the QML scene before the widget is deleted.

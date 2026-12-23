@@ -2350,10 +2350,13 @@ The separator is part of the message stream rather than a control link:
 so the label stays one step below the chat text and follows both the chat font
 setting and the Ctrl+wheel zoom; it needs no change in the chat skins and works
 in the `QTextBrowser` fallback alike. In QML the marker is an in-row overlay on
-the non-status separator (`unreadDivider`): its line and centered `unreadLabel`
-text both use `root.unreadColor`, a background-coloured mask breaks the line
-behind the label, and the first-row label is clamped into the viewport; it is
-not a `statusRow`, has no message background tint and adds no height.
+the non-status separator (`unreadDivider`): the marked line is 2 px and the
+centered `unreadLabel` text is bold; both use the theme-derived saturated
+`root.unreadColor` (`#1d4ed8` on a light chat background, `#60a5fa` on a dark
+one, updated live on palette changes from the actual background), a
+background-coloured mask breaks the line behind the label, and the first-row
+label is clamped into the viewport; it is not a `statusRow`, has no message
+background tint and adds no height.
 `QmlChatView.divider_passed` is emitted through `ChatQmlBridge.dividerPassed`
 only on user scrolling when the marker is fully above the viewport (programmatic,
 anchor and pinned scrolls are ignored). `ChatWidget` keeps the boundary in

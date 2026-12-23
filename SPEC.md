@@ -2305,10 +2305,13 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   styles it `font-size: 0.85em`, so it stays one step below the chat text and
   follows the chat font and the Ctrl+wheel zoom (no skin change needed, works in
   the `QTextBrowser` fallback too). In QML it is an in-row overlay on the
-  non-status separator (`unreadDivider`): the line and centered `unreadLabel`
-  text both use `root.unreadColor`, a background-coloured mask breaks the line
-  behind the label, and the first-row label is clamped into the viewport — not a
-  `statusRow`, no background tint and no added delegate height.
+  non-status separator (`unreadDivider`): the marked line is 2 px and the
+  centered `unreadLabel` text is bold, both using the theme-derived saturated
+  `root.unreadColor` (`#1d4ed8` on a light chat background, `#60a5fa` on a dark
+  one; palette changes update it live from the actual background), a
+  background-coloured mask breaks the line behind the label, and the first-row
+  label is clamped into the viewport — not a `statusRow`, no background tint and
+  no added delegate height.
   `QmlChatView.divider_passed` comes through `ChatQmlBridge.dividerPassed` only
   on user scrolling when the marker is fully above the viewport (programmatic,
   anchor and pinned scrolls are ignored). `ChatWidget._take_unread_marker` emits it once

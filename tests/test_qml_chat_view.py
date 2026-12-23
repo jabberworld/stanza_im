@@ -1327,7 +1327,8 @@ app.processEvents()
 check("QML rows draw a separator line",
       "root.separatorColor" in chat_qml
       and "root.unreadColor" in chat_qml
-      and "height: 1" in chat_qml)
+      and "height: unreadDivider.marked ? 2 : 1" in chat_qml
+      and "font.bold: true" in chat_qml)
 check("QML scrollbar is shown only when the content overflows",
       "id: scrollTrack" in chat_qml
       and "visible: root.scrollBarSize < 0.999" in chat_qml)
@@ -2937,7 +2938,9 @@ app.processEvents()
 
 # Unread marker: an inline separator label, not a separate row and not a
 # background tint; removing it keeps every message position intact.
-marker_view = QmlChatView(ChatThemeFactory())
+marker_theme = ChatThemeFactory()
+marker_theme.set_chat_bg_color("#ffffff")
+marker_view = QmlChatView(marker_theme)
 marker_view.resize(520, 320)
 marker_view.show()
 for index in range(24):
@@ -2971,13 +2974,19 @@ check("QML unread marker has no separate status row",
       and marker_item.property("markerActive") is True
       and _count_object_name(marker_root, "statusRow") == 0)
 check("QML unread marker uses unreadColor for line and text",
-      marker_line.property("color").name() == marker_color.name()
+      marker_color.name() == "#1d4ed8"
+      and marker_line.property("color").name() == marker_color.name()
       and marker_label.property("color").name() == marker_color.name()
       and float(marker_line.property("opacity")) == 1.0
       and float(marker_label.property("opacity")) == 1.0
       and marker_line.property("visible") is True
       and marker_label.property("visible") is True
       and marker_mask.property("visible") is True)
+check("QML unread marker line and label are bold",
+      float(marker_line.property("height")) == 2.0
+      and float(_find_object_name(marker_root, "unreadDivider").property(
+          "height")) == 2.0
+      and marker_label.property("font").bold() is True)
 label_x = float(marker_label.property("x"))
 label_w = float(marker_label.property("width"))
 mask_x = float(marker_mask.property("x"))
@@ -3004,6 +3013,48 @@ before_geometry = (
 check("QML unread marker does not tint the message background",
       "model.unreadMarker ? root.unreadColor" not in chat_qml
       and marker_item.property("markerActive") is True)
+# A dark chat background switches the saturated marker to its bright variant
+# live, through the palette-change event, without rebuilding the model.
+marker_view._theme.set_chat_bg_color("#1e1e1e")
+QtWidgets.QApplication.sendEvent(
+    marker_view, QtCore.QEvent(QtCore.QEvent.Type.PaletteChange))
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+dark_color = marker_root.property("unreadColor")
+check("QML unread marker adapts to a dark chat background",
+      marker_root.property("backgroundColor").name() == "#1e1e1e"
+      and dark_color.name() == "#60a5fa"
+      and marker_line.property("color").name() == dark_color.name()
+      and marker_label.property("color").name() == dark_color.name()
+      and marker_item.property("markerActive") is True
+      and "ApplicationPaletteChange" in _qml_view_src)
+marker_view._theme.set_chat_bg_color("#ffffff")
+QtWidgets.QApplication.sendEvent(
+    marker_view, QtCore.QEvent(QtCore.QEvent.Type.ApplicationPaletteChange))
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("QML unread marker returns to the light-background colour",
+      marker_root.property("unreadColor").name() == "#1d4ed8"
+      and marker_line.property("color").name() == "#1d4ed8"
+      and marker_label.property("color").name() == "#1d4ed8")
+# Moving the marker to a lower row keeps the bold label centred vertically on
+# the two-pixel line (the top row is clamped to stay inside the viewport).
+marker_view.move_unread_separator("marker-3")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+moved_item = marker_list.itemAtIndex(3)
+moved_line = _find_object_name(moved_item, "unreadDividerLine")
+moved_label = _find_object_name(moved_item, "unreadDividerLabel")
+line_mid = _item_map(moved_line, marker_list)[1] + 1.0
+label_mid = (_item_map(moved_label, marker_list)[1]
+             + float(moved_label.property("height")) / 2.0)
+check("the bold QML unread label stays centred on the two-pixel line",
+      moved_item is not None and moved_line is not None
+      and moved_label is not None
+      and abs(line_mid - label_mid) <= 1.0)
 marker_view.clear_unread_separator()
 for _ in range(6):
     app.processEvents()
@@ -3028,7 +3079,10 @@ check("clearing the QML unread marker removes only the label and line color",
       and marker_line_after.property("visible") is True
       and str(marker_line_after.property("color").name())
           == str(separator_color.name())
-      and float(marker_line_after.property("opacity")) == 0.5)
+      and float(marker_line_after.property("opacity")) == 0.5
+      and float(marker_line_after.property("height")) == 1.0
+      and float(_find_object_name(
+          marker_root, "unreadDivider").property("height")) == 1.0)
 check("clearing the QML unread marker does not move or resize rows",
       before_geometry == after_geometry)
 marker_view.shutdown()

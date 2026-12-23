@@ -13,7 +13,7 @@ Rectangle {
     property color outgoingColor: "#0066cc"
     property color statusColor: "#888888"
     property color highlightColor: "#e53935"
-    property color unreadColor: "#dbeafe"
+    property color unreadColor: "#1d4ed8"
     property string fontFamily: ""
     property int fontSize: 16
     property string bodyFontFamily: fontFamily
@@ -2009,11 +2009,11 @@ Rectangle {
                 objectName: "unreadDivider"
                 anchors.top: parent.top
                 width: parent.width
-                height: 1
+                height: unreadDivider.marked ? 2 : 1
                 visible: model.kind !== "status"
                 readonly property bool marked: !!model.unreadMarker
                 readonly property real labelTop: {
-                    var normal = -Math.ceil(
+                    var normal = 1 - Math.ceil(
                         unreadDividerLabel.implicitHeight / 2)
                     if (!list)
                         return normal
@@ -2027,7 +2027,7 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    height: 1
+                    height: unreadDivider.marked ? 2 : 1
                     color: unreadDivider.marked ? root.unreadColor
                         : root.separatorColor
                     opacity: unreadDivider.marked ? 1.0 : 0.5
@@ -2054,6 +2054,7 @@ Rectangle {
                     font.family: root.bodyFontFamily
                     font.pixelSize: Math.max(8,
                         Math.round(root.bodyFontSize * 0.85))
+                    font.bold: true
                     z: 2
                 }
             }
