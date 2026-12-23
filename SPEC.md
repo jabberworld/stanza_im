@@ -3426,11 +3426,16 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   tab resume/re-render or history reload. Both marks share a `.receipt-row` under
   the time (eye first, delivery check second, both inline); the MUC tooltip
   names at most ten viewers plus «и ещё N». The QML delegate renders the same
-  outgoing-only row below the timestamp (`receiptRow` inside `messageTimeBox`),
+  outgoing-only row as a top-right overlay inside `messageBodyArea` opposite the
+  first body line (not inside `messageTimeBox`'s size, so the timestamp box
+  stays fixed and receipt appearance never grows the header or moves the body),
   with the eye left of the delivery check, tooltips from `readTitle` and
   `deliveredLabel`, and time selection covering only the timestamp text.
-  `QmlChatView` resolves receipt updates by any stable message id and updates
-  the source/model row in place. No SQLite schema is changed.
+  Outgoing bodies reserve a fixed right gutter (`receiptGutterWidth` from hidden
+  glyph probes; `bodyText`, `bodyEditLoader`, `bodySelect` respect it) so marks
+  never reflow text; incoming bodies keep full width. `QmlChatView` resolves
+  receipt updates by any stable message id and updates the source/model row in
+  place. No SQLite schema is changed.
 
 ### 14.5.3 Whiteboard (`ui/whiteboard_dialog.py`, `ui/whiteboard_canvas.py`)
 

@@ -33,6 +33,12 @@ Rectangle {
     property int reactionCount: 0
     property string unreadLabel: "Unread messages"
     property string deliveredLabel: "Delivered"
+    // Fixed right gutter for outgoing receipt marks (eye + check + spacing
+    // 4 + a 10 px gap before the wrapped body).  Reserved before the marks
+    // appear so delivered/read updates never reflow the message text.
+    readonly property real receiptGutterWidth: Math.ceil(
+        receiptEyeMetrics.implicitWidth
+        + receiptCheckMetrics.implicitWidth + 14)
     property string mediaPlaceholder: ""
     property string highlightRef: ""
     property string typingText: ""
@@ -2380,10 +2386,8 @@ Rectangle {
                                 property string readTitle: String(model.readTitle || "")
                                 property bool hasReceipts: !!model.outgoing
                                     && (!!model.delivered || readTitle.length > 0)
-                                width: Math.max(timeTextArea.width,
-                                    receiptRow.visible ? receiptRow.implicitWidth : 0)
-                                height: Math.max(1, timeTextArea.height
-                                    + (receiptRow.visible ? receiptRow.height + 1 : 0))
+                                width: Math.max(1, timeTextArea.width)
+                                height: Math.max(1, timeTextArea.height)
 
                                 Item {
                                     id: timeTextArea
@@ -2458,84 +2462,6 @@ Rectangle {
                                     }
                                 }
 
-                                Row {
-                                    id: receiptRow
-                                    objectName: "receiptRow"
-                                    visible: timeBox.hasReceipts
-                                    anchors.left: parent.left
-                                    anchors.top: timeTextArea.bottom
-                                    anchors.topMargin: 1
-                                    spacing: 4
-                                    height: visible ? implicitHeight : 0
-
-                                    Item {
-                                        id: readReceipt
-                                        objectName: "readReceipt"
-                                        visible: timeBox.hasReceipts
-                                            && timeBox.readTitle.length > 0
-                                        width: visible
-                                            ? readReceiptGlyph.implicitWidth : 0
-                                        height: visible ? Math.max(1,
-                                            readReceiptGlyph.implicitHeight) : 0
-                                        Text {
-                                            id: readReceiptGlyph
-                                            objectName: "readReceiptGlyph"
-                                            text: "\uD83D\uDC41"
-                                            color: root.mutedColor
-                                            font.family: root.emojiFontFamily
-                                                || root.bodyFontFamily
-                                            font.pixelSize: Math.max(8,
-                                                root.timeFontSize)
-                                        }
-                                        MouseArea {
-                                            id: readReceiptMouse
-                                            anchors.fill: parent
-                                            acceptedButtons: Qt.NoButton
-                                            hoverEnabled: true
-                                            cursorShape: Qt.WhatsThisCursor
-                                        }
-                                        ToolTip {
-                                            objectName: "readReceiptToolTip"
-                                            visible: readReceiptMouse.containsMouse
-                                                && readReceipt.visible
-                                            text: timeBox.readTitle
-                                            delay: 250
-                                        }
-                                    }
-                                    Item {
-                                        id: deliveryReceipt
-                                        objectName: "deliveryReceipt"
-                                        visible: timeBox.hasReceipts
-                                            && !!model.delivered
-                                        width: visible
-                                            ? deliveryReceiptGlyph.implicitWidth : 0
-                                        height: visible ? Math.max(1,
-                                            deliveryReceiptGlyph.implicitHeight) : 0
-                                        Text {
-                                            id: deliveryReceiptGlyph
-                                            objectName: "deliveryReceiptGlyph"
-                                            text: "\u2713"
-                                            color: root.mutedColor
-                                            font.family: root.timeFontFamily
-                                            font.pixelSize: Math.max(8,
-                                                root.timeFontSize)
-                                        }
-                                        MouseArea {
-                                            id: deliveryReceiptMouse
-                                            anchors.fill: parent
-                                            acceptedButtons: Qt.NoButton
-                                            hoverEnabled: true
-                                            cursorShape: Qt.WhatsThisCursor
-                                        }
-                                        ToolTip {
-                                            objectName: "deliveryReceiptToolTip"
-                                            visible: deliveryReceiptMouse.containsMouse
-                                                && deliveryReceipt.visible
-                                            text: root.deliveredLabel
-                                            delay: 250
-                                        }
-                                    }
-                                }
                             }
                         }
 
@@ -2642,119 +2568,211 @@ Rectangle {
                         }
 
                         Item {
-                            id: bodyBox
-                            objectName: "messageBodyBox"
-                            readonly property bool hasBody: (model.displayHtml
-                                || model.bodyHtml || "").length > 0
-                            visible: hasBody
+                            id: bodyArea
+                            objectName: "messageBodyArea"
                             width: parent.width
-                            height: hasBody
-                                ? Math.max(1, bodyText.implicitHeight) : 0
+                            height: bodyBox.height
+                            z: 1
 
-                            Text {
-                                id: bodyText
-                                objectName: "bodyText"
+                            Item {
+                                id: bodyBox
+                                objectName: "messageBodyBox"
+                                readonly property bool hasBody: (model.displayHtml
+                                    || model.bodyHtml || "").length > 0
+                                visible: hasBody
                                 width: parent.width
-                                visible: !bodyEditLoader.visible
-                                text: model.displayHtml || model.bodyHtml || ""
-                                color: root.textColor
-                                font.family: root.bodyFontFamily
-                                font.pixelSize: root.bodyFontSize
-                                font.italic: model.kind === "action"
-                                wrapMode: Text.Wrap
-                                textFormat: Text.RichText
-                                onLinkActivated: function(link) {
-                                    chatBridge.openLink(link)
-                                }
-                            }
+                                height: hasBody
+                                    ? Math.max(1, bodyText.implicitHeight) : 0
 
-                            Component {
-                                id: bodyEditComponent
-                                TextEdit {
-                                    id: bodyEdit
-                                    objectName: "bodyEdit"
-                                    readOnly: true
-                                    selectByMouse: false
-                                    persistentSelection: true
-                                    activeFocusOnPress: false
-                                    cursorVisible: false
-                                    wrapMode: TextEdit.Wrap
-                                    textFormat: TextEdit.RichText
+                                Text {
+                                    id: bodyText
+                                    objectName: "bodyText"
+                                    width: Math.max(0, parent.width
+                                        - (model.outgoing
+                                            ? root.receiptGutterWidth : 0))
+                                    visible: !bodyEditLoader.visible
+                                    text: model.displayHtml || model.bodyHtml || ""
+                                    color: root.textColor
+                                    font.family: root.bodyFontFamily
+                                    font.pixelSize: root.bodyFontSize
+                                    font.italic: model.kind === "action"
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.RichText
                                     onLinkActivated: function(link) {
                                         chatBridge.openLink(link)
                                     }
                                 }
+
+                                Component {
+                                    id: bodyEditComponent
+                                    TextEdit {
+                                        id: bodyEdit
+                                        objectName: "bodyEdit"
+                                        readOnly: true
+                                        selectByMouse: false
+                                        persistentSelection: true
+                                        activeFocusOnPress: false
+                                        cursorVisible: false
+                                        wrapMode: TextEdit.Wrap
+                                        textFormat: TextEdit.RichText
+                                        onLinkActivated: function(link) {
+                                            chatBridge.openLink(link)
+                                        }
+                                    }
+                                }
+
+                                Loader {
+                                    id: bodyEditLoader
+                                    width: bodyText.width
+                                    height: bodyBox.height
+                                    active: root._selectionSegmentActive(index,
+                                        "body")
+                                    sourceComponent: bodyEditComponent
+                                    visible: status === Loader.Ready
+                                    onLoaded: {
+                                        item.width = bodyText.width
+                                        item.height = bodyBox.height
+                                        item.text = model.displayHtml
+                                            || model.bodyHtml || ""
+                                        item.color = root.textColor
+                                        item.font.family = root.bodyFontFamily
+                                        item.font.pixelSize = root.bodyFontSize
+                                        item.font.italic = model.kind === "action"
+                                        root.setupSegmentEditor(index, "body", item)
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: bodySelect
+                                    objectName: "bodySelect"
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    width: bodyText.width
+                                    height: parent.height
+                                    acceptedButtons: Qt.LeftButton
+                                        | Qt.RightButton
+                                    hoverEnabled: true
+                                    preventStealing: true
+                                    property bool overLink: false
+                                    function updateLinkCursor(x, y) {
+                                        var editor = bodyEditLoader.visible
+                                            ? bodyEditLoader.item : bodyText
+                                        if (!editor || !editor.linkAt) {
+                                            overLink = false
+                                            return
+                                        }
+                                        var p = editor.mapFromItem(bodySelect, x, y)
+                                        overLink = !!(editor.linkAt(p.x, p.y) || "")
+                                    }
+                                    cursorShape: overLink
+                                        ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                    onEntered: updateLinkCursor(mouseX, mouseY)
+                                    onExited: overLink = false
+                                    onPressed: function(mouse) {
+                                        mouse.accepted = true
+                                        if (mouse.button === Qt.RightButton) {
+                                            row.showContext(mouse, "body",
+                                                bodySelect)
+                                            return
+                                        }
+                                        root.startSegmentPress(index, "body",
+                                            mouse, bodySelect)
+                                    }
+                                    onPositionChanged: function(mouse) {
+                                        updateLinkCursor(mouse.x, mouse.y)
+                                        if (!pressed || !(mouse.buttons
+                                                & Qt.LeftButton))
+                                            return
+                                        root.dragSegment(mouse, bodySelect)
+                                    }
+                                    onReleased: function(mouse) {
+                                        root.selectionDragging = false
+                                        if (mouse.button === Qt.LeftButton)
+                                            root.endSelection(index, "body",
+                                                bodyEditLoader.item,
+                                                mouse.x, mouse.y, bodySelect)
+                                    }
+                                    onCanceled: root.cancelSegmentPress()
+                                }
                             }
 
-                            Loader {
-                                id: bodyEditLoader
-                                width: parent.width
-                                height: bodyBox.height
-                                active: root._selectionSegmentActive(index,
-                                    "body")
-                                sourceComponent: bodyEditComponent
-                                visible: status === Loader.Ready
-                                onLoaded: {
-                                    item.width = bodyBox.width
-                                    item.height = bodyBox.height
-                                    item.text = model.displayHtml
-                                        || model.bodyHtml || ""
-                                    item.color = root.textColor
-                                    item.font.family = root.bodyFontFamily
-                                    item.font.pixelSize = root.bodyFontSize
-                                    item.font.italic = model.kind === "action"
-                                    root.setupSegmentEditor(index, "body", item)
-                                }
-                            }
+                            Row {
+                                id: receiptRow
+                                objectName: "receiptRow"
+                                visible: timeBox.hasReceipts
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                spacing: 4
+                                height: visible ? implicitHeight : 0
+                                z: 2
 
-                            MouseArea {
-                                id: bodySelect
-                                objectName: "bodySelect"
-                                anchors.fill: parent
-                                acceptedButtons: Qt.LeftButton
-                                    | Qt.RightButton
-                                hoverEnabled: true
-                                preventStealing: true
-                                property bool overLink: false
-                                function updateLinkCursor(x, y) {
-                                    var editor = bodyEditLoader.visible
-                                        ? bodyEditLoader.item : bodyText
-                                    if (!editor || !editor.linkAt) {
-                                        overLink = false
-                                        return
+                                Item {
+                                    id: readReceipt
+                                    objectName: "readReceipt"
+                                    visible: timeBox.hasReceipts
+                                        && timeBox.readTitle.length > 0
+                                    width: visible
+                                        ? readReceiptGlyph.implicitWidth : 0
+                                    height: visible ? Math.max(1,
+                                        readReceiptGlyph.implicitHeight) : 0
+                                    Text {
+                                        id: readReceiptGlyph
+                                        objectName: "readReceiptGlyph"
+                                        text: "\uD83D\uDC41"
+                                        color: root.mutedColor
+                                        font.family: root.emojiFontFamily
+                                            || root.bodyFontFamily
+                                        font.pixelSize: Math.max(8,
+                                            root.timeFontSize)
                                     }
-                                    var p = editor.mapFromItem(bodySelect, x, y)
-                                    overLink = !!(editor.linkAt(p.x, p.y) || "")
-                                }
-                                cursorShape: overLink
-                                    ? Qt.PointingHandCursor : Qt.IBeamCursor
-                                onEntered: updateLinkCursor(mouseX, mouseY)
-                                onExited: overLink = false
-                                onPressed: function(mouse) {
-                                    mouse.accepted = true
-                                    if (mouse.button === Qt.RightButton) {
-                                        row.showContext(mouse, "body",
-                                            bodySelect)
-                                        return
+                                    MouseArea {
+                                        id: readReceiptMouse
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.NoButton
+                                        hoverEnabled: true
+                                        cursorShape: Qt.WhatsThisCursor
                                     }
-                                    root.startSegmentPress(index, "body",
-                                        mouse, bodySelect)
+                                    ToolTip {
+                                        objectName: "readReceiptToolTip"
+                                        visible: readReceiptMouse.containsMouse
+                                            && readReceipt.visible
+                                        text: timeBox.readTitle
+                                        delay: 250
+                                    }
                                 }
-                                onPositionChanged: function(mouse) {
-                                    updateLinkCursor(mouse.x, mouse.y)
-                                    if (!pressed || !(mouse.buttons
-                                            & Qt.LeftButton))
-                                        return
-                                    root.dragSegment(mouse, bodySelect)
+                                Item {
+                                    id: deliveryReceipt
+                                    objectName: "deliveryReceipt"
+                                    visible: timeBox.hasReceipts
+                                        && !!model.delivered
+                                    width: visible
+                                        ? deliveryReceiptGlyph.implicitWidth : 0
+                                    height: visible ? Math.max(1,
+                                        deliveryReceiptGlyph.implicitHeight) : 0
+                                    Text {
+                                        id: deliveryReceiptGlyph
+                                        objectName: "deliveryReceiptGlyph"
+                                        text: "\u2713"
+                                        color: root.mutedColor
+                                        font.family: root.timeFontFamily
+                                        font.pixelSize: Math.max(8,
+                                            root.timeFontSize)
+                                    }
+                                    MouseArea {
+                                        id: deliveryReceiptMouse
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.NoButton
+                                        hoverEnabled: true
+                                        cursorShape: Qt.WhatsThisCursor
+                                    }
+                                    ToolTip {
+                                        objectName: "deliveryReceiptToolTip"
+                                        visible: deliveryReceiptMouse.containsMouse
+                                            && deliveryReceipt.visible
+                                        text: root.deliveredLabel
+                                        delay: 250
+                                    }
                                 }
-                                onReleased: function(mouse) {
-                                    root.selectionDragging = false
-                                    if (mouse.button === Qt.LeftButton)
-                                        root.endSelection(index, "body",
-                                            bodyEditLoader.item,
-                                            mouse.x, mouse.y, bodySelect)
-                                }
-                                onCanceled: root.cancelSegmentPress()
                             }
                         }
 
@@ -3198,6 +3216,22 @@ Rectangle {
         font.family: root.bodyFontFamily
         font.pixelSize: Math.max(9, root.senderFontSize)
         elide: Text.ElideRight
+    }
+
+    Text {
+        id: receiptEyeMetrics
+        visible: false
+        text: "\uD83D\uDC41"
+        font.family: root.emojiFontFamily || root.bodyFontFamily
+        font.pixelSize: Math.max(8, root.timeFontSize)
+    }
+
+    Text {
+        id: receiptCheckMetrics
+        visible: false
+        text: "\u2713"
+        font.family: root.timeFontFamily
+        font.pixelSize: Math.max(8, root.timeFontSize)
     }
 
     Row {

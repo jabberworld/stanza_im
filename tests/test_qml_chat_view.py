@@ -77,6 +77,11 @@ def _find_object_name(item, name):
     return None
 
 
+def _item_map(item, ancestor, x=0.0, y=0.0):
+    point = item.mapToItem(ancestor, QtCore.QPointF(float(x), float(y)))
+    return float(point.x()), float(point.y())
+
+
 view = QmlChatView(ChatThemeFactory())
 view.resize(520, 360)
 view.show()
@@ -2512,18 +2517,33 @@ for _ in range(4):
     app.processEvents()
     QtTest.QTest.qWait(25)
 receipt_root = receipt_view.rootObject()
+receipt_list = _find_class(receipt_root, "QQuickListView")
+receipt_item = receipt_list.itemAtIndex(0) if receipt_list is not None else None
+check("the outgoing receipt test row is materialized", receipt_item is not None)
 receipt_row = _find_object_name(receipt_root, "receiptRow")
 read_item = _find_object_name(receipt_root, "readReceipt")
 delivery_item = _find_object_name(receipt_root, "deliveryReceipt")
 time_box = _find_object_name(receipt_root, "messageTimeBox")
 time_text = _find_object_name(receipt_root, "messageTime")
 time_select = _find_object_name(receipt_root, "timeSelect")
+body_text = _find_object_name(receipt_root, "bodyText")
+body_area = _find_object_name(receipt_root, "messageBodyArea")
 check("QML outgoing message starts with hidden receipt row",
       receipt_row is not None and read_item is not None
       and delivery_item is not None
+      and body_text is not None and body_area is not None
       and receipt_row.property("visible") is False
       and read_item.property("visible") is False
       and delivery_item.property("visible") is False)
+receipt_before_y = _item_map(body_text, receipt_item)[1]
+receipt_before_h = float(body_text.property("height"))
+receipt_before_w = float(body_text.property("width"))
+receipt_before_time = (
+    _item_map(time_text, receipt_item)[0],
+    _item_map(time_text, receipt_item)[1],
+    float(time_text.property("width")),
+    float(time_box.property("height")),
+)
 receipt_view.mark_message_delivered("sid-out")
 for _ in range(3):
     app.processEvents()
@@ -2554,12 +2574,40 @@ check("a read receipt adds the eye before delivery in the QML row",
 check("the QML receipt tooltips are bound to the title and label",
       "text: timeBox.readTitle" in chat_qml
       and "text: root.deliveredLabel" in chat_qml)
-check("QML receipts sit below the timestamp and outside time selection",
-      float(receipt_row.property("y")) >= float(time_select.property("height"))
-      and float(time_box.property("height"))
-          > float(time_text.property("height"))
-      and abs(float(time_select.property("height"))
-              - float(time_text.property("height"))) <= 1.5)
+receipt_after_y = _item_map(body_text, receipt_item)[1]
+receipt_after_h = float(body_text.property("height"))
+receipt_after_w = float(body_text.property("width"))
+receipt_after_time = (
+    _item_map(time_text, receipt_item)[0],
+    _item_map(time_text, receipt_item)[1],
+    float(time_text.property("width")),
+    float(time_box.property("height")),
+)
+receipt_top = _item_map(receipt_row, receipt_item)[1]
+receipt_right = _item_map(
+    receipt_row, receipt_item, float(receipt_row.property("width")), 0)[0]
+body_right = _item_map(
+    body_text, receipt_item, float(body_text.property("width")), 0)[0]
+body_area_right = _item_map(
+    body_area, receipt_item, float(body_area.property("width")), 0)[0]
+check("QML receipt appearance does not move or resize the message text",
+      abs(receipt_after_y - receipt_before_y) <= 0.5
+      and abs(receipt_after_h - receipt_before_h) <= 0.5
+      and abs(receipt_after_w - receipt_before_w) <= 0.5
+      and receipt_before_w < float(body_area.property("width")) - 4.0)
+check("QML receipt appearance leaves the timestamp box in place",
+      receipt_after_time == receipt_before_time
+      and abs(float(time_box.property("height"))
+              - float(time_select.property("height"))) <= 1.0)
+check("QML receipts sit opposite the first text line at the right edge",
+      abs(receipt_top - receipt_after_y) <= 1.5
+      and abs(receipt_right - body_area_right) <= 1.0
+      and body_right + 6.0 <= _item_map(
+          receipt_row, receipt_item)[0] + 0.5)
+check("QML receipt marks live outside the timestamp layout",
+      "receiptRow.visible ? receiptRow" not in chat_qml
+      and "id: bodyArea" in chat_qml
+      and "receiptGutterWidth" in chat_qml)
 receipt_view.mark_message_read("sid-out", "Seen by: Alice, Bob")
 for _ in range(2):
     app.processEvents()
@@ -2567,6 +2615,52 @@ for _ in range(2):
 check("updating MUC read viewers keeps the same QML eye and tooltip",
       _find_object_name(receipt_root, "readReceipt") is read_item
       and time_box.property("readTitle") == "Seen by: Alice, Bob")
+
+wrap_view = QmlChatView(ChatThemeFactory())
+wrap_view.resize(420, 360)
+wrap_view.show()
+wrap_view.add_message(
+    sender="Me", body=" ".join("wrapped" for _ in range(36)),
+    timestamp="12:12", direction="outgoing", outgoing=True,
+    message_id="m-wrap", raw_timestamp="2026-11-22T12:12:00Z",
+    stanza_id="sid-wrap")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+wrap_root = wrap_view.rootObject()
+wrap_list = _find_class(wrap_root, "QQuickListView")
+wrap_item = wrap_list.itemAtIndex(0) if wrap_list is not None else None
+wrap_body = _find_object_name(wrap_root, "bodyText")
+wrap_row = _find_object_name(wrap_root, "receiptRow")
+check("the wrapped outgoing row is materialized",
+      wrap_item is not None and wrap_body is not None
+      and wrap_row is not None
+      and float(wrap_body.property("height")) > 50.0)
+wrap_before = (
+    _item_map(wrap_body, wrap_item)[1],
+    float(wrap_body.property("height")),
+    float(wrap_body.property("width")),
+    int(wrap_body.property("lineCount")),
+)
+wrap_view.mark_message_delivered("sid-wrap")
+wrap_view.mark_message_read("sid-wrap", "Seen")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+wrap_after = (
+    _item_map(wrap_body, wrap_item)[1],
+    float(wrap_body.property("height")),
+    float(wrap_body.property("width")),
+    int(wrap_body.property("lineCount")),
+)
+check("receipt marks do not reflow or push a wrapped outgoing body",
+      wrap_after == wrap_before
+      and wrap_row.property("visible") is True
+      and abs(_item_map(wrap_row, wrap_item)[1]
+              - wrap_after[0]) <= 1.5)
+wrap_view.shutdown()
+wrap_view.deleteLater()
+app.processEvents()
 
 receipt_in_view = QmlChatView(ChatThemeFactory())
 receipt_in_view.resize(520, 320)
@@ -2588,6 +2682,12 @@ check("incoming QML messages never show delivery or read receipts",
       and in_row.property("visible") is False
       and in_read.property("visible") is False
       and in_delivery.property("visible") is False)
+in_body = _find_object_name(in_root, "bodyText")
+in_area = _find_object_name(in_root, "messageBodyArea")
+check("an incoming body uses the full width without a receipt gutter",
+      in_body is not None and in_area is not None
+      and abs(float(in_body.property("width"))
+              - float(in_area.property("width"))) <= 1.0)
 receipt_view.shutdown()
 receipt_view.deleteLater()
 receipt_in_view.shutdown()
