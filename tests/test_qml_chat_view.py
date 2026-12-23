@@ -1325,7 +1325,8 @@ slot_view.shutdown()
 slot_view.deleteLater()
 app.processEvents()
 check("QML rows draw a separator line",
-      "color: root.separatorColor" in chat_qml
+      "root.separatorColor" in chat_qml
+      and "root.unreadColor" in chat_qml
       and "height: 1" in chat_qml)
 check("QML scrollbar is shown only when the content overflows",
       "id: scrollTrack" in chat_qml
@@ -2930,6 +2931,172 @@ check("ChatWidget receipt marks reach the QML model and rendered row",
 receipt_widget.close()
 receipt_widget.detach()
 receipt_widget.deleteLater()
+app.processEvents()
+
+
+
+# Unread marker: an inline separator label, not a separate row and not a
+# background tint; removing it keeps every message position intact.
+marker_view = QmlChatView(ChatThemeFactory())
+marker_view.resize(520, 320)
+marker_view.show()
+for index in range(24):
+    marker_view.add_message(
+        sender="Alice", body="marker body %d" % index,
+        timestamp="12:%02d" % index, direction="incoming",
+        message_id="marker-%d" % index,
+        raw_timestamp="2026-11-22T12:%02d:00Z" % index,
+        unread_marker=(index == 0))
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+marker_root = marker_view.rootObject()
+marker_list = _find_class(marker_root, "QQuickListView")
+marker_list.setProperty("contentY", 0)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+marker_item = marker_list.itemAtIndex(0) if marker_list is not None else None
+marker_line = _find_object_name(marker_root, "unreadDividerLine")
+marker_mask = _find_object_name(marker_root, "unreadDividerMask")
+marker_label = _find_object_name(marker_root, "unreadDividerLabel")
+marker_body = (_find_object_name(marker_item, "bodyText")
+               if marker_item is not None else None)
+marker_row2 = marker_list.itemAtIndex(1) if marker_list is not None else None
+marker_color = marker_root.property("unreadColor")
+separator_color = marker_root.property("separatorColor")
+check("QML unread marker has no separate status row",
+      marker_item is not None and marker_label is not None
+      and marker_line is not None and marker_mask is not None
+      and marker_item.property("markerActive") is True
+      and _count_object_name(marker_root, "statusRow") == 0)
+check("QML unread marker uses unreadColor for line and text",
+      marker_line.property("color").name() == marker_color.name()
+      and marker_label.property("color").name() == marker_color.name()
+      and float(marker_line.property("opacity")) == 1.0
+      and float(marker_label.property("opacity")) == 1.0
+      and marker_line.property("visible") is True
+      and marker_label.property("visible") is True
+      and marker_mask.property("visible") is True)
+label_x = float(marker_label.property("x"))
+label_w = float(marker_label.property("width"))
+mask_x = float(marker_mask.property("x"))
+mask_w = float(marker_mask.property("width"))
+check("QML unread marker text and mask are centered on the divider",
+      abs((label_x + label_w / 2.0)
+          - float(marker_item.property("width")) / 2.0) <= 1.0
+      and abs((mask_x + mask_w / 2.0)
+              - float(marker_item.property("width")) / 2.0) <= 1.0
+      and marker_mask.property("color").name()
+          == marker_root.property("backgroundColor").name()
+      and str(marker_label.property("text"))
+          == str(marker_root.property("unreadLabel")))
+label_top = _item_map(marker_label, marker_list)[1]
+check("the first-row unread label is not clipped at the viewport top",
+      label_top >= -1.0)
+before_geometry = (
+    float(marker_item.property("height")),
+    float(marker_body.property("y")),
+    float(marker_body.property("height")),
+    _item_map(marker_row2, marker_item)[1],
+    float(marker_list.property("contentHeight")),
+)
+check("QML unread marker does not tint the message background",
+      "model.unreadMarker ? root.unreadColor" not in chat_qml
+      and marker_item.property("markerActive") is True)
+marker_view.clear_unread_separator()
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+marker_item_after = marker_list.itemAtIndex(0)
+marker_line_after = _find_object_name(marker_root, "unreadDividerLine")
+marker_label_after = _find_object_name(marker_root, "unreadDividerLabel")
+marker_mask_after = _find_object_name(marker_root, "unreadDividerMask")
+marker_body_after = _find_object_name(marker_item_after, "bodyText")
+marker_row2_after = marker_list.itemAtIndex(1)
+after_geometry = (
+    float(marker_item_after.property("height")),
+    float(marker_body_after.property("y")),
+    float(marker_body_after.property("height")),
+    _item_map(marker_row2_after, marker_item_after)[1],
+    float(marker_list.property("contentHeight")),
+)
+check("clearing the QML unread marker removes only the label and line color",
+      marker_item_after.property("markerActive") is False
+      and marker_label_after.property("visible") is False
+      and marker_mask_after.property("visible") is False
+      and marker_line_after.property("visible") is True
+      and str(marker_line_after.property("color").name())
+          == str(separator_color.name())
+      and float(marker_line_after.property("opacity")) == 0.5)
+check("clearing the QML unread marker does not move or resize rows",
+      before_geometry == after_geometry)
+marker_view.shutdown()
+marker_view.deleteLater()
+app.processEvents()
+
+# User scrolling past the marker emits divider_passed once; programmatic
+# scrolling (including anchor restore) never does.
+divider_view = QmlChatView(ChatThemeFactory())
+divider_view.resize(520, 320)
+divider_view.show()
+for index in range(24):
+    divider_view.add_message(
+        sender="Alice", body="divider body %d" % index,
+        timestamp="12:%02d" % index, direction="incoming",
+        message_id="divider-%d" % index,
+        raw_timestamp="2026-11-22T12:%02d:00Z" % index,
+        unread_marker=(index == 0))
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+divider_root = divider_view.rootObject()
+divider_list = _find_class(divider_root, "QQuickListView")
+divider_passed = []
+divider_view.divider_passed.connect(lambda: divider_passed.append(True))
+divider_list.setProperty("contentY", 0)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+divider_view.scroll_to_bottom()
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+check("programmatic QML scrolling does not pass the unread marker",
+      not divider_passed)
+divider_list.setProperty("contentY", 0)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+for _ in range(6):
+    wheel = QtGui.QWheelEvent(
+        QtCore.QPointF(250, 150), QtCore.QPointF(250, 150),
+        QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
+        QtCore.Qt.MouseButton.NoButton,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.Qt.ScrollPhase.ScrollUpdate, False)
+    QtWidgets.QApplication.sendEvent(divider_view, wheel)
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("user scrolling past the QML unread marker reports divider_passed",
+      divider_passed == [True]
+      and float(divider_list.property("contentY")) > 0
+      and "chatBridge.dividerPassed()" in chat_qml
+      and "b.dividerPassedRequested.connect(self.divider_passed)"
+      in _qml_view_src)
+for _ in range(4):
+    wheel = QtGui.QWheelEvent(
+        QtCore.QPointF(250, 150), QtCore.QPointF(250, 150),
+        QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
+        QtCore.Qt.MouseButton.NoButton,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.Qt.ScrollPhase.ScrollUpdate, False)
+    QtWidgets.QApplication.sendEvent(divider_view, wheel)
+    app.processEvents()
+check("the QML divider-passed report is emitted only once",
+      divider_passed == [True])
+divider_view.shutdown()
+divider_view.deleteLater()
 app.processEvents()
 
 # Status/system rows show their timestamp (and leave it off when empty).

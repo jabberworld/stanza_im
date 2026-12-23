@@ -65,6 +65,9 @@ def run(coro):
 class _View:
     """Recording ChatView stand-in (no WebEngine, no layout)."""
 
+    is_qml = False
+    supports_prepared = False
+
     def __init__(self):
         self.messages = []
         self.statuses = []
@@ -80,7 +83,19 @@ class _View:
         self.unseen_count = None
         self.unseen_target = None
         self._deferred_scroll = None
+        self._anchor_scroll = None
+        self._anchor_restore_pending = False
+        self._pending_anchor_ref = ""
         self._scroll_suspended = False
+        self._ready = True
+        self._near_top_hit = False
+        self._bottom_locked = False
+
+    def reports_seen_allowed(self):
+        return True
+
+    def consume_anchor_move(self):
+        return False
 
     def clear(self):
         self.cleared += 1
@@ -491,11 +506,20 @@ check("the divider is rendered while the block is unread",
       [m["body"] for m in w._view.messages if m["unread_marker"]] == ["four"])
 w.mark_read()
 check("reaching the bottom clears the boundary", not w.unread_boundary)
-check("the divider is removed from the view in place",
-      w._view.separators_cleared == 1 and w._view.cleared == 1)
+check("the rendered divider stays in place after marking read",
+      w._view.separators_cleared == 0 and w._view.cleared == 1
+      and [m["body"] for m in w._view.messages if m["unread_marker"]]
+      == ["four"])
+check("the visual marker stays tracked after marking read",
+      w._divider_visible is True)
+w._on_divider_passed()
+check("a passed marker is removed once it scrolls out",
+      w._view.separators_cleared == 1 and w._divider_visible is False)
 w._render_all()
 check("a re-render cannot resurrect the divider",
       not any(m["unread_marker"] for m in w._view.messages))
+check("a re-render does not keep a stale visual marker",
+      w._divider_visible is False)
 
 # 8. a hidden first open re-arms the consumed anchor on show ------------------
 w = widget()
@@ -503,7 +527,7 @@ w.set_history([row("2026-10-02T10:03:00Z", "three", "m-3"),
                row("2026-10-02T10:04:00Z", "four", "m-4")],
               50, False, anchor=ANCHOR)
 w._restore_anchor = {}
-w._view.anchor_restore_pending = lambda: True
+w._view._anchor_restore_pending = True
 w._view.scrolled.clear()
 _single = QtCore.QTimer.singleShot
 QtCore.QTimer.singleShot = staticmethod(lambda *a, **k: None)
@@ -738,9 +762,10 @@ check("the floating click asks the widget to jump",
       "def _on_mention_clicked" in _cv_src
       and "mention_jump_requested.emit()" in _cv_src)
 _create_view = method_source(_cw_src, "_create_view")
+_connect_signals = method_source(_cw_src, "_connect_view_signals")
 check("the widget wires the mention signal and count",
       "view.mention_jump_requested.connect(self._jump_to_next_mention)"
-      in _create_view
+      in _connect_signals
       and "view.set_mention_count(self._mention_count)" in _create_view)
 check("the widget takes the @ number from the pushed count",
       "value = max(0, int(count or 0))"
@@ -828,7 +853,7 @@ check("a repeated anchor failure does not recurse into another fallback",
       w._view.scrolled == ["m-4"])
 check("the anchor-failure fallback is wired to the widget",
       "view.anchor_scroll_failed.connect(self._on_anchor_scroll_failed)"
-      in _create_view)
+      in _connect_signals)
 check("the bottom report is ignored while the anchor restore is pending",
       "anchor_restore_pending" in reached)
 

@@ -2349,7 +2349,14 @@ The separator is part of the message stream rather than a control link:
 `<div class="stanza-unread">` and `_UNREAD_CSS` styles it `font-size: 0.85em`,
 so the label stays one step below the chat text and follows both the chat font
 setting and the Ctrl+wheel zoom; it needs no change in the chat skins and works
-in the `QTextBrowser` fallback alike. `ChatWidget` keeps the boundary in
+in the `QTextBrowser` fallback alike. In QML the marker is an in-row overlay on
+the non-status separator (`unreadDivider`): its line and centered `unreadLabel`
+text both use `root.unreadColor`, a background-coloured mask breaks the line
+behind the label, and the first-row label is clamped into the viewport; it is
+not a `statusRow`, has no message background tint and adds no height.
+`QmlChatView.divider_passed` is emitted through `ChatQmlBridge.dividerPassed`
+only on user scrolling when the marker is fully above the viewport (programmatic,
+anchor and pinned scrolls are ignored). `ChatWidget` keeps the boundary in
 `_unread_boundary` (`{"ref", "ts", "sid"}`) and hands the flag out once per
 rendering in `_take_unread_marker`: entries arrive oldest-first, the entry
 carrying the anchor's own reference is the last read one and the next message
@@ -2372,20 +2379,24 @@ open but unfocused tab is armed by `MainWindow._arm_unread_separator` **before**
 incoming entry carries the separator and the conversation the user already read
 stays separated; a fully read tab has no boundary yet, so one is taken from the
 newest message on screen. Arming *after* the render would be lost by the next
-`_render_all` pass. The separator stays in the window **until the conversation
-is actually read** (reaching the newest message removes it in place — a
-re-render cannot resurrect it), `_render_all` re-emits it once per pass
-(theme/font change, restore) and `detach`/`refresh_history` drop the state.
-The divider is decoupled from the counter: `_apply_visible_unread` and
-`_on_chat_last_seen` may reduce the unread count to zero on screen, but they no
-longer call `mark_read`; when the boundary advances, `mark_visible_unread`
-moves the rendered divider to the first remaining unread entry in place. The
-divider disappears only when the user scrolls it
-past the top (`ChatView` reports a user-initiated scroll plus the
-`.stanza-unread` rect leaving the viewport → `divider_passed` →
-`ChatWidget.dismiss_divider`, which removes only the visual divider and keeps
-the boundary/counter), on reaching the bottom (`bottom_reached`), or on an
-explicit «Отметить прочитанным» (`ChatWidget.mark_read`). The same pass **seeds
+`_render_all` pass. The rendered marker is decoupled from the unread boundary
+(`_divider_visible` tracks it): reaching the newest message or an explicit
+«Отметить прочитанным» (`ChatWidget.mark_read`) clears the boundary, counters,
+mentions and MDS state but leaves an already-rendered marker in place; a real
+re-render (`_render_all`, tab rebuild) resets `_divider_visible` and removes it,
+and a re-render with no boundary cannot resurrect the divider. `_render_all`
+re-emits it once per pass while a boundary exists (theme/font change, restore);
+`detach`/`refresh_history` drop both states. The divider is also decoupled from
+the counter: `_apply_visible_unread` and `_on_chat_last_seen` may reduce the
+unread count to zero on screen, but they no longer call `mark_read`; when the
+boundary advances, `mark_visible_unread` moves the rendered divider to the first
+remaining unread entry in place. The visual divider disappears only when the
+user scrolls it past the top (`ChatView` reports a user-initiated scroll plus
+the `.stanza-unread` rect leaving the viewport; QML checks the marker above the
+viewport → `divider_passed` → `ChatWidget.dismiss_divider`, which removes only
+the visual marker, also after `mark_read` dropped the boundary, and keeps the
+boundary/counter when still present) or when a real re-render/tab rebuild drops
+it. The same pass **seeds
 the jump button** from the block that is already on screen
 (`ChatView.seed_unseen(count, target_id)`, the first unseen message), so an
 unread chat shows `▼ N` instead of an empty tail; a re-render does not recount

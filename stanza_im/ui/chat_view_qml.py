@@ -365,6 +365,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.messageContextRequested.connect(self._show_message_context)
         b.nearTop.connect(self._on_near_top_bridge)
         b.bottomReached.connect(self._on_bottom_reached_bridge)
+        b.dividerPassedRequested.connect(self.divider_passed)
         b.scrollPositionChanged.connect(self._on_scroll_state)
         b.visibleRefsChanged.connect(self._on_visible_refs)
         b.anchorVisible.connect(self.anchor_visible)

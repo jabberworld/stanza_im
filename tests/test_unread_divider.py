@@ -23,7 +23,11 @@ def check(name, cond):
 
 
 class _View:
+    def __init__(self):
+        self.separators_cleared = 0
+
     def clear_unread_separator(self):
+        self.separators_cleared += 1
         return True
 
     def release_bottom_lock(self):
@@ -34,16 +38,46 @@ cw = ChatWidget.__new__(ChatWidget)
 cw._released = False
 cw.jid = "room@example"
 cw._unread_boundary = {"ref": "m-1", "ts": "", "sid": ""}
+cw._unread_marker_shown = True
+cw._unread_armed = False
+cw._unread_passed = False
+cw._unread_resolving = False
+cw._divider_dismissed = False
+cw._divider_visible = True
+cw._seen_unread_refs = set()
+cw._seen_mention_refs = set()
+cw._bottom_user_requested = False
 cw._view = _View()
 marks = []
 cw.mark_read = lambda: marks.append(1)
 ChatWidget._on_divider_passed(cw)
 check("a user scroll past the divider keeps the unread boundary",
       marks == [] and bool(cw._unread_boundary)
-      and cw._divider_dismissed is True)
-ChatWidget.mark_read(cw)
-check("marking read still clears the boundary",
-      not cw._unread_boundary and cw._divider_dismissed is False)
+      and cw._divider_dismissed is True and cw._divider_visible is False
+      and cw._view.separators_cleared == 1)
+cw_mark = ChatWidget.__new__(ChatWidget)
+cw_mark._released = False
+cw_mark.jid = "room@example"
+cw_mark._unread_boundary = {"ref": "m-1", "ts": "", "sid": ""}
+cw_mark._unread_marker_shown = True
+cw_mark._unread_armed = False
+cw_mark._unread_passed = False
+cw_mark._unread_resolving = False
+cw_mark._divider_dismissed = False
+cw_mark._divider_visible = True
+cw_mark._seen_unread_refs = set()
+cw_mark._seen_mention_refs = set()
+cw_mark._bottom_user_requested = False
+cw_mark._view = _View()
+ChatWidget.mark_read(cw_mark)
+check("marking read clears the boundary but keeps the rendered marker",
+      not cw_mark._unread_boundary and cw_mark._divider_dismissed is False
+      and cw_mark._divider_visible is True
+      and cw_mark._view.separators_cleared == 0)
+ChatWidget._on_divider_passed(cw_mark)
+check("a passed marker is cleared even after marking read",
+      cw_mark._divider_visible is False
+      and cw_mark._view.separators_cleared == 1)
 
 cw2 = ChatWidget.__new__(ChatWidget)
 cw2._released = False

@@ -2304,7 +2304,14 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   unread_marker=True)` prepends `<div class="stanza-unread">` and `_UNREAD_CSS`
   styles it `font-size: 0.85em`, so it stays one step below the chat text and
   follows the chat font and the Ctrl+wheel zoom (no skin change needed, works in
-  the `QTextBrowser` fallback too). `ChatWidget._take_unread_marker` emits it once
+  the `QTextBrowser` fallback too). In QML it is an in-row overlay on the
+  non-status separator (`unreadDivider`): the line and centered `unreadLabel`
+  text both use `root.unreadColor`, a background-coloured mask breaks the line
+  behind the label, and the first-row label is clamped into the viewport — not a
+  `statusRow`, no background tint and no added delegate height.
+  `QmlChatView.divider_passed` comes through `ChatQmlBridge.dividerPassed` only
+  on user scrolling when the marker is fully above the viewport (programmatic,
+  anchor and pinned scrolls are ignored). `ChatWidget._take_unread_marker` emits it once
   per rendering above the first message past `_unread_boundary` (matched by
   reference, else by order of arrival); a read point older than the loaded
   window (an unread block larger than `chat.history_limit`) is paged back first
@@ -2314,15 +2321,18 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   to its end) is wholly unread: the block spans the whole loaded window and the
   tab opens at its first message. an unread message in an open but unfocused tab is armed by
   `MainWindow._arm_unread_separator` before `add_message` renders it
-  (`ChatWidget.note_unread_arrival`). The counter and the divider are
-  decoupled: visible messages may become read (`_apply_visible_unread`), but
-  the divider is removed only when the user scrolls it past the top
-  (`divider_passed` → `ChatWidget.dismiss_divider`, which removes only the
-  visual divider and keeps the boundary/counter), reaches the bottom, or
-  explicitly marks the chat read (`mark_read`) — opening/re-rendering no longer
-  removes it. When visible reconciliation advances the boundary,
-  `mark_visible_unread` moves the rendered divider to the first remaining
-  unread entry.
+  (`ChatWidget.note_unread_arrival`). The counter, the unread boundary and the
+  rendered marker (`_divider_visible`) are decoupled: visible messages may
+  become read (`_apply_visible_unread`), while reaching the bottom or explicitly
+  marking the chat read (`mark_read`) clears the boundary/counters/mentions/MDS
+  but leaves an already-rendered marker in place; a real re-render (`_render_all`,
+  tab rebuild) resets it and cannot resurrect a cleared boundary. The visual
+  marker is removed when the user scrolls it past the top (`divider_passed` →
+  `ChatWidget.dismiss_divider`, which removes only the visual marker also after
+  `mark_read` dropped the boundary, keeping a still-existing boundary/counter)
+  or when the view is rebuilt. When visible reconciliation advances the
+  boundary, `mark_visible_unread` moves the rendered divider to the first
+  remaining unread entry.
   `ChatWidget.mark_read` also clears the `@` mentions. The same pass seeds the
   jump button with the block already on screen (`ChatView.seed_unseen`); the
   count is cleared only when `ChatView._note_bottom` actually reaches the newest

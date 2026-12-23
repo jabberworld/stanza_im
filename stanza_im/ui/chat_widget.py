@@ -656,6 +656,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._unread_passed = False
         self._unread_resolving = False
         self._divider_dismissed = False
+        self._divider_visible = False
         self._seen_unread_refs: set[str] = set()
         self._seen_mention_refs: set[str] = set()
         self._mention_refs: list[str] = []
@@ -3032,8 +3033,8 @@ class ChatWidget(QtWidgets.QWidget):
                     refs = self._view.visible_refs()
                     qml_keep_ref = refs[0] if refs else ""
                     qml_keep_offset = 0.0
-            self._suspended_ref = ""
-            self._suspended_offset = 0.0
+        self._suspended_ref = ""
+        self._suspended_offset = 0.0
         keep = self._preserve_fraction if self._preserve_fraction is not None \
             else self._view.scroll_fraction()
         if logger.isEnabledFor(logging.DEBUG):
@@ -3042,6 +3043,7 @@ class ChatWidget(QtWidgets.QWidget):
                 "visible=%r", render_id, reason, float(keep or 0.0),
                 self._preserve_fraction, self._view.visible_refs()[:2])
         self._view.clear()
+        self._divider_visible = False
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug("RENDER[clear] id=%d elapsed_ms=%.1f",
                          render_id, (time.monotonic() - render_start) * 1000)
@@ -3573,6 +3575,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._unread_passed = False
         self._unread_resolving = False
         self._divider_dismissed = False
+        self._divider_visible = False
         self._log_memory("detach-after")
 
     def suspend(self) -> bool:
@@ -3743,6 +3746,7 @@ class ChatWidget(QtWidgets.QWidget):
                         or self.__dict__.get("_pending_bottom", False))
         if pending:
             self._cancel_anchor_restore()
+        self._divider_visible = False
         entries = self._render_all("set-history")
         self._seed_unseen(entries)
         self.refresh_unread_mentions(entries)
@@ -3776,6 +3780,12 @@ class ChatWidget(QtWidgets.QWidget):
         self._pending_jump = {}
         self._pending_bottom = False
         self._unread_boundary = {}
+        self._unread_marker_shown = False
+        self._unread_armed = False
+        self._unread_passed = False
+        self._unread_resolving = False
+        self._divider_dismissed = False
+        self._divider_visible = False
         self._restore_anchor = {}
         self._cleared = False
         self._hist_loading = False
@@ -3802,6 +3812,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._unread_passed = False
         self._unread_resolving = False
         self._divider_dismissed = False
+        self._divider_visible = False
 
     @property
     def unread_boundary(self) -> dict:
@@ -3953,7 +3964,8 @@ class ChatWidget(QtWidgets.QWidget):
 
     def _on_divider_passed(self) -> None:
         """The user scrolled the unread divider out of the window."""
-        if self._released or not self._unread_boundary:
+        visible = bool(self.__dict__.get("_divider_visible", False))
+        if self._released or not (self._unread_boundary or visible):
             return
         logger.debug("UNREAD[divider] jid=%s passed by user scroll", self.jid)
         self.dismiss_divider()
@@ -3963,22 +3975,27 @@ class ChatWidget(QtWidgets.QWidget):
 
         The block is not read just because its divider scrolled out of sight;
         the counter and the boundary stay until the user reaches the newest
-        message or explicitly marks the chat read.
+        message or explicitly marks the chat read.  The visual marker is
+        independent from the boundary: a conversation marked read keeps the
+        marker on screen until it scrolls out or the view is re-rendered.
         """
-        if self._released or not self._unread_boundary:
+        visible = bool(self.__dict__.get("_divider_visible", False))
+        if self._released or not (self._unread_boundary or visible):
             return
-        self._divider_dismissed = True
+        if self._unread_boundary:
+            self._divider_dismissed = True
+        self._divider_visible = False
         try:
             self._view.clear_unread_separator()
         except (AttributeError, RuntimeError):
             pass
 
     def mark_read(self) -> None:
-        """The conversation reached its newest message — drop the separator.
+        """The conversation reached its newest message — drop the boundary.
 
-        The boundary is forgotten (so a theme change cannot resurrect the
-        divider) and the rendered node is removed in place; the view keeps the
-        reading position, which a full re-render would not.
+        The rendered marker is left in place (the view keeps the reading
+        position instead of re-rendering) and disappears only when the user
+        scrolls it out of the viewport or the view is rebuilt.
         """
         if not self._unread_boundary and not self._unread_marker_shown:
             return
@@ -3994,11 +4011,6 @@ class ChatWidget(QtWidgets.QWidget):
         release = getattr(self._view, "release_bottom_lock", None)
         if callable(release):
             release()
-        try:
-            if not self._view.clear_unread_separator():
-                self._render_all("mark-read-fallback")
-        except (AttributeError, RuntimeError):
-            self._render_all("mark-read-fallback")
 
     def at_bottom(self) -> bool:
         """True while the view shows the newest message of the conversation.
@@ -4022,6 +4034,7 @@ class ChatWidget(QtWidgets.QWidget):
     def _emit_unread_marker(self) -> bool:
         """Consume the separator: it belongs to one message per rendering."""
         self._unread_marker_shown = True
+        self._divider_visible = True
         self._unread_armed = False
         return True
 
@@ -4772,6 +4785,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._unread_armed = False
         self._unread_passed = False
         self._unread_resolving = False
+        self._divider_visible = False
         self._db_exhausted = bool(entries) and not await \
             history.older_available_timestamp_async(
                 self.jid, self.oldest_ts())

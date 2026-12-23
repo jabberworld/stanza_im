@@ -30,6 +30,7 @@ class ChatQmlBridge(QtCore.QObject):
         str, str, str, str, str, str, int, int)
     nearTop = QtCore.pyqtSignal()
     bottomReached = QtCore.pyqtSignal()
+    dividerPassedRequested = QtCore.pyqtSignal()
     scrollPositionChanged = QtCore.pyqtSignal(float, float, float)
     visibleRefsChanged = QtCore.pyqtSignal(str)
     anchorVisible = QtCore.pyqtSignal(str)
@@ -118,6 +119,10 @@ class ChatQmlBridge(QtCore.QObject):
     @QtCore.pyqtSlot()
     def atBottom(self) -> None:
         self.bottomReached.emit()
+
+    @QtCore.pyqtSlot()
+    def dividerPassed(self) -> None:
+        self.dividerPassedRequested.emit()
 
     @QtCore.pyqtSlot(float, float, float)
     def scrollState(self, content_y: float, content_height: float,

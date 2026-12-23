@@ -66,6 +66,10 @@ Rectangle {
     property real wheelScrollFactor: 0.75
     property real _scrollExtent: 0
     property real _lastUserScrollAt: 0
+    property string _unreadMarkerKey: ""
+    property real _unreadMarkerTop: -1
+    property real _unreadMarkerBottom: -1
+    property bool _unreadMarkerPassed: false
     property real _bottomPad: 0
     property real scrollFraction: root._scrollFraction()
     property bool _stickBottom: false
@@ -196,6 +200,41 @@ Rectangle {
             return 1
         return Math.max(0, Math.min(1,
             list.contentY / Math.max(1, bottom - list.height)))
+    }
+
+    function _syncUnreadMarker(key, active, yPos, labelHeight) {
+        var markerKey = String(key || "")
+        if (!active) {
+            if (root._unreadMarkerKey === markerKey) {
+                root._unreadMarkerKey = ""
+                root._unreadMarkerTop = -1
+                root._unreadMarkerBottom = -1
+                root._unreadMarkerPassed = false
+            }
+            return
+        }
+        if (root._unreadMarkerKey !== markerKey) {
+            root._unreadMarkerKey = markerKey
+            root._unreadMarkerPassed = false
+        }
+        root._unreadMarkerTop = Number(yPos) || 0
+        root._unreadMarkerBottom = root._unreadMarkerTop
+            + Math.max(1, (Number(labelHeight) || 0) / 2)
+    }
+
+    function _checkUnreadDividerPassed() {
+        if (!list || root._unreadMarkerTop < 0 || root._unreadMarkerPassed)
+            return
+        if (!root.visible || !root.viewActive || root._modelReplacing
+                || root._programmatic || root._pinning
+                || root.scrollSuspended || root.anchorRestorePending)
+            return
+        if (Date.now() - root._lastUserScrollAt > 600)
+            return
+        if (root._unreadMarkerBottom < list.contentY - 0.5) {
+            root._unreadMarkerPassed = true
+            chatBridge.dividerPassed()
+        }
     }
 
     function _atBottom() {
@@ -1849,6 +1888,10 @@ Rectangle {
             property bool quickActive: model.quickResponseActive
             property string quickRef: model.quickResponseRef || ""
             property string stableRef: model.replyAbleId || model.ref || ""
+            property string markerKey: String(model.replyAbleId
+                || model.ref || model.messageId || "")
+            property bool markerActive: !!model.unreadMarker
+                && model.kind !== "status"
             property var reactionsData: model.reactions || []
             property var bodyEditor: bodyEditLoader.item
             property alias bodyMouse: bodySelect
@@ -1924,25 +1967,95 @@ Rectangle {
                 }
             }
 
-            Component.onCompleted: root.applySelectionToRow(row, index)
+            function _markerLabelHeight() {
+                return unreadDividerLabel
+                    ? unreadDividerLabel.implicitHeight + 2 : 0
+            }
 
-            Rectangle {
-                anchors.fill: parent
-                color: model.unreadMarker ? root.unreadColor
-                    : (root.highlightRef && model.ref === root.highlightRef
-                        ? "#fff3cd" : "transparent")
-                opacity: (model.unreadMarker || (root.highlightRef
-                    && model.ref === root.highlightRef)) ? 0.55 : 0
+            function _syncRowMarker() {
+                root._syncUnreadMarker(markerKey, markerActive, y,
+                    _markerLabelHeight())
+            }
+
+            onMarkerActiveChanged: {
+                if (markerActive)
+                    _syncRowMarker()
+                else
+                    root._syncUnreadMarker(markerKey, false, 0, 0)
+            }
+            onYChanged: if (markerActive) _syncRowMarker()
+            onMarkerKeyChanged: if (markerActive) _syncRowMarker()
+
+            Component.onCompleted: {
+                root.applySelectionToRow(row, index)
+                if (markerActive)
+                    _syncRowMarker()
+            }
+            Component.onDestruction: {
+                if (markerActive)
+                    root._syncUnreadMarker(markerKey, false, 0, 0)
             }
 
             Rectangle {
+                anchors.fill: parent
+                color: root.highlightRef && model.ref === root.highlightRef
+                    ? "#fff3cd" : "transparent"
+                opacity: root.highlightRef && model.ref === root.highlightRef
+                    ? 0.55 : 0
+            }
+
+            Item {
+                id: unreadDivider
+                objectName: "unreadDivider"
                 anchors.top: parent.top
                 width: parent.width
                 height: 1
-                color: root.separatorColor
-                opacity: 0.5
                 visible: model.kind !== "status"
-                    && !model.unreadMarker
+                readonly property bool marked: !!model.unreadMarker
+                readonly property real labelTop: {
+                    var normal = -Math.ceil(
+                        unreadDividerLabel.implicitHeight / 2)
+                    if (!list)
+                        return normal
+                    var lineTop = row.y - list.contentY
+                    return lineTop >= 0 ? Math.max(normal, -lineTop) : normal
+                }
+
+                Rectangle {
+                    id: unreadDividerLine
+                    objectName: "unreadDividerLine"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: 1
+                    color: unreadDivider.marked ? root.unreadColor
+                        : root.separatorColor
+                    opacity: unreadDivider.marked ? 1.0 : 0.5
+                }
+                Rectangle {
+                    id: unreadDividerMask
+                    objectName: "unreadDividerMask"
+                    visible: unreadDivider.marked
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: unreadDivider.labelTop - 1
+                    width: unreadDividerLabel.implicitWidth + 12
+                    height: unreadDividerLabel.implicitHeight + 2
+                    color: root.backgroundColor
+                    z: 1
+                }
+                Text {
+                    id: unreadDividerLabel
+                    objectName: "unreadDividerLabel"
+                    visible: unreadDivider.marked
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: unreadDivider.labelTop
+                    text: root.unreadLabel
+                    color: root.unreadColor
+                    font.family: root.bodyFontFamily
+                    font.pixelSize: Math.max(8,
+                        Math.round(root.bodyFontSize * 0.85))
+                    z: 2
+                }
             }
 
             HoverHandler {
@@ -1977,7 +2090,7 @@ Rectangle {
 
                 Loader {
                     width: parent.width
-                    active: model.kind === "status" || model.unreadMarker
+                    active: model.kind === "status"
                     sourceComponent: statusTextComponent
                 }
 
@@ -1988,8 +2101,7 @@ Rectangle {
                         objectName: "statusRow"
                         width: parent ? parent.width : 0
                         property int timeGap: 6
-                        readonly property bool hasTime: !model.unreadMarker
-                            && model.kind === "status"
+                        readonly property bool hasTime: model.kind === "status"
                             && String(model.time || "").length > 0
                         implicitWidth: width
                         implicitHeight: Math.max(1,
@@ -2005,10 +2117,8 @@ Rectangle {
                                 - (statusTime.visible
                                     ? statusTime.implicitWidth
                                       + statusRow.timeGap : 0))
-                            text: model.unreadMarker
-                                ? root.unreadLabel
-                                : (model.kind === "status"
-                                    ? (model.bodyHtml || "") : "")
+                            text: model.kind === "status"
+                                ? (model.bodyHtml || "") : ""
                             color: root.mutedColor
                             font.family: root.bodyFontFamily
                             font.pixelSize: Math.max(9, root.senderFontSize)
@@ -3142,6 +3252,7 @@ Rectangle {
             if (contentY < root._lastContentY)
                 root._stickBottom = false
             root._lastContentY = contentY
+            root._checkUnreadDividerPassed()
             if (root.selectionActive)
                 root.applyVisibleSelection()
             var near = contentY <= 24
