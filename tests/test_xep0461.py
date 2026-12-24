@@ -477,5 +477,49 @@ check("document_lost restore keeps text",
       "hello doc" in restore_cw._view.toPlainText()
       and "second line" in restore_cw._view.toPlainText())
 
+# 17. XEP-0394 markup is rebased when a reply fallback quote is stripped ----
+markup_cw = ChatWidget("room@conf/markup", "Room",
+                       chat_themes.ChatThemeFactory(), is_muc=True)
+answer = "Нет потому что не в релизе"
+quote_prefix = ("> rain · 24.12.2026 22:08\n"
+                "> Так. Но сортировки-то нет\n\n")
+reply_body = quote_prefix + answer
+reply_entry = {
+    "sender": "jeka38", "body": reply_body,
+    "timestamp": "2026-12-24T16:10:11Z", "direction": "incoming",
+    "reply_id": "orig-1", "reply_to": "rain@example.com",
+    "markup": {"spans": [], "blocks": [
+        {"start": 0, "end": len(quote_prefix) - 1, "type": "bquote"}]},
+}
+view_kwargs = markup_cw._entry_view_kwargs(reply_entry)
+check("reply fallback quote stripped from body",
+      view_kwargs["body"] == answer)
+check("reply fallback quote kept as quote snippet",
+      view_kwargs["reply_quote"][1].startswith("rain · 24.12.2026 22:08"))
+check("reply fallback quote bquote range dropped",
+      view_kwargs["markup"] == {"spans": [], "blocks": []})
+reply_html = markup_cw._theme._transform_body(
+    view_kwargs["body"], markup=view_kwargs["markup"])
+check("answer is not wrapped in a blockquote",
+      "<blockquote" not in reply_html and answer in reply_html)
+qml_row = markup_cw._view_messages([reply_entry])[0]
+check("QML history row rebases reply markup",
+      qml_row["body"] == answer
+      and qml_row["markup"] == {"spans": [], "blocks": []})
+
+answer_span = {"spans": [{"start": len(quote_prefix),
+                          "end": len(reply_body),
+                          "types": ["strong"]}],
+               "blocks": [{"start": 0, "end": len(quote_prefix) - 1,
+                           "type": "bquote"}]}
+span_entry = {**reply_entry, "markup": answer_span}
+span_kwargs = markup_cw._entry_view_kwargs(span_entry)
+span_html = markup_cw._theme._transform_body(
+    span_kwargs["body"], markup=span_kwargs["markup"])
+check("reply markup span shifts onto the answer",
+      span_kwargs["markup"]["spans"]
+      == [{"start": 0, "end": len(answer), "types": ["strong"]}]
+      and "<strong>" in span_html and "<blockquote" not in span_html)
+
 print("FAILURES:", FAILURES if FAILURES else "none")
 sys.exit(1 if FAILURES else 0)

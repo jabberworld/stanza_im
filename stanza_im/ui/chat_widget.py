@@ -1841,15 +1841,16 @@ class ChatWidget(QtWidgets.QWidget):
     # ── XEP-0461 replies ──────────────────────────────────────────
 
     @staticmethod
-    def _split_reply_quote(body: str):
-        """Split a reply body into (display_body, fallback_quote).
+    def _split_reply_quote_info(body: str):
+        """Split a reply body into (display_body, fallback_quote, prefix_len).
 
         XEP-0421 fallback bodies are prefixed with ``> Sender wrote: …``
         lines. Those become the *quote*; everything after the blank line is
-        the real body.
+        the real body.  *prefix_len* is the exact number of characters removed
+        from the start, used to rebase XEP-0394 markup ranges.
         """
         if not body:
-            return body, ""
+            return "", "", 0
         in_quote = True
         quote, rest = [], []
         for line in body.split("\n"):
@@ -1860,8 +1861,29 @@ class ChatWidget(QtWidgets.QWidget):
                 rest.append(line)
         while rest and not rest[0].strip():
             rest.pop(0)
+        display = "\n".join(rest)
+        prefix_len = max(0, len(body) - len(display))
         snippet = " ".join(item for item in quote if item)
-        return "\n".join(rest), snippet
+        return display, snippet, prefix_len
+
+    @classmethod
+    def _split_reply_quote(cls, body: str):
+        """Split a reply body into (display_body, fallback_quote)."""
+        display, quote, _prefix_len = cls._split_reply_quote_info(body)
+        return display, quote
+
+    @classmethod
+    def _reply_view_body(cls, entry: dict):
+        """Return (display_body, fallback_quote, rebased_markup) for *entry*."""
+        body = entry.get("body") or ""
+        markup = entry.get("markup")
+        if not entry.get("reply_id"):
+            return body, "", markup
+        body, quote, prefix_len = cls._split_reply_quote_info(body)
+        if markup and prefix_len:
+            from stanza_im.xmpp import message_markup
+            markup = message_markup.rebase(markup, prefix_len, len(body))
+        return body, quote, markup
 
     def _find_message(self, stable_id: str):
         """Locate a stored message whose stable id matches the reply target."""
@@ -2730,10 +2752,9 @@ class ChatWidget(QtWidgets.QWidget):
 
     def _entry_view_kwargs(self, entry: dict,
                             unread_marker: bool = False) -> dict:
-        body = entry.get("body", "")
+        body, fb_quote, markup = self._reply_view_body(entry)
         reply_quote = None
         if entry.get("reply_id"):
-            body, fb_quote = self._split_reply_quote(body)
             ref_sender, ref_body, ref_target = self._reply_reference(entry)
             reply_quote = (
                 self._display_sender_name(
@@ -2771,7 +2792,7 @@ class ChatWidget(QtWidgets.QWidget):
             "unread_marker": unread_marker,
             "media": self._media_with_fallbacks(entry),
             "encrypted": bool(entry.get("encrypted")),
-            "markup": entry.get("markup"),
+            "markup": markup,
             "quick_response": entry.get("quick_response"),
             "quick_response_active": (
                 self._quick_response_ref(entry)
@@ -4611,12 +4632,13 @@ class ChatWidget(QtWidgets.QWidget):
         from stanza_im.include.utils import ts_to_time
         out = []
         for entry in entries:
+            body, fb_quote, markup = self._reply_view_body(entry)
             reply_quote = None
             if entry.get("reply_id"):
                 ref_sender, ref_body, ref_target = self._reply_reference(entry)
                 reply_quote = (
                     self._display_sender_name(ref_sender or ""),
-                    ref_body, ref_target)
+                    ref_body or fb_quote, ref_target)
             out.append({
                 **entry,
                 "sender": self._display_sender(entry),
@@ -4625,8 +4647,8 @@ class ChatWidget(QtWidgets.QWidget):
                     entry.get("sender_jid", ""), entry.get("sender", "")),
                 "timestamp": ts_to_time(entry.get("timestamp", "")),
                 "raw_timestamp": entry.get("timestamp", ""),
-                "body": (entry.get("body", "") if not entry.get("reply_id")
-                         else self._split_reply_quote(entry.get("body", ""))[0]),
+                "body": body,
+                "markup": markup,
                 "origin_id": self._reply_target_id(entry),
                 "reply_author": entry.get("reply_author", ""),
                 "reply_quote": reply_quote,

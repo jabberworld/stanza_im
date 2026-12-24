@@ -93,6 +93,80 @@ def parse_message(msg_or_xml) -> dict | None:
     return {"spans": spans, "blocks": blocks}
 
 
+def rebase(markup: dict | None, removed_prefix: int,
+           length: int | None = None) -> dict | None:
+    """Re-index *markup* ranges after dropping a body prefix.
+
+    XEP-0394 ``start``/``end``/``items`` values are unicode code-point offsets
+    into the message body.  Removing a reply fallback quote (or any other
+    prefix) shifts every surviving range left by *removed_prefix*; ranges
+    wholly inside the removed prefix are dropped and surviving ends are
+    clamped to *length* when supplied.  Returns ``None`` for a missing markup
+    and an empty (but truthy) markup dict when a present markup lost every
+    range, so the caller can keep XEP-0394 authoritative instead of falling
+    back to XEP-0393 styling.
+    """
+    if not isinstance(markup, dict):
+        return None
+    offset = max(0, _int(removed_prefix) or 0)
+    limit = None
+    if length is not None:
+        parsed_length = _int(length)
+        limit = max(0, parsed_length or 0)
+
+    def bounds(start, end):
+        s = _int(start)
+        e = _int(end)
+        if s is None or e is None:
+            return None
+        s = max(0, s - offset)
+        e -= offset
+        if e <= 0 or s >= e:
+            return None
+        if limit is not None:
+            s = min(s, limit)
+            e = min(e, limit)
+        if s >= e:
+            return None
+        return s, e
+
+    spans: list[dict] = []
+    for span in markup.get("spans") or ():
+        if not isinstance(span, dict):
+            continue
+        shift = bounds(span.get("start"), span.get("end"))
+        if shift is None:
+            continue
+        item = dict(span)
+        item["start"], item["end"] = shift
+        spans.append(item)
+
+    blocks: list[dict] = []
+    for block in markup.get("blocks") or ():
+        if not isinstance(block, dict):
+            continue
+        shift = bounds(block.get("start"), block.get("end"))
+        if shift is None:
+            continue
+        item = dict(block)
+        item["start"], item["end"] = shift
+        if item.get("type") == "list":
+            items: list[int] = []
+            for raw in block.get("items") or ():
+                pos = _int(raw)
+                if pos is None:
+                    continue
+                pos -= offset
+                if shift[0] <= pos < shift[1]:
+                    items.append(pos)
+            if not items:
+                continue
+            item["items"] = sorted(set(items))
+        blocks.append(item)
+
+    return {"spans": spans, "blocks": blocks}
+
+
 def render(body: str, markup: dict, fragment) -> str:
     """Render *body* with XEP-0394 *markup* to HTML.
 

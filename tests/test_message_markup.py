@@ -185,6 +185,33 @@ html3 = theme.render_message(
 check("markup ignored when styling is disabled", "<em>" not in html3)
 theme.set_message_styling(True)
 
+# 15. rebase ranges after a reply fallback prefix is removed ----------------
+m = {"spans": [{"start": 0, "end": 6, "types": ["strong"]},
+               {"start": 17, "end": 23, "types": ["emphasis"]}],
+     "blocks": [{"start": 0, "end": 10, "type": "bquote"},
+                {"start": 17, "end": 23, "type": "bquote"}]}
+rebased = mm.rebase(m, 10, 20)
+check("rebase drops prefix-only span",
+      all(s["start"] != 0 for s in rebased["spans"]))
+check("rebase shifts surviving span",
+      rebased["spans"] == [{"start": 7, "end": 13,
+                            "types": ["emphasis"]}])
+check("rebase drops prefix-only block and shifts quote",
+      rebased["blocks"] == [{"start": 7, "end": 13, "type": "bquote"}])
+check("rebase drops all ranges into an empty markup dict",
+      mm.rebase({"spans": [], "blocks": [{"start": 0, "end": 5,
+                                           "type": "bquote"}]}, 10, 4)
+      == {"spans": [], "blocks": []})
+check("rebase keeps empty list-block dropped",
+      mm.rebase({"spans": [], "blocks": [{
+          "start": 0, "end": 20, "type": "list", "items": [2]}]},
+          10, 10) == {"spans": [], "blocks": []})
+check("rebase shifts surviving list item",
+      mm.rebase({"spans": [], "blocks": [{
+          "start": 0, "end": 20, "type": "list", "items": [2, 12]}]},
+          10, 10)["blocks"] == [{
+              "start": 0, "end": 10, "type": "list", "items": [2]}])
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")

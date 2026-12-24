@@ -1718,7 +1718,10 @@ points) are applied over it. The structured markup takes precedence over
 XEP-0393, is parsed on receive (`client.message_markup`), stored in the
 history `markup` column and threaded through the same pipeline as `media`.
 Leading quote/list markers (`>`/`*`) are stripped per nesting level for
-presentation; unknown elements are ignored (forward compatibility). Toggleable
+presentation; unknown elements are ignored (forward compatibility). When a
+reply fallback quote prefix is removed, `rebase(markup, removed_prefix,
+length)` shifts/clamps the stored ranges (keeping an empty range dict when all
+ranges were in the quote) so a `bquote` cannot swallow the answer. Toggleable
 with the same «Format message text» option.
 
 **Chat font override**: `ChatThemeFactory.set_chat_font(family, size)`
@@ -1899,7 +1902,9 @@ quote is already in the body no automatic XEP-0421 fallback is prepended.
 - Received replies are stored in history (`origin_id`, `reply_to`, `reply_id`
   columns) and rendered with the referenced text in a `.stanza-reply` quote bar
   above the body; leading XEP-0421 quote lines are stripped from the displayed
-  body. Supported feature advertised as `urn:xmpp:reply:0`.
+  body and the stored XEP-0394 markup is rebased over the remaining text, so a
+  quote `bquote` range cannot wrap the answer. Supported feature advertised as
+  `urn:xmpp:reply:0`.
 - The quote bar is clickable when the referenced message resolves to a local
   DOM id: `render_reply(sender, snippet, target_id)` wraps it in a
   `stanza:jump:<urlencoded id>` anchor. The `_ACTION_JS` click handler

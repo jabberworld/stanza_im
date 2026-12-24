@@ -1795,7 +1795,10 @@ preferences switch both fall back to the plain pipeline. Feature advertised as
 fragment)` applies them, delegating plain regions to the fragment hook; the
 body stays the source of truth and the structured markup takes precedence over
 XEP-0393. Leading quote/list markers (`>`/`*`) are stripped one level per
-nesting. `client.message_markup` parses it on receive and it is stored in the
+nesting. `rebase(markup, removed_prefix, length)` shifts/clamps those ranges
+when a reply fallback quote is stripped from the body; an all-dropped markup
+stays an empty range dict so XEP-0394 remains authoritative instead of falling
+back to XEP-0393. `client.message_markup` parses it on receive and it is stored in the
 history `markup` column and threaded like `media` (1:1/MUC/carbon/corrections/
 MAM). Toggled by the same «Format message text» preference.
 
@@ -1879,6 +1882,9 @@ gets the quote and is sent as a plain message. Received replies are parsed in
 `client._on_message`/`_on_groupchat_message`, stored in history
 (`origin_id`/`reply_to`/`reply_id`, see `core/history.py`) and rendered with the
 `.stanza-reply` quote bar (body quotes stripped) via `chat_themes.render_reply()`.
+When the fallback quote prefix is removed, `ChatWidget._reply_view_body` also
+rebases the stored XEP-0394 markup (via `message_markup.rebase`) so a quote
+`bquote` range cannot wrap the answer after the prefix disappears.
 The bar is clickable when the referenced message resolves locally
 (`render_reply(sender, snippet, target_id)` → a `stanza:jump:` anchor): the page
 scrolls to the `data-stanza-id` node and briefly highlights it; if the row is
