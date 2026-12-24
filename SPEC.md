@@ -3776,7 +3776,11 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   first presence (then `xep_0115.update_caps`): a jid-less `add_feature`/
   `add_identity` is stored under the JID bound at call time, and the real
   resource is only assigned during the bind, so the `__init__` calls alone would
-  be invisible to the post-bind disco.
+  be invisible to the post-bind disco. `_remove_default_disco_bot` removes
+  slixmpp's fallback `client/bot` from the full/bare self nodes: plugin
+  `session_bind` creates the full-JID node with features only, and an early
+  local `get_info()` can make `_fix_default_info` mutate it with the default
+  bot before our named identities are registered.
 
 ### 14.7 Stream Management & Client State (XEP-0198/0352)
 

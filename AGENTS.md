@@ -4881,7 +4881,11 @@ text is kept. Returning activity (`eventFilter`) resumes
   under the JID bound at call time, and the server assigns the real resource only
   during the bind, so the `__init__` calls alone would be invisible to the
   post-bind disco (calls, the whiteboard, … would be missing from our caps).
-  [`tests/test_client_branding.py`]
+  `_remove_default_disco_bot` also deletes slixmpp's fallback `client/bot`
+  from the full/bare self nodes: plugin `session_bind` creates the full-JID
+  node with features only, and an early local `get_info()` can make slixmpp's
+  `_fix_default_info` mutate it with the default bot before our named
+  identities are added.  [`tests/test_client_branding.py`]
 
 ### 9. Thrifty traffic — Stream Management & CSI (XEP-0198/0352)
 

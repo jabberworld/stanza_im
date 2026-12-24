@@ -1806,6 +1806,25 @@ class JabberClient:
         # shared-editing identity the whiteboard profile should expose.
         disco.add_identity(category="client", itype="pc", name=APP_NAME)
         disco.add_identity(category="collaboration", itype="sxe", name=APP_NAME)
+        # slixmpp's ``_fix_default_info`` mutates a stored node in place with
+        # ``client/bot`` when it has no identities.  Plugin ``session_bind``
+        # calls create our full-JID node with features only, and an early local
+        # ``get_info`` can trigger that fallback before this method runs, so
+        # the bot identity would otherwise remain next to our named identities.
+        self._remove_default_disco_bot(disco)
+
+    def _remove_default_disco_bot(self, disco) -> None:
+        """Drop slixmpp's fallback ``client/bot`` from our own disco nodes."""
+        jids = []
+        for jid in (self.xmpp.boundjid.full, self.xmpp.boundjid.bare):
+            if jid and jid not in jids:
+                jids.append(jid)
+        for jid in jids:
+            try:
+                disco.del_identity(jid=jid, category="client", itype="bot")
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                logger.debug("Could not remove fallback disco bot identity",
+                             exc_info=True)
 
     def _register_jingle_handlers(self) -> None:
         """Register the Jingle / IBB stanza handlers (XEP-0234/0261)."""

@@ -86,6 +86,49 @@ check("re-registering after the bind restores the call features",
 check("re-registering restores the named identity",
       any(tuple(i)[:2] == ("client", "pc") for i in _post_ids))
 
+# 2c. an early slixmpp default-bot mutation must not survive our registration --
+c_bot = JabberClient("me@example.com/r", "pw")
+
+
+async def _early_fallback_cleanup():
+    c_bot.xmpp.boundjid = JID("me@example.com/walkbook")
+    disco = c_bot.xmpp["xep_0030"]
+    # Plugin session_bind creates the full-JID node with features only.  An
+    # early local get_info() then makes slixmpp mutate it with client/bot.
+    disco.session_bind(c_bot.xmpp.boundjid)
+    pre = await disco.get_info(jid=None, local=True)
+    pre_ids = [tuple(i) for i in pre["identities"]]
+    c_bot._register_disco()
+    post = await disco.get_info(jid=c_bot.xmpp.boundjid, local=True)
+    post_ids = [tuple(i) for i in post["identities"]]
+    c_bot._register_disco()
+    post_again = await disco.get_info(jid=c_bot.xmpp.boundjid, local=True)
+    post_again_ids = [tuple(i) for i in post_again["identities"]]
+    caps = c_bot.xmpp.plugin["xep_0115"]
+    await caps.update_caps(broadcast=False)
+    ver = await caps.get_verstring(c_bot.xmpp.boundjid.full)
+    caps_info = await disco.get_info(
+        jid=c_bot.xmpp.boundjid.full,
+        node=f"{caps.caps_node}#{ver}", local=True)
+    caps_ids = [tuple(i) for i in caps_info["identities"]]
+    return pre_ids, post_ids, post_again_ids, caps_ids
+
+
+_bot_pre, _bot_post, _bot_again, _bot_caps = _loop.run_until_complete(
+    _early_fallback_cleanup())
+check("early local get_info triggers slixmpp's fallback bot",
+      any(t[:2] == ("client", "bot") for t in _bot_pre))
+check("_register_disco removes the fallback bot identity",
+      not any(t[:2] == ("client", "bot") for t in _bot_post)
+      and any(t[:2] == ("client", "pc") and APP_NAME in t
+              for t in _bot_post)
+      and any(t[:2] == ("collaboration", "sxe") for t in _bot_post))
+check("removing the fallback bot is idempotent",
+      _bot_again == _bot_post)
+check("the published caps node carries no fallback bot",
+      not any(t[:2] == ("client", "bot") for t in _bot_caps)
+      and any(t[:2] == ("client", "pc") for t in _bot_caps))
+
 
 # 3. graceful disconnect: unavailable + awaited stream close ------------------
 class _FakeXmpp:
