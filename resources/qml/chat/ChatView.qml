@@ -948,13 +948,18 @@ Rectangle {
     }
 
     function _mediaBox(media) {
+        return _mediaBoxFor(media, 0)
+    }
+
+    function _mediaBoxFor(media, reserveWidth) {
         var w = Number(media && media.previewWidth) || 0
         var h = Number(media && media.previewHeight) || 0
         if (!(w > 0))
             w = 200
         if (!(h > 0))
             h = Math.max(1, Math.round(w * 0.6))
-        var maxW = Math.max(80, root.width - 50)
+        var gutter = Math.max(0, Number(reserveWidth) || 0)
+        var maxW = Math.max(80, root.width - 50 - gutter)
         var maxH = Math.max(80, root.height - 80)
         var scale = Math.min(1, maxW / w, maxH / h)
         return [Math.max(1, Math.round(w * scale)),
@@ -2825,7 +2830,19 @@ Rectangle {
                                 objectName: "receiptRow"
                                 visible: timeBox.hasReceipts
                                 anchors.right: parent.right
-                                anchors.top: parent.top
+                                // Text places the marks beside its first line;
+                                // a media-only message (e.g. a screenshot with
+                                // no caption) places them beside the preview's
+                                // first line in the reserved right gutter.
+                                y: bodyBox.hasBody ? 0
+                                    : (inlineMedia.active
+                                        ? Math.max(0,
+                                            inlineMedia.y - bodyArea.y)
+                                        : (mediaImageLoader.active
+                                            ? Math.max(0,
+                                                mediaImageLoader.y
+                                                    - bodyArea.y)
+                                            : 0))
                                 spacing: 4
                                 height: visible ? implicitHeight : 0
                                 z: 2
@@ -2916,7 +2933,9 @@ Rectangle {
                                 item.poster = root._mediaThumb(model.media)
                                 item.debugImages = root.debugImages
                                 item.maxWidth = Math.min(
-                                    root.width - 50,
+                                    root.width - 50
+                                        - (model.outgoing
+                                            ? root.receiptGutterWidth : 0),
                                     model.media.kind === "audio" ? 340 : 480)
                                 item.maxHeight = Math.min(
                                     root.height - 80, 260)
@@ -2942,7 +2961,10 @@ Rectangle {
                             id: mediaImageComponent
                             Item {
                                 id: mediaImageRoot
-                                property var previewBox: root._mediaBox(model.media)
+                                property var previewBox: root._mediaBoxFor(
+                                    model.media,
+                                    model.outgoing
+                                        ? root.receiptGutterWidth : 0)
                                 width: mediaImageLoader.width
                                 height: previewBox[1]
                                 Image {

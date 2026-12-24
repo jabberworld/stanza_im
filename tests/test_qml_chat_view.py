@@ -1359,8 +1359,8 @@ check("QML sizes image previews from their aspect ratio",
       "height: mediaImage.visible" not in chat_qml
       and "root.mediaPreviewHeight" not in chat_qml
       and "function _mediaBox(media)" in chat_qml
-      and "property var previewBox: root._mediaBox(model.media)"
-      in chat_qml
+      and "function _mediaBoxFor(media, reserveWidth)" in chat_qml
+      and "property var previewBox: root._mediaBoxFor(" in chat_qml
       and "width: previewBox[0]" in chat_qml
       and "height: previewBox[1]" in chat_qml)
 check("QML coalesces bottom pins into one deferred layout",
@@ -3017,6 +3017,95 @@ check("ChatWidget receipt marks reach the QML model and rendered row",
 receipt_widget.close()
 receipt_widget.detach()
 receipt_widget.deleteLater()
+app.processEvents()
+
+# A media-only screenshot has no text body.  Its receipt row still lives in
+# the reserved right gutter beside the first content block (the preview), not
+# over the timestamp or the image.
+receipt_media_theme = ChatThemeFactory()
+receipt_media_theme.set_media_preview(
+    MediaPreviewService(cache), "images", 600)
+receipt_shot = QmlChatView(receipt_media_theme)
+receipt_shot.resize(520, 360)
+receipt_shot.show()
+shot_url = "https://example.com/shot.png"
+receipt_shot.add_message(
+    sender="Me", body=shot_url, timestamp="12:13",
+    direction="outgoing", outgoing=True, message_id="m-shot",
+    raw_timestamp="2026-11-22T12:13:00Z", stanza_id="sid-shot",
+    media={"url": shot_url, "kind": "image", "media_type": "image/png",
+           "name": "shot.png", "width": 1881, "height": 512,
+           "hide_body": [0, len(shot_url)]})
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+shot_root = receipt_shot.rootObject()
+shot_list = _find_class(shot_root, "QQuickListView")
+shot_item = shot_list.itemAtIndex(0) if shot_list is not None else None
+shot_row = _find_object_name(shot_root, "receiptRow")
+shot_time = _find_object_name(shot_root, "messageTime")
+shot_actions = _find_object_name(shot_root, "messageActionsSlot")
+shot_loader = _find_object_name(shot_root, "mediaImageLoader")
+shot_fallback = _find_object_name(shot_root, "mediaFallback")
+shot_body_area = _find_object_name(shot_root, "messageBodyArea")
+check("the media-only screenshot row is materialized",
+      shot_item is not None and shot_row is not None
+      and shot_time is not None and shot_loader is not None
+      and shot_fallback is not None and shot_body_area is not None
+      and bool(receipt_shot._model.row(0)["media"].get("preview"))
+      and receipt_shot._model.row(0)["bodyHtml"] == "")
+shot_preview_w = float(shot_fallback.property("width"))
+shot_preview_h = float(shot_fallback.property("height"))
+shot_preview_before = (
+    _item_map(shot_fallback, shot_item)[0],
+    _item_map(shot_fallback, shot_item)[1],
+    shot_preview_w, shot_preview_h,
+)
+receipt_shot.mark_message_delivered("sid-shot")
+receipt_shot.mark_message_read("sid-shot", "Seen")
+for _ in range(5):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+shot_preview_after = (
+    _item_map(shot_fallback, shot_item)[0],
+    _item_map(shot_fallback, shot_item)[1],
+    float(shot_fallback.property("width")),
+    float(shot_fallback.property("height")),
+)
+shot_time_pos = (
+    _item_map(shot_time, shot_item)[0],
+    _item_map(shot_time, shot_item)[1],
+    float(shot_time.property("height")),
+)
+shot_actions_pos = (
+    _item_map(shot_actions, shot_item)[0],
+    _item_map(shot_actions, shot_item)[1],
+    float(shot_actions.property("height")),
+)
+shot_row_pos = (
+    _item_map(shot_row, shot_item)[0],
+    _item_map(shot_row, shot_item)[1],
+    float(shot_row.property("width")),
+    float(shot_row.property("height")),
+)
+shot_preview_right = shot_preview_after[0] + shot_preview_after[2]
+shot_body_right = _item_map(
+    shot_body_area, shot_item, float(shot_body_area.property("width")), 0)[0]
+check("a screenshot receipt sits beside the preview in the right gutter",
+      shot_row.property("visible") is True
+      and abs(shot_row_pos[1] - shot_preview_after[1]) <= 1.5
+      and shot_preview_right + 6.0 <= shot_row_pos[0] + 0.5
+      and abs((shot_row_pos[0] + shot_row_pos[2]) - shot_body_right) <= 1.0
+      and shot_preview_after[2]
+          <= float(shot_body_area.property("width"))
+              - receipt_shot.rootObject().property("receiptGutterWidth") + 1.0)
+check("a screenshot receipt never overlaps the timestamp or actions",
+      shot_row_pos[1] >= shot_time_pos[1] + shot_time_pos[2] - 0.5
+      and shot_row_pos[1] >= shot_actions_pos[1] + shot_actions_pos[2] - 0.5)
+check("a screenshot receipt does not move or resize the preview",
+      shot_preview_after == shot_preview_before)
+receipt_shot.shutdown()
+receipt_shot.deleteLater()
 app.processEvents()
 
 
