@@ -62,7 +62,7 @@ check("rename sends only the new nickname",
 check("rename preserves the contact's groups",
       xmpp.roster[jid]["groups"] == ["misc"]
       and xmpp.roster[jid]["name"] == "Fluux"
-      and roster_requests == [True])
+      and roster_requests == [])
 
 # Moving to another group must not send an empty name and clear the nickname.
 xmpp.calls.clear()
@@ -73,7 +73,7 @@ check("a group-only update sends only groups",
 check("a group-only update preserves the nickname",
       xmpp.roster[jid]["name"] == "Fluux"
       and xmpp.roster[jid]["groups"] == ["Friends"]
-      and roster_requests == [True])
+      and roster_requests == [])
 
 # Explicit empty values still clear the corresponding roster fields.
 xmpp.calls.clear()
@@ -84,7 +84,7 @@ check("an explicit update forwards empty name and groups",
 check("explicit empty values clear roster fields",
       xmpp.roster[jid]["name"] == ""
       and xmpp.roster[jid]["groups"] == []
-      and roster_requests == [True])
+      and roster_requests == [])
 
 # No fields means no roster-set and no roster request.
 xmpp.calls.clear()

@@ -87,6 +87,17 @@ class RosterWidget(FontZoomMixin, QtWidgets.QWidget):
             clear()
         self.update()
 
+    def invalidate_avatar(self, path: str) -> None:
+        """Drop only one avatar's scaled variants before repainting."""
+        invalidate = getattr(self._style, "invalidate_avatar", None)
+        if callable(invalidate):
+            invalidate(path)
+        else:
+            clear = getattr(self._style, "clear_pixmaps", None)
+            if callable(clear):
+                clear()
+        self.update()
+
     def set_tooltip_provider(self, provider) -> None:
         """Set a callable ``(jid) -> (html, avatar_path|None)`` used for
         contact tooltips (default: no tooltips)."""

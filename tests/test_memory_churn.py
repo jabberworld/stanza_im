@@ -110,11 +110,11 @@ check("the entry is reloaded after forget",
 _main = open(os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "stanza_im", "ui", "main_window.py"),
     encoding="utf-8").read()
-_refresh = _main.split("def _refresh_avatar", 1)[1][:800]
+_refresh = _main.split("def _refresh_avatar", 1)[1][:2400]
 check("an avatar update forgets the cached file",
       "icons_mod.icons.forget(path)" in _refresh)
-check("an avatar update clears the roster pixmaps",
-      "clear_pixmaps()" in _refresh)
+check("an avatar update invalidates that avatar's roster pixmaps",
+      "invalidate_avatar" in _refresh and "invalidate(path)" in _refresh)
 
 
 # 5. the roster forwards the invalidation to its renderer ------------------

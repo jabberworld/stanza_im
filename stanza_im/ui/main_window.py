@@ -382,6 +382,11 @@ class MainWindow(QtWidgets.QMainWindow):
         #: server roster with the same contacts/names/groups does not need a
         #: second clear + full row rebuild.
         self._cached_roster_key: tuple | None = None
+        #: Last rendered roster display state (jid -> name/groups).  It lets
+        #: roster pushes update only affected rows instead of clearing the
+        #: whole custom roster and dropping every cached avatar.
+        self._roster_snapshot: dict[str, tuple[str, tuple[str, ...]]] | None = None
+        self._roster_initial_sync_done = False
         self._call_windows: dict[str, object] = {}      # sid -> CallWindow
         self._incoming_calls: dict[str, object] = {}    # sid -> IncomingCallDialog
         self._call_targets: dict[str, str] = {}         # sid -> peer jid
@@ -4905,6 +4910,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._presence_probed.clear()
         self._login_jid = str(jid or "").split("/", 1)[0]
         self._cached_roster_key = None
+        self._roster_snapshot = None
+        self._roster_initial_sync_done = False
         # The last known roster is shown before the client exists (when there
         # is one), so the connection runs in the background; a first login
         # without a cache keeps the splash.
@@ -5568,13 +5575,18 @@ class MainWindow(QtWidgets.QMainWindow):
         same_as_cached = (cached_key is not None
                           and cached_key == self._roster_key(items))
         self._cached_roster_key = None
+        initial_sync = not getattr(self, "_roster_initial_sync_done", False)
         if same_as_cached:
             logger.debug("ROSTER[ui] reuse cached rows (server roster identical)")
+            self._roster_snapshot = self._roster_state_map(items)
         else:
-            self._rebuild_roster(items)
+            self._sync_roster_rows(items)
+        self._roster_initial_sync_done = True
         # Cards are decorative and requested in the low-priority phase, never
-        # in the same turns as the MUC presence/autojoin.
-        self._schedule_roster_vcard_prefetch(list(items))
+        # in the same turns as the MUC presence/autojoin.  A roster push for a
+        # rename/group move must not re-walk every contact's vCard/avatar.
+        if initial_sync:
+            self._schedule_roster_vcard_prefetch(list(items))
         self._sync_all_conference_roster()
         self._sync_all_pm_roster()
         self._sync_self_roster()
@@ -5592,9 +5604,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_roster_item_added(self, item):
         self._add_roster_item(item)
+        jid = str(item.get("jid") or "")
+        if jid:
+            if self._roster_snapshot is None:
+                self._roster_snapshot = {}
+            self._roster_snapshot[jid] = self._roster_item_state(item)
         self._sync_not_in_roster()
         self._classify_bookmarked_conferences()
-        bare = str(item.get("jid") or "").split("/", 1)[0]
+        bare = jid.split("/", 1)[0]
         if bare in getattr(self, "_server_jids", set()):
             self._sync_server_roster(bare)
         self._roster.sort_and_update()
@@ -5602,6 +5619,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_roster_item_removed(self, jid: str):
         bare = str(jid or "").split("/", 1)[0]
+        if self._roster_snapshot is not None:
+            self._roster_snapshot.pop(bare, None)
         self._roster.remove_user(bare)
         if bare in getattr(self, "_server_jids", set()):
             self._server_jids.discard(bare)
@@ -5610,6 +5629,82 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._chat_window.get_chat(bare) is not None:
             self._track_not_in_roster(bare)
         self._roster.sort_and_update()
+
+    @staticmethod
+    def _roster_item_state(item: dict) -> tuple[str, tuple[str, ...]]:
+        return (str(item.get("name") or ""),
+                tuple(sorted(str(group) for group in
+                             (item.get("groups") or [])
+                             if str(group or ""))))
+
+    @classmethod
+    def _roster_state_map(cls, items) -> dict[str, tuple[str, tuple[str, ...]]]:
+        return {
+            str(item.get("jid") or ""): cls._roster_item_state(item)
+            for item in (items or ())
+            if item.get("jid")
+        }
+
+    def _sync_roster_rows(self, items, force_rebuild: bool = False) -> bool:
+        """Reconcile rendered roster rows with *items*.
+
+        Existing contacts whose name/groups did not change keep their
+        ``UserItem`` objects (including cached avatar paths).  Only changed
+        JIDs are replaced in place; a full clear/rebuild is reserved for the
+        first roster and explicit force requests.
+        """
+        new_state = self._roster_state_map(items)
+        previous = self._roster_snapshot
+        if force_rebuild or previous is None:
+            self._rebuild_roster(items)
+            return True
+        changed_items = []
+        for item in items or ():
+            jid = str(item.get("jid") or "")
+            if not jid:
+                continue
+            if previous.get(jid) != new_state[jid]:
+                changed_items.append(item)
+        removed = [jid for jid in previous if jid not in new_state]
+        if not changed_items and not removed:
+            self._roster_snapshot = new_state
+            logger.debug("ROSTER[ui] unchanged n=%d", len(new_state))
+            return False
+        logger.debug("ROSTER[ui] incremental n=%d changed=%s removed=%s",
+                     len(new_state),
+                     [str(item.get("jid") or "") for item in changed_items],
+                     removed)
+        self._apply_roster_changes(changed_items, removed)
+        self._roster_snapshot = new_state
+        return True
+
+    def _apply_roster_changes(self, changed_items, removed_jids=()) -> None:
+        """Replace only the affected JIDs' rows inside one batch."""
+        from stanza_im.core import known_contacts
+        changed = [item for item in (changed_items or ())
+                   if str(item.get("jid") or "")]
+        changed_ids = {str(item.get("jid") or "") for item in changed}
+        affected = changed_ids | {str(jid) for jid in removed_jids if jid}
+        previous: dict[str, list[UserItem]] = {}
+        for user in list(self._roster._users):
+            if user.jid in affected:
+                previous.setdefault(user.jid, []).append(user)
+        self._roster.begin_batch()
+        remembered = []
+        try:
+            for jid in affected:
+                self._roster.remove_user(jid)
+            for item in changed:
+                jid = str(item.get("jid") or "")
+                row = self._add_roster_item(
+                    item, remember=False, request_vcard=False,
+                    preserve_users=previous.get(jid))
+                if row is not None:
+                    remembered.append(row)
+            if remembered:
+                known_contacts.update_many(remembered)
+        finally:
+            self._roster.end_batch()
 
     @staticmethod
     def _roster_item_key(item: dict) -> tuple:
@@ -5647,6 +5742,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 if remembered_row is not None:
                     remembered.append(remembered_row)
             known_contacts.update_many(remembered)
+            self._roster_snapshot = self._roster_state_map(items)
         finally:
             self._roster.end_batch()
 
@@ -5725,7 +5821,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._roster.update_user(item["jid"], avatar_path=path)
 
     def _add_roster_item(self, item: dict, remember: bool = True,
-                         request_vcard: bool = True):
+                         request_vcard: bool = True,
+                         preserve_users: list[UserItem] | None = None):
         jid = item["jid"]
         own = (self._client.jid_str if self._client is not None
                else (getattr(self, "_login_jid", "")
@@ -5768,24 +5865,43 @@ class MainWindow(QtWidgets.QMainWindow):
         if remember:
             self._remember_contact(jid, name=name, groups=groups,
                                    is_conference=False)
+        avatar = ""
+        if contact is not None:
+            avatar = usable_avatar(getattr(contact, "avatar_path", "") or "")
+        if not avatar:
+            avatar = usable_avatar(avatar_path(jid))
+        previous = preserve_users[0] if preserve_users else None
         for group in groups:
-            user = UserItem(
-                jid=jid,
-                name=name,
-                group=group,
-                status=show,
-                status_message=status,
-                icon_key=show_to_icon_key(show),
-                mood=mood_data.get("key") or "",
-                activity=((activity_data.get("sub")
-                           or activity_data.get("group")) or ""),
-                unread_count=self._unread_counts.get(jid, 0),
-                unread_mentions=self._unread_mentions.get(jid, 0),
-                blocked=jid in self._blocked_jids,
-                client_icon=(self._client.client_icon(jid)
-                             if self._client else ""),
-            )
-            self._roster.add_user(user)
+            fields = {
+                "jid": jid,
+                "name": name,
+                "group": group,
+                "status": show,
+                "status_message": status,
+                "icon_key": show_to_icon_key(show),
+                "avatar_path": avatar or None,
+                "mood": mood_data.get("key") or "",
+                "activity": ((activity_data.get("sub")
+                              or activity_data.get("group")) or ""),
+                "unread_count": self._unread_counts.get(jid, 0),
+                "unread_mentions": self._unread_mentions.get(jid, 0),
+                "blocked": jid in self._blocked_jids,
+                "client_icon": (self._client.client_icon(jid)
+                                if self._client else ""),
+            }
+            if previous is not None:
+                for attr in ("status", "status_message", "icon_key",
+                             "unread_count", "unread_mentions", "mood",
+                             "activity", "tune", "location", "blocked",
+                             "client_icon", "meta_parent_jid"):
+                    fields[attr] = getattr(previous, attr, fields.get(attr))
+                preserved_avatar = usable_avatar(
+                    getattr(previous, "avatar_path", "") or "")
+                if preserved_avatar:
+                    fields["avatar_path"] = preserved_avatar
+                if previous.meta_children is not None:
+                    fields["meta_children"] = list(previous.meta_children)
+            self._roster.add_user(UserItem(**fields))
         if request_vcard:
             self._request_vcard(jid)
         return (jid, name, groups, False)
@@ -5842,10 +5958,15 @@ class MainWindow(QtWidgets.QMainWindow):
                     or jid in self._muc_self_nicks else "")
         if path:
             # The avatar file keeps its name when it changes: drop the cached
-            # pixmaps (the icon cache and the renderer's scaled variants).
+            # pixmaps for this path only.  Clearing the whole scaled-pixmap
+            # cache made every other contact's avatar re-decode/repaint.
             if icons_mod.icons is not None:
                 icons_mod.icons.forget(path)
-            self._roster.clear_pixmaps()
+            invalidate = getattr(self._roster, "invalidate_avatar", None)
+            if callable(invalidate):
+                invalidate(path)
+            else:
+                self._roster.clear_pixmaps()
             if room_jid:
                 self._muc_avatar_paths[room_jid] = path
             contact = (self._client.get_contact(room_jid or bare_jid)
@@ -15052,6 +15173,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._server_pending = set()
         self._session_transports = set()
         self._cached_roster_key = None
+        self._roster_snapshot = None
+        self._roster_initial_sync_done = False
         self._muc_self_nicks.clear()
         self._muc_users.clear()
         self._muc_vcard_names.clear()

@@ -1159,7 +1159,14 @@ forces it before them. Contact roster updates are partial:
 `JabberClient.update_contact` forwards only explicitly given `name` and/or
 `groups` to slixmpp's `update_roster`, which fills omitted fields from the
 current roster item; renaming therefore keeps groups and a group move keeps the
-nickname (explicit `name=""`/`groups=[]` clears them). An unknown 1:1 peer that messages us while absent from
+nickname (explicit `name=""`/`groups=[]` clears them). No extra full roster GET
+follows: the server roster push directly reconciles only the affected JID's
+rows against `MainWindow._roster_snapshot` (other `UserItem` objects and cached
+avatars are preserved; unchanged pushes are no-ops; full rebuild only on first
+load). Rows get cached avatar files immediately; the initial vCard prefetch is
+one-time, and `_refresh_avatar` invalidates only that avatar's scaled cache via
+`RosterStyle.invalidate_avatar(path)`. [`tests/test_roster_incremental.py`]
+An unknown 1:1 peer that messages us while absent from
 the XMPP roster gets a session row in «Не в списке» (offline icon), including a
 service JID without `@`; its context menu offers «Добавить в список», reusing
 `AddContactDialog` with the JID and localpart prefilled. An explicitly added
@@ -2547,7 +2554,8 @@ LRU cache for QPixmap icons:
 - Status icons: `online`/`chat` use the green-bulb `jabber-online-green`/`jabber-chat-green` (16/32 PNG + SVG); the blue originals stay on disk
 - Avatars are **not** cached as full pixmaps; the roster renderer caches only
   the scaled/rounded variant per `(file, size, radius)` (`RosterStyle._scaled`),
-  cleared by `clear_pixmaps()` when an avatar changes
+  with per-avatar `invalidate_avatar(path)` when one avatar changes (global
+  `clear_pixmaps()` only for a full cache clear)
 - Project-authored SVG icons live under `resources/images/scalable/<category>/`
   (`actions`, `categories`, `places`, `apps`); `include.constants.find_icon`
   resolves scalable first, then the sized dirs (larger 32/48 rasters before

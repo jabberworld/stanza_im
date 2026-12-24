@@ -5660,7 +5660,8 @@ class JabberClient:
         An omitted field is left unchanged by slixmpp (it falls back to the
         current roster item); an explicit ``name=""`` or ``groups=[]`` clears
         that field.  Renaming must not send an empty groups list, otherwise
-        the server removes every group membership.
+        the server removes every group membership.  The server's roster push
+        carries the resulting item; no full roster re-request is needed.
         """
         kwargs: dict[str, object] = {}
         if name is not None:
@@ -5673,8 +5674,6 @@ class JabberClient:
             self.xmpp.update_roster(jid, **kwargs)
         except Exception:
             logger.exception("Could not update roster item %s", jid)
-            return
-        self.request_roster()
 
     def rename_group(self, old: str, new: str) -> int:
         """Rename the roster group *old* to *new* for every member.

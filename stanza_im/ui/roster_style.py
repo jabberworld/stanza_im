@@ -113,6 +113,18 @@ class RosterStyle:
         """Drop the scaled-icon cache (e.g. after an avatar changed)."""
         self._pixmaps.clear()
 
+    def invalidate_avatar(self, path: str) -> None:
+        """Drop cached scaled variants of one avatar file only."""
+        path = str(path or "")
+        if not path:
+            return
+        stale = [
+            key for key in self._pixmaps
+            if key and key[0] and key[0][0] == "avatar" and key[0][1] == path
+        ]
+        for key in stale:
+            self._pixmaps.pop(key, None)
+
     def _scaled(self, key: tuple, pixmap: QtGui.QPixmap, size: int,
                 radius: int | None = None) -> QtGui.QPixmap:
         """Scale (and optionally round) *pixmap*, caching the result."""

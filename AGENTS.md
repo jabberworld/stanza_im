@@ -1111,7 +1111,16 @@ both use `JabberClient.update_contact`, which sends only explicitly supplied
 roster fields (`name` and/or `groups`) to `update_roster`: an omitted field is
 filled by slixmpp from the current roster item, so renaming preserves the
 contact's groups and moving groups preserves its nickname; explicit `name=""`
-or `groups=[]` clears that field. [`tests/test_contact_update.py`]
+or `groups=[]` clears that field. No extra full roster GET follows; the server's
+roster push drives the update. `MainWindow` keeps a rendered roster snapshot and
+replaces only the affected JID's `UserItem` rows in place (preserving status,
+mood/activity, unread/blocked metadata and cached `avatar_path`); an identical
+push is a no-op, and a full rebuild is reserved for the first load. Cached
+avatars are attached while rows are built, the low-priority vCard prefetch runs
+once for the initial sync (not each push), and `_refresh_avatar` invalidates
+only that avatar's scaled pixmap cache (`RosterStyle.invalidate_avatar`) rather
+than clearing every contact's avatars. [`tests/test_contact_update.py`,
+`tests/test_roster_incremental.py`]
 
 UI convention: context menus and menu-bar menus always use icons. Load them via
 `MainWindow._menu_icon(name)`, which resolves through
@@ -4936,8 +4945,9 @@ text is kept. Returning activity (`eventFilter`) resumes
 1. **IconCache**: LRU, 512 entries, no time-based TTL (icon files are
    immutable); `forget(path)` drops one file whose content changed (avatar)
 2. **Avatars**: stored as `str` path; the roster caches only the scaled/rounded
-   variants per `(file, size, radius)` (`RosterStyle._scaled`, invalidated by
-   `clear_pixmaps()` on an avatar update), never the full pixmap in `UserItem`;
+   variants per `(file, size, radius)` (`RosterStyle._scaled`, with per-avatar
+   `invalidate_avatar(path)` on an avatar update; `clear_pixmaps()` remains for
+   global cache clear), never the full pixmap in `UserItem`;
    the data-URI LRU is capped at 128 entries and identical avatar bytes are not
    rewritten. vCard PHOTO bytes are dropped after the avatar file is saved
 3. **ChatView**: shared `QWebEngineProfile` (not per-tab)
