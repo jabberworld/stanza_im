@@ -131,6 +131,29 @@ check("an active repaired chat reloads with its anchor",
       ok is True and done == [jid]
       and history.history_repair_start(jid) == "")
 
+# A user reading older history must not be yanked back to the tail when the
+# repair finishes; the forced tail refresh is deferred instead.
+history._connection(jid).execute(
+    "INSERT OR REPLACE INTO history_repair (id, start_ts, updated_at) "
+    "VALUES (1, ?, 0)", ("2026-12-23T11:30:00.000000Z",))
+history._connection(jid).commit()
+done.clear()
+deferred_tail = []
+scrolled_chat = SimpleNamespace(
+    _user_scrolled_up=True,
+    schedule_tail_refresh=lambda delay=0, force=False:
+        deferred_tail.append((delay, force)))
+probe._chat_window.get_chat = lambda key: (
+    scrolled_chat if key == jid else None)
+running = {jid}
+tried = {jid}
+ok = asyncio.new_event_loop().run_until_complete(
+    MainWindow._repair_history_from_mam(
+        probe, jid, "2026-12-23T11:30:00.000000Z", running, tried))
+check("an active scrolled-up chat defers the repair reload",
+      ok is True and done == [] and deferred_tail == [(0, True)]
+      and history.history_repair_start(jid) == "")
+
 history.close_all()
 print("FAILURES:", FAILURES if FAILURES else "none")
 sys.exit(1 if FAILURES else 0)

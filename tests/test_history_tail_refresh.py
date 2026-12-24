@@ -140,7 +140,20 @@ check("a user scroll sets the flag", cw._user_scrolled_up is True)
 check("a tab scrolled up by the user is not refreshed",
       asyncio.run(cw.refresh_tail_if_newer()) is False)
 
+deferred_refresh = []
+_real_schedule = cw.schedule_tail_refresh
+cw.schedule_tail_refresh = (
+    lambda delay=0, force=False: deferred_refresh.append((delay, force)))
+check("a forced refresh is deferred while the user reads older history",
+      asyncio.run(cw.refresh_tail_if_newer(force=True)) is False
+      and cw._tail_refresh_on_focus is True
+      and cw.__dict__.get("_tail_refresh_force") is True)
 cw._on_view_bottom()
+check("returning to the bottom replays the deferred forced refresh",
+      deferred_refresh == [(0, True)]
+      and cw._tail_refresh_on_focus is False
+      and not cw.__dict__.get("_tail_refresh_force"))
+cw.schedule_tail_refresh = _real_schedule
 cw._view.scrolled_up = False
 check("a second refresh is a no-op when nothing is newer",
       asyncio.run(cw.refresh_tail_if_newer()) is False)

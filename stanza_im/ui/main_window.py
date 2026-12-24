@@ -8135,7 +8135,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if chat is not None:
                 active = (self._chat_area_available()
                           and self._chat_window.current_jid() == jid)
-                if active:
+                if active and not getattr(chat, "_user_scrolled_up", False):
                     self._reload_chat_after_sync(jid)
                 else:
                     schedule = getattr(chat, "schedule_tail_refresh", None)

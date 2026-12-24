@@ -4875,7 +4875,15 @@ class ChatWidget(QtWidgets.QWidget):
             # the tab is hidden.
             self._tail_refresh_on_focus = True
             return False
-        if not force and self._user_scrolled_up:
+        if self._user_scrolled_up:
+            if force:
+                # Do not replace a window the user is reading further up.
+                # Keep the forced refresh armed and replay it once they reach
+                # the bottom or refocus the tab.
+                self._tail_refresh_on_focus = True
+                self.__dict__["_tail_refresh_force"] = True
+                logger.debug("TAIL[defer] jid=%s scrolled-up force",
+                             self.jid)
             return False
         from stanza_im.core import history
         newest = await history.newest_timestamp_async(self.jid)
@@ -6541,6 +6549,12 @@ class ChatWidget(QtWidgets.QWidget):
             return
         self._user_scrolled_up = False
         self._bottom_user_requested = True
+        if self._tail_refresh_on_focus:
+            pending, force = self.take_tail_refresh_on_focus()
+            if pending:
+                logger.debug("TAIL[resume-bottom] jid=%s force=%s",
+                             self.jid, force)
+                self.schedule_tail_refresh(0, force=force)
 
     def _on_last_seen(self, ref: str = "", ts: str = "", sid: str = "",
                       force: bool = False):

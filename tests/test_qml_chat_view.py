@@ -2109,6 +2109,79 @@ window_view.shutdown()
 window_view.deleteLater()
 app.processEvents()
 
+# A windowed prepend must shift the model's old source coordinates before
+# merging the new window.  The old path compared the new tail indexes against
+# the old bounds and appended rows already in the model, hiding the oldest
+# rows and duplicating the visible tail on every page.
+prepend_window = QmlChatView(ChatThemeFactory())
+prepend_window.set_window_rows(100)
+prepend_window.resize(500, 320)
+prepend_window.show()
+prepend_tail_rows = [{
+    "sender": "Alice", "body": "prepend tail %d" % index,
+    "timestamp": "12:12", "direction": "incoming",
+    "ref": "prepend-tail-%02d" % index,
+    "raw_timestamp": "2026-12-12T12:12:%02dZ" % (index % 60),
+} for index in range(30)]
+prepend_window.replace_messages(prepend_tail_rows)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+prepend_older = [{
+    "sender": "Bob", "body": "prepend older %d" % index,
+    "timestamp": "11:00", "direction": "incoming",
+    "ref": "prepend-older-%02d" % index,
+    "raw_timestamp": "2026-12-12T11:00:%02dZ" % (index % 60),
+} for index in range(50)]
+prepend_window.prepend_messages(prepend_older, keep_position=True)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+prepend_expected = [
+    row.get("ref") for row in prepend_window._source_rows[
+        prepend_window._window_start:prepend_window._window_end]]
+prepend_actual = [
+    prepend_window._model.row(index).get("ref")
+    for index in range(prepend_window._model.rowCount())]
+check("a windowed prepend materializes every older row exactly once",
+      prepend_window._model.rowCount() == 80
+      and prepend_window._window_start == 0
+      and prepend_window._window_end == 80
+      and prepend_actual == prepend_expected
+      and prepend_actual[:50] == [
+          "prepend-older-%02d" % index for index in range(50)]
+      and prepend_actual[50:] == [
+          "prepend-tail-%02d" % index for index in range(30)])
+prepend_again = [{
+    "sender": "Bob", "body": "prepend again %d" % index,
+    "timestamp": "10:00", "direction": "incoming",
+    "ref": "prepend-again-%02d" % index,
+    "raw_timestamp": "2026-12-12T10:00:%02dZ" % (index % 60),
+} for index in range(50)]
+prepend_window.prepend_messages(prepend_again, keep_position=True)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+again_expected = [
+    row.get("ref") for row in prepend_window._source_rows[
+        prepend_window._window_start:prepend_window._window_end]]
+again_actual = [
+    prepend_window._model.row(index).get("ref")
+    for index in range(prepend_window._model.rowCount())]
+check("repeated windowed prepends stay contiguous and unique",
+      prepend_window._model.rowCount() == 100
+      and prepend_window._window_start == 0
+      and prepend_window._window_end == 100
+      and again_actual == again_expected
+      and len(set(again_actual)) == len(again_actual)
+      and again_actual[:50] == [
+          "prepend-again-%02d" % index for index in range(50)]
+      and again_actual[50:] == [
+          "prepend-older-%02d" % index for index in range(50)])
+prepend_window.shutdown()
+prepend_window.deleteLater()
+app.processEvents()
+
 # Repeated older pages with the sliding window must leave a coherent scroll
 # range.  The old path replaced the model without resetting the extent and
 # exposed a blank field above the loaded window.
@@ -2136,6 +2209,17 @@ paging_window.prepend_messages(older_page, keep_position=True)
 for _ in range(8):
     app.processEvents()
     QtTest.QTest.qWait(25)
+paging_expected = [
+    row.get("ref") for row in paging_window._source_rows[
+        paging_window._window_start:paging_window._window_end]]
+paging_actual = [
+    paging_window._model.row(index).get("ref")
+    for index in range(paging_window._model.rowCount())]
+check("a windowed prepend keeps the model on the current source slice",
+      paging_window._window_start == 135
+      and paging_window._window_end == 385
+      and paging_actual == paging_expected
+      and len(set(paging_actual)) == len(paging_actual))
 paging_root = paging_window.rootObject()
 paging_list = _find_class(paging_root, "QQuickListView")
 paging_height = float(paging_list.property("contentHeight"))

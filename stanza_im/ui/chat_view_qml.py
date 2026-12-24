@@ -1030,7 +1030,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             anchor_ref, anchor_index)
 
     def _apply_window(self, start: int, end: int, anchor_ref: str = "",
-                      preserve: bool = True, anchor_offset: float = 0.0) -> bool:
+                      preserve: bool = True, anchor_offset: float = 0.0,
+                      old_window: tuple[int, int] | None = None) -> bool:
         total = len(self._source_rows)
         if not total:
             self._model.clear()
@@ -1044,7 +1045,9 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             if end > total:
                 end = total
                 start = max(0, end - self._window_rows)
-        old_start, old_end = self._window_start, self._window_end
+        old_start, old_end = (
+            old_window if old_window is not None
+            else (self._window_start, self._window_end))
         if (start, end) == (old_start, old_end):
             return False
         # A slide invalidates the row indexes used by the QML selection
@@ -1195,8 +1198,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             seq = self._preserve_seq
             QtCore.QTimer.singleShot(
                 1500, lambda: self._preserve_timeout(seq))
+        # The source slice grew by *n* at the front, so the rows already in
+        # the model now occupy ``old_start + n .. old_end + n``.  Passing the
+        # shifted bounds lets the overlap branch prepend/trim the model
+        # against the slice it actually holds instead of treating the old
+        # tail as if it still lived at the start of the new source.
         changed = self._apply_window(start, end, anchor,
-                                     preserve=keep_position)
+                                     preserve=keep_position,
+                                     old_window=(old_start + n, old_end + n))
         if not changed:
             # The source list changed even though the numeric window indices
             # came back to the same values (e.g. a prepend at the tail).  The

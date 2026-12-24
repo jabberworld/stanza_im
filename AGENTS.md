@@ -595,8 +595,11 @@ the earliest wrong timestamp minus one minute. `MainWindow._load_history_async`
 then schedules `_repair_history_from_mam` (`fetch_history_mam_after_bounds`
 with `max_pages=200`) to refill the lost messages from the server archive;
 completion clears the marker and reloads the active tab (or queues a forced
-tail refresh for a background tab), while an incomplete/failed walk leaves the
-marker pending for a later load. [`tests/test_history_repair.py`]
+tail refresh for a background tab); an active tab scrolled up by the user gets
+the forced tail refresh deferred instead of an immediate reload, so its loaded
+older window is not reset until the user reaches the bottom or refocuses the
+tab, while an incomplete/failed walk leaves the marker pending for a later
+load. [`tests/test_history_repair.py`]
 [`tests/test_history_tail_refresh.py`, `tests/test_history_dedup.py`,
 `tests/test_mam_forward.py`]
 
@@ -1571,7 +1574,11 @@ blank strip below the newest message; `_acceptScrollExtent` trims that range
 even when `lastVisibleIndex` is -1 and clears the stale pad. Chat tabs use a 100-row sliding QML render window (`QML_WINDOW_ROWS`,
 `QmlChatView.set_window_rows`): the complete Python history stays available for
 unread/read-anchor/jump logic, while only the visible slice plus margins is
-materialized. Near the top/bottom the window slides within the loaded source (a
+materialized. An older-page `prepend_messages` shifts the remembered old window
+bounds by the inserted row count before calling `_apply_window`, so the overlap
+branch prepends/trims against the source slice the model actually holds —
+every older row is added once in source order without skipped oldest rows or a
+duplicated tail. Near the top/bottom the window slides within the loaded source (a
 near-bottom scroll starts the slide before `bottom_reached`); only at the source
 edge does it ask ChatWidget for an older/newer page. An explicit jump to the
 bottom (`QmlChatView.scroll_to_bottom` → `_ensure_tail_window`) first snaps the
