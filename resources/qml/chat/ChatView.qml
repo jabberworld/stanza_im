@@ -50,6 +50,25 @@ Rectangle {
     readonly property real timeReserveWidth: Math.max(1,
         Math.ceil(timeReserveMetrics.implicitWidth))
     property string mediaPlaceholder: ""
+    property string chatKey: ""
+    // Persistent inline-audio playback owned by this shared scene.  The
+    // MediaPlayer itself lives in InlineAudioEngine.qml behind a lazy Loader
+    // so QtMultimedia is imported only after the first audio play and survives
+    // ListView model replacements/tab switches.
+    property string inlineAudioUrl: ""
+    property string inlineAudioTitle: ""
+    property string inlineAudioRef: ""
+    property string inlineAudioOwner: ""
+    property bool inlineAudioActive: false
+    property var inlineAudioEngine: null
+    readonly property bool inlineAudioPlaying: !!inlineAudioActive
+        && !!inlineAudioEngine && inlineAudioEngine.playing
+    readonly property real inlineAudioPosition: inlineAudioEngine
+        ? inlineAudioEngine.position : 0
+    readonly property real inlineAudioDuration: inlineAudioEngine
+        ? inlineAudioEngine.duration : 0
+    readonly property real inlineAudioVolume: inlineAudioEngine
+        ? inlineAudioEngine.volume : 0
     property string highlightRef: ""
     property string typingText: ""
     property real typingHeight: root.typingText && typingMetrics
@@ -1704,6 +1723,102 @@ Rectangle {
             if (item && item.pauseMedia)
                 item.pauseMedia()
         }
+        root.pauseInlineAudio()
+    }
+
+    function _notifyInlineAudioState() {
+        if (typeof chatBridge === "undefined" || !chatBridge)
+            return
+        chatBridge.inlineAudioState(
+            String(root.inlineAudioOwner || ""),
+            !!root.inlineAudioActive,
+            !!root.inlineAudioPlaying,
+            String(root.inlineAudioUrl || ""))
+    }
+
+    function _onInlineAudioFailed(message) {
+        if (root.debugImages)
+            console.log("QMLIMG[persistent-player] failed:",
+                        String(message || ""))
+        root.stopInlineAudio()
+    }
+
+    function startInlineAudio(url, title, ref) {
+        var value = String(url || "")
+        if (!value)
+            return
+        var owner = String(root.chatKey || "")
+        var mediaRef = String(ref || "")
+        if (root.inlineAudioActive && root.inlineAudioUrl === value
+                && String(root.inlineAudioOwner || "") === owner
+                && (String(root.inlineAudioRef || "") === ""
+                    || mediaRef === ""
+                    || root.inlineAudioRef === mediaRef)) {
+            if (root.inlineAudioEngine)
+                root.inlineAudioEngine.toggle()
+            return
+        }
+        root.inlineAudioUrl = value
+        root.inlineAudioTitle = String(title || "")
+        root.inlineAudioRef = mediaRef
+        root.inlineAudioOwner = owner
+        root.inlineAudioActive = true
+        root._notifyInlineAudioState()
+        if (root.inlineAudioEngine)
+            root.inlineAudioEngine.play(value, root.inlineAudioTitle,
+                                        root.inlineAudioOwner,
+                                        root.inlineAudioRef)
+    }
+
+    function toggleInlineAudio() {
+        if (root.inlineAudioEngine)
+            root.inlineAudioEngine.toggle()
+    }
+
+    function pauseInlineAudio() {
+        if (root.inlineAudioEngine)
+            root.inlineAudioEngine.pause()
+    }
+
+    function stopInlineAudio() {
+        if (root.inlineAudioEngine)
+            root.inlineAudioEngine.stop()
+        root.inlineAudioActive = false
+        root.inlineAudioUrl = ""
+        root.inlineAudioTitle = ""
+        root.inlineAudioRef = ""
+        root._notifyInlineAudioState()
+    }
+
+    function stopInlineAudioFor(ownerKey) {
+        var key = String(ownerKey || "")
+        if (key && String(root.inlineAudioOwner || "") !== key)
+            return
+        if (root.inlineAudioActive || root.inlineAudioEngine
+                || root.inlineAudioUrl !== "")
+            root.stopInlineAudio()
+    }
+
+    Loader {
+        id: inlineAudioLoader
+        objectName: "inlineAudioLoader"
+        active: root.inlineAudioActive && root.inlineAudioUrl.length > 0
+        source: "InlineAudioEngine.qml"
+        visible: false
+        onLoaded: {
+            root.inlineAudioEngine = item
+            item.debugImages = root.debugImages
+            item.failed.connect(root._onInlineAudioFailed)
+            item.playingChanged.connect(root._notifyInlineAudioState)
+            if (root.inlineAudioActive && root.inlineAudioUrl.length > 0)
+                item.play(root.inlineAudioUrl, root.inlineAudioTitle,
+                          root.inlineAudioOwner, root.inlineAudioRef)
+            root._notifyInlineAudioState()
+        }
+        onActiveChanged: {
+            if (!active)
+                root.inlineAudioEngine = null
+        }
     }
 
     function setScrollSuspended(value) {
@@ -2930,6 +3045,10 @@ Rectangle {
                                 item.mediaUrl = model.media.url
                                 item.mediaKind = model.media.kind
                                 item.mediaName = model.media.name || ""
+                                item.mediaRef = String(
+                                    model.replyAbleId || model.ref
+                                    || model.messageId || "")
+                                item.playbackController = root
                                 item.poster = root._mediaThumb(model.media)
                                 item.debugImages = root.debugImages
                                 item.maxWidth = Math.min(

@@ -2,16 +2,32 @@ import QtQuick 2.15
 
 Item {
     id: root
+    objectName: "inlineMediaCard"
     property string mediaUrl: ""
     property string mediaKind: "video"
     property string mediaName: ""
     property string poster: ""
+    property string mediaRef: ""
+    property var playbackController: null
     property bool debugImages: false
     property int maxWidth: 340
     property int maxHeight: 260
     property bool playerRequested: false
     property bool playerFailed: false
     property string errorText: ""
+    readonly property bool audioActive: root.mediaKind === "audio"
+        && !!root.playbackController
+        && !!root.playbackController.inlineAudioActive
+        && String(root.playbackController.inlineAudioUrl || "")
+            === root.mediaUrl
+        && (String(root.playbackController.inlineAudioRef || "") === ""
+            || root.mediaRef.length === 0
+            || String(root.playbackController.inlineAudioRef || "")
+                === root.mediaRef)
+        && String(root.playbackController.inlineAudioOwner || "")
+            === String(root.playbackController.chatKey || "")
+    readonly property bool playerShown: root.mediaKind === "audio"
+        && root.playbackController ? root.audioActive : root.playerRequested
 
     implicitWidth: Math.min(maxWidth, root.mediaKind === "audio" ? 340 : 480)
     implicitHeight: root.mediaKind === "audio"
@@ -30,10 +46,19 @@ Item {
     }
 
     function _requestPlayer() {
-        playerRequested = true
+        if (root.mediaKind === "audio" && root.playbackController) {
+            root.playbackController.startInlineAudio(
+                root.mediaUrl, root.mediaName, root.mediaRef)
+            return
+        }
+        root.playerRequested = true
     }
 
     function pause() {
+        if (root.audioActive && root.playbackController) {
+            root.playbackController.pauseInlineAudio()
+            return
+        }
         playerRequested = false
         playerFailed = false
     }
@@ -55,7 +80,7 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: 4
         anchors.rightMargin: 4
-        visible: root.mediaKind === "audio" && !root.playerRequested
+        visible: root.mediaKind === "audio" && !root.playerShown
         spacing: 6
 
         Rectangle {
@@ -97,7 +122,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        visible: root.mediaKind === "video" && !root.playerRequested
+        visible: root.mediaKind === "video" && !root.playerShown
         color: "#000000"
         radius: 4
     }
@@ -106,7 +131,7 @@ Item {
         id: posterImage
         anchors.fill: parent
         source: root.poster || ""
-        visible: root.mediaKind === "video" && !root.playerRequested
+        visible: root.mediaKind === "video" && !root.playerShown
             && !!root.poster
         fillMode: Image.PreserveAspectFit
         asynchronous: true
@@ -124,7 +149,7 @@ Item {
         height: 42
         radius: 21
         color: "#aa000000"
-        visible: root.mediaKind === "video" && !root.playerRequested
+        visible: root.mediaKind === "video" && !root.playerShown
         Text {
             anchors.centerIn: parent
             text: "▶"
@@ -142,7 +167,7 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 4
-        visible: root.mediaKind === "video" && !root.playerRequested
+        visible: root.mediaKind === "video" && !root.playerShown
         spacing: 6
 
         Text {
@@ -165,8 +190,11 @@ Item {
 
     Loader {
         id: playerLoader
+        objectName: "inlineMediaPlayerLoader"
         anchors.fill: parent
-        active: root.playerRequested
+        active: root.playerShown
+            && (root.mediaKind !== "audio" || !root.playbackController
+                || !!root.playbackController.inlineAudioEngine)
         source: "InlineMediaPlayer.qml"
         visible: status === Loader.Ready
         onLoaded: {
@@ -176,7 +204,11 @@ Item {
             item.debugImages = root.debugImages
             item.maxWidth = Math.min(root.maxWidth, 480)
             item.maxHeight = Math.min(root.maxHeight, 180)
+            item.audioController = (root.mediaKind === "audio")
+                ? root.playbackController : null
             item.closeRequested.connect(function() {
+                if (root.audioActive && root.playbackController)
+                    root.playbackController.stopInlineAudio()
                 root.playerRequested = false
             })
             item.failed.connect(function(message) {

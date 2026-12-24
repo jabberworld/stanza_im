@@ -4,6 +4,7 @@ import QtMultimedia 6.0
 
 Item {
     id: root
+    objectName: "inlineMediaPlayerCard"
     property string mediaUrl: ""
     property string mediaKind: "video"
     property string mediaName: ""
@@ -11,6 +12,19 @@ Item {
     property int maxWidth: 340
     property int maxHeight: 260
     property string errorText: ""
+    property var audioController: null
+    readonly property bool externalAudio: root.mediaKind === "audio"
+        && !!root.audioController
+    readonly property var externalEngine: root.externalAudio
+        ? root.audioController.inlineAudioEngine : null
+    readonly property var playback: root.externalAudio
+        ? (root.externalEngine ? root.externalEngine.mediaPlayer : null)
+        : localPlayer
+    readonly property var output: root.externalAudio
+        ? (root.externalEngine ? root.externalEngine.audioOutput : null)
+        : localAudioOut
+    readonly property bool playing: root.playback
+        ? root.playback.playbackState === MediaPlayer.PlayingState : false
     signal closeRequested()
     signal failed(string message)
 
@@ -20,10 +34,17 @@ Item {
     clip: true
 
     function _toggle() {
-        if (player.playbackState === MediaPlayer.PlayingState)
-            player.pause()
-        else
-            player.play()
+        if (!root.playback)
+            return
+        if (root.playback.playbackState === MediaPlayer.PlayingState) {
+            root.playback.pause()
+            return
+        }
+        if (root.playback.playbackState === MediaPlayer.StoppedState
+                && root.playback.duration > 0
+                && root.playback.position >= root.playback.duration)
+            root.playback.setPosition(0)
+        root.playback.play()
     }
 
     function _openViewer() {
@@ -40,12 +61,14 @@ Item {
     }
 
     MediaPlayer {
-        id: player
-        source: root.mediaUrl
-        autoPlay: true
-        audioOutput: AudioOutput { id: audioOut; volume: 1.0 }
+        id: localPlayer
+        source: root.externalAudio ? "" : root.mediaUrl
+        autoPlay: !root.externalAudio
+        audioOutput: AudioOutput { id: localAudioOut; volume: 1.0 }
         videoOutput: videoOut
         onErrorOccurred: function(error, errorString) {
+            if (root.externalAudio)
+                return
             root.errorText = errorString || "media error"
             if (root.debugImages)
                 console.log("QMLIMG[player] error", error, errorString)
@@ -92,8 +115,7 @@ Item {
                 ? "#80000000" : "#e3e6e8"
             Text {
                 anchors.centerIn: parent
-                text: player.playbackState === MediaPlayer.PlayingState
-                    ? "❚❚" : "▶"
+                text: root.playing ? "❚❚" : "▶"
                 color: root.mediaKind === "video"
                     ? "white" : "#1a73e8"
                 font.pixelSize: 12
@@ -109,17 +131,18 @@ Item {
             width: Math.max(40, parent.width - 215)
             anchors.verticalCenter: parent.verticalCenter
             from: 0
-            to: Math.max(1, player.duration)
-            value: player.position
-            enabled: player.duration > 0
-            onMoved: player.setPosition(value)
+            to: root.playback ? Math.max(1, root.playback.duration) : 1
+            value: root.playback ? root.playback.position : 0
+            enabled: !!root.playback && root.playback.duration > 0
+            onMoved: if (root.playback) root.playback.setPosition(value)
         }
 
         Text {
             anchors.verticalCenter: parent.verticalCenter
             width: 74
-            text: root._formatTime(player.position) + " / "
-                + root._formatTime(player.duration)
+            text: root._formatTime(root.playback ? root.playback.position : 0)
+                + " / " + root._formatTime(
+                    root.playback ? root.playback.duration : 0)
             color: root.mediaKind === "video" ? "white" : "#666"
             font.pixelSize: 10
         }
@@ -136,8 +159,8 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             from: 0
             to: 1
-            value: audioOut.volume
-            onMoved: audioOut.volume = value
+            value: root.output ? root.output.volume : 1.0
+            onMoved: if (root.output) root.output.volume = value
         }
 
         Text {
@@ -183,6 +206,9 @@ Item {
     }
 
     Component.onDestruction: {
-        player.stop()
+        // The persistent audio engine outlives delegates and tab switches; only
+        // a local video player is owned (and stopped) by this delegate.
+        if (!root.externalAudio)
+            localPlayer.stop()
     }
 }

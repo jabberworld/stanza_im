@@ -795,6 +795,9 @@ class ChatWidget(QtWidgets.QWidget):
             return
         if self._view_slot_layout is None:
             return
+        set_key = getattr(view, "set_chat_key", None)
+        if callable(set_key):
+            set_key(self.jid)
         view.bind_scene()
         self._view = view
         # addWidget() reparents the scene directly from the previous slot.

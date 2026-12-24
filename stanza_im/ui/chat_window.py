@@ -75,6 +75,10 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._remote_activity: dict[str, str] = {}
         self._tab_status: dict[str, str] = {}   # jid -> latest show
         self._tab_unread: dict[str, tuple[int, int]] = {}  # jid -> (unread, mentions)
+        # Shared-QML inline audio state per owner tab: (active, playing).
+        # This is the hook for a future speaker badge in the tab icon.
+        self._tab_audio_state: dict[str, tuple[bool, bool]] = {}
+        self._tab_audio_owner: str | None = None
         self._last_title: str | None = None
         self._show_unread_in_tabs = True
         self._own_jid = ""
@@ -188,8 +192,12 @@ class ChatWindow(QtWidgets.QMainWindow):
         if self._qml_host is None:
             from stanza_im.ui.chat_view_qml import (
                 QML_WINDOW_ROWS, QmlChatView)
-            self._qml_host = QmlChatView(self._theme)
-            self._qml_host.set_window_rows(QML_WINDOW_ROWS)
+            host = QmlChatView(self._theme)
+            host.set_window_rows(QML_WINDOW_ROWS)
+            signal = getattr(host, "inline_audio_state_changed", None)
+            if signal is not None:
+                signal.connect(self._on_qml_audio_state_changed)
+            self._qml_host = host
         return self._qml_host
 
     def _bind_qml_widget(self, widget) -> None:
@@ -200,6 +208,9 @@ class ChatWindow(QtWidgets.QMainWindow):
             self._unbind_qml_widget()
             host = widget._shared_qml
             host.set_theme(self._muc_theme if widget.is_muc else self._theme)
+            setter = getattr(host, "set_chat_key", None)
+            if callable(setter):
+                setter(widget.jid)
             if not getattr(widget, "_initial_load_done", False):
                 # A brand-new tab has no window yet; do not leave the
                 # previous conversation's rows under it while history loads.
@@ -224,6 +235,13 @@ class ChatWindow(QtWidgets.QMainWindow):
             widget.detach_shared_view(unparent=unparent)
         except (AttributeError, RuntimeError):
             pass
+        host = getattr(widget, "_shared_qml", None)
+        setter = getattr(host, "set_chat_key", None)
+        if callable(setter):
+            try:
+                setter("")
+            except (AttributeError, RuntimeError):
+                pass
 
     def _release_qml_if_idle(self) -> None:
         """Free the shared scene once no QML tab is open any more."""
@@ -232,6 +250,8 @@ class ChatWindow(QtWidgets.QMainWindow):
         if any(getattr(widget, "_shared_qml", None) is not None
                for widget in self._tabs.values()):
             return
+        self._stop_qml_audio("")
+        self._clear_all_tab_audio_states()
         self._unbind_qml_widget(unparent=True)
         host, self._qml_host = self._qml_host, None
         try:
@@ -479,6 +499,8 @@ class ChatWindow(QtWidgets.QMainWindow):
         return None
 
     def close_chat(self, jid: str) -> None:
+        self._stop_qml_audio(jid)
+        self._clear_tab_audio_state(jid)
         self._remote_activity.pop(jid, None)
         self._tab_unread.pop(jid, None)
         if jid in self._tabs:
@@ -535,6 +557,8 @@ class ChatWindow(QtWidgets.QMainWindow):
             self._previous_jid = None
             self._active_jid = None
             self._closing_tab_jid = None
+            self._tab_audio_state.clear()
+            self._tab_audio_owner = None
 
     def has_chat(self, jid: str) -> bool:
         return jid in self._tabs
@@ -606,11 +630,19 @@ class ChatWindow(QtWidgets.QMainWindow):
             widget.reload_theme()
 
     def pause_media(self) -> None:
-        """Stop inline audio/video in every open chat tab."""
+        """Pause inline audio/video in every open chat tab."""
         for widget in self._tabs.values():
+            if (self._qml_host is not None
+                    and getattr(widget, "_shared_qml", None) is self._qml_host):
+                continue
             pause = getattr(widget, "pause_media", None)
             if callable(pause):
                 pause()
+        if self._qml_host is not None:
+            try:
+                self._qml_host.pause_media()
+            except (AttributeError, RuntimeError):
+                pass
 
     def set_show_avatars(self, show: bool):
         for widget in self._tabs.values():
@@ -904,7 +936,79 @@ class ChatWindow(QtWidgets.QMainWindow):
                 show_to_icon_key(show)))
         else:
             icon = QtGui.QIcon()
+        # Future audio-tab badge: self._tab_audio_state.get(jid) carries
+        # (active, playing) from the shared QML audio controller.
         self._tab_widget.setTabIcon(index, icon)
+
+    def tab_audio_state(self, jid: str) -> tuple[bool, bool]:
+        """Return (active, playing) inline-audio state for a future badge."""
+        return self._tab_audio_state.get(str(jid or ""), (False, False))
+
+    def _refresh_tab_audio(self, jid: str) -> None:
+        if jid:
+            self._apply_tab_icon(jid)
+
+    def _clear_tab_audio_state(self, jid: str) -> None:
+        jid = str(jid or "")
+        if not jid:
+            return
+        if self._tab_audio_owner == jid:
+            self._tab_audio_owner = None
+        if self._tab_audio_state.pop(jid, None) is not None:
+            self._refresh_tab_audio(jid)
+
+    def _clear_all_tab_audio_states(self) -> None:
+        jids = list(self._tab_audio_state)
+        self._tab_audio_state.clear()
+        self._tab_audio_owner = None
+        for jid in jids:
+            self._refresh_tab_audio(jid)
+
+    def _set_tab_audio_state(self, jid: str, active: bool,
+                             playing: bool) -> None:
+        jid = str(jid or "")
+        if not jid:
+            return
+        if active:
+            previous = self._tab_audio_owner
+            if previous and previous != jid:
+                self._tab_audio_state.pop(previous, None)
+                self._tab_audio_owner = None
+                self._refresh_tab_audio(previous)
+            self._tab_audio_owner = jid
+            state = (True, bool(playing))
+            if self._tab_audio_state.get(jid) == state:
+                return
+            self._tab_audio_state[jid] = state
+            self._refresh_tab_audio(jid)
+            return
+        if self._tab_audio_owner == jid:
+            self._tab_audio_owner = None
+        if self._tab_audio_state.pop(jid, None) is not None:
+            self._refresh_tab_audio(jid)
+
+    def _on_qml_audio_state_changed(self, owner: str, active: bool,
+                                    playing: bool, url: str) -> None:
+        owner = str(owner or "")
+        if not owner:
+            if not active:
+                self._clear_all_tab_audio_states()
+            return
+        if owner not in self._tabs:
+            self._clear_tab_audio_state(owner)
+            return
+        self._set_tab_audio_state(owner, bool(active), bool(playing))
+
+    def _stop_qml_audio(self, jid: str = "") -> None:
+        host = self._qml_host
+        if host is None:
+            return
+        stop = getattr(host, "stop_inline_audio", None)
+        if callable(stop):
+            try:
+                stop(str(jid or ""))
+            except (AttributeError, RuntimeError):
+                pass
 
     def set_unread(self, jid: str, unread: int, mentions: int = 0) -> bool:
         """Show the conversation's unread count on its tab (Psi style).

@@ -40,6 +40,7 @@ class ChatQmlBridge(QtCore.QObject):
     wheelDebug = QtCore.pyqtSignal(str)
     preserveSettled = QtCore.pyqtSignal()
     zoomRequested = QtCore.pyqtSignal(int)
+    inlineAudioStateChanged = QtCore.pyqtSignal(str, bool, bool, str)
 
     @QtCore.pyqtSlot(str)
     def openLink(self, url: str) -> None:
@@ -176,6 +177,12 @@ class ChatQmlBridge(QtCore.QObject):
     @QtCore.pyqtSlot(int)
     def zoomStep(self, direction: int) -> None:
         self.zoomRequested.emit(int(direction))
+
+    @QtCore.pyqtSlot(str, bool, bool, str)
+    def inlineAudioState(self, owner: str, active: bool, playing: bool,
+                         url: str) -> None:
+        self.inlineAudioStateChanged.emit(
+            str(owner or ""), bool(active), bool(playing), str(url or ""))
 
 
 __all__ = ["ChatQmlBridge"]

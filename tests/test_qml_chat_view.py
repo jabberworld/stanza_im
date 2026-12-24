@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import tempfile
+import wave
 
 _SCRATCH = tempfile.mkdtemp(prefix="stanza_qml_chat_")
 os.environ["XDG_DATA_HOME"] = os.path.join(_SCRATCH, "data")
@@ -76,6 +77,13 @@ def _find_object_name(item, name):
         if found is not None:
             return found
     return None
+
+
+def _find_object_names(item, name):
+    found = [item] if item.objectName() == name else []
+    for child in item.childItems():
+        found.extend(_find_object_names(child, name))
+    return found
 
 
 def _item_map(item, ancestor, x=0.0, y=0.0):
@@ -1348,8 +1356,20 @@ check("the lazy QML card does not import Qt Multimedia",
       "import QtMultimedia" not in inline_src
       and "MediaPlayer {" not in inline_src
       and "InlineMediaPlayer.qml" in inline_src)
+engine_src = open(os.path.join(
+    _ROOT, "resources/qml/chat/InlineAudioEngine.qml"), encoding="utf-8").read()
 check("Qt Multimedia is isolated in the on-demand player",
-      "QtMultimedia" in player_src and "MediaPlayer" in player_src)
+      "QtMultimedia" in player_src and "MediaPlayer" in player_src
+      and "QtMultimedia" in engine_src and "AudioOutput" in engine_src)
+check("persistent audio engine is owned by the shared scene",
+      "inlineAudioLoader" in chat_qml
+      and 'source: "InlineAudioEngine.qml"' in chat_qml
+      and 'objectName: "inlineAudioLoader"' in chat_qml)
+check("audio delegates bind to the persistent engine without stopping it",
+      "audioController" in inline_src
+      and "externalAudio" in player_src
+      and "if (!root.externalAudio)" in player_src
+      and "localPlayer.stop()" in player_src)
 check("the QML media card exposes a pause operation",
       "function pause()" in inline_src
       and "function pauseMedia()" in chat_qml)
@@ -1372,7 +1392,8 @@ check("QML coalesces bottom pins into one deferred layout",
       not in chat_qml)
 check("the QML media player has seek and volume controls",
       "Slider {" in player_src and "setPosition" in player_src
-      and "audioOut.volume" in player_src)
+      and "root.output ? root.output.volume" in player_src
+      and "root.playback ? root.playback.position" in player_src)
 check("the QML media card carries the file name",
       "mediaName" in inline_src and "mediaName" in player_src)
 check("QML failed image previews draw a placeholder card",
@@ -3479,6 +3500,170 @@ check("clicking a QML quick response updates the model after the click",
       and _quick_view._model.row(1).get("body") == "yes")
 _quick_view.shutdown()
 _quick_view.deleteLater()
+app.processEvents()
+
+# 20. Persistent QML audio across tab switches/model resets ----------------
+audio_path = os.path.join(_SCRATCH, "inline-tone.wav")
+with wave.open(audio_path, "wb") as _wav_file:
+    _wav_file.setnchannels(1)
+    _wav_file.setsampwidth(2)
+    _wav_file.setframerate(8000)
+    _wav_file.writeframes(b"\x00\x00" * 16000)
+audio_url = QtCore.QUrl.fromLocalFile(audio_path).toString()
+
+audio_theme = ChatThemeFactory()
+audio_theme.set_media_preview(MediaPreviewService(cache), "all", 200)
+audio_view = QmlChatView(audio_theme)
+audio_view.resize(420, 300)
+audio_view.show()
+audio_view.set_chat_key("audio-room@conf")
+audio_view._media_preview_ready = lambda media: True
+audio_payload = {
+    "sender": "Bob", "body": audio_url,
+    "timestamp": "2026-12-24T17:00:00Z", "direction": "incoming",
+    "message_id": "tone-ref", "raw_timestamp": "2026-12-24T17:00:00Z",
+    "media": {"url": audio_url, "name": "tone.wav", "kind": "audio",
+              "media_type": "audio/wav"},
+}
+audio_view.replace_messages([audio_payload])
+audio_states = []
+audio_view.inline_audio_state_changed.connect(
+    lambda *args: audio_states.append(args))
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+audio_root = audio_view.rootObject()
+audio_view._call("startInlineAudio", audio_url, "tone.wav", "tone-ref")
+for _ in range(40):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+    if audio_root.property("inlineAudioPlaying"):
+        break
+audio_engine = audio_root.property("inlineAudioEngine")
+_audio_loader = _find_object_name(audio_root, "inlineMediaLoader")
+_audio_card = _audio_loader.property("item") if _audio_loader else None
+_audio_player_loader = (_find_object_name(_audio_card,
+                                         "inlineMediaPlayerLoader")
+                         if _audio_card else None)
+_audio_player = (_audio_player_loader.property("item")
+                 if _audio_player_loader else None)
+check("QML audio card binds to the persistent engine",
+      bool(_audio_card)
+      and bool(_audio_card.property("audioActive"))
+      and bool(_audio_card.property("playerShown"))
+      and bool(_audio_player)
+      and bool(_audio_player.property("externalAudio"))
+      and bool(_audio_player.property("playing")))
+check("persistent audio state reaches the tab hook owner",
+      any(owner == "audio-room@conf" and active and playing
+          for owner, active, playing, _url in audio_states))
+
+audio_view.set_chat_key("other-room@conf")
+audio_view.replace_messages([])
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("leaving a chat keeps the persistent audio engine playing",
+      audio_root.property("inlineAudioEngine") is audio_engine
+      and bool(audio_root.property("inlineAudioActive"))
+      and bool(audio_root.property("inlineAudioPlaying")))
+audio_view.set_chat_key("audio-room@conf")
+audio_view.replace_messages([audio_payload])
+for _ in range(12):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_audio_loader = _find_object_name(audio_root, "inlineMediaLoader")
+_audio_card = _audio_loader.property("item") if _audio_loader else None
+_audio_player_loader = (_find_object_name(_audio_card,
+                                         "inlineMediaPlayerLoader")
+                         if _audio_card else None)
+_audio_player = (_audio_player_loader.property("item")
+                 if _audio_player_loader else None)
+check("returning to the tab re-binds its audio card to the same engine",
+      audio_root.property("inlineAudioEngine") is audio_engine
+      and bool(audio_root.property("inlineAudioPlaying"))
+      and bool(_audio_card)
+      and bool(_audio_card.property("audioActive"))
+      and bool(_audio_card.property("playerShown"))
+      and bool(_audio_player)
+      and bool(_audio_player.property("externalAudio"))
+      and bool(_audio_player.property("playing")))
+audio_payload2 = dict(audio_payload)
+audio_payload2["message_id"] = "tone-ref-2"
+audio_view.replace_messages([audio_payload, audio_payload2])
+for _ in range(12):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+audio_view._call("startInlineAudio", audio_url, "tone.wav", "tone-ref-2")
+for _ in range(12):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_audio_cards = {}
+for _loader in _find_object_names(audio_root, "inlineMediaLoader"):
+    _item = _loader.property("item")
+    if _item is not None:
+        _audio_cards[str(_item.property("mediaRef"))] = _item
+check("a new audio message moves the controls off the previous card",
+      bool(_audio_cards.get("tone-ref-2"))
+      and bool(_audio_cards["tone-ref-2"].property("audioActive"))
+      and bool(_audio_cards["tone-ref-2"].property("playerShown"))
+      and bool(_audio_cards.get("tone-ref"))
+      and not bool(_audio_cards["tone-ref"].property("playerShown")))
+audio_view._call("stopInlineAudio")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("stopping audio clears the persistent engine and reports inactive",
+      not bool(audio_root.property("inlineAudioActive"))
+      and str(audio_states[-1][0] if audio_states else "") == "audio-room@conf"
+      and audio_states[-1][1] is False)
+audio_view.shutdown()
+audio_view.deleteLater()
+app.processEvents()
+
+audio_window = ChatWindow(ChatThemeFactory())
+audio_window.set_chat_options({"renderer": "qml"})
+audio_a = audio_window.open_chat("tone-a@example.com", "Tone A")
+audio_b = audio_window.open_chat("tone-b@example.com", "Tone B")
+audio_c = audio_window.open_chat("tone-c@example.com", "Tone C")
+audio_window._focus_tab("tone-a@example.com")
+app.processEvents()
+audio_host = audio_window._qml_host
+audio_host._call("startInlineAudio", audio_url, "tone.wav", "window-ref")
+for _ in range(40):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+    if audio_window.tab_audio_state("tone-a@example.com") == (True, True):
+        break
+_window_engine = audio_host.rootObject().property("inlineAudioEngine")
+check("shared QML audio stays on the original tab while switching",
+      audio_window.tab_audio_state("tone-a@example.com") == (True, True)
+      and audio_window.tab_audio_state("tone-b@example.com") == (False, False)
+      and audio_window._tab_audio_owner == "tone-a@example.com")
+audio_window._focus_tab("tone-b@example.com")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+audio_window._focus_tab("tone-c@example.com")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("switching unrelated tabs keeps the audio engine alive",
+      audio_host.rootObject().property("inlineAudioEngine") is _window_engine
+      and bool(audio_host.rootObject().property("inlineAudioActive"))
+      and audio_window.tab_audio_state("tone-a@example.com") == (True, True)
+      and audio_window._tab_audio_owner == "tone-a@example.com")
+audio_window.close_chat("tone-a@example.com")
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("closing the owner tab stops its audio and clears the hook state",
+      not bool(audio_host.rootObject().property("inlineAudioActive"))
+      and audio_window.tab_audio_state("tone-a@example.com")
+      == (False, False)
+      and audio_window._tab_audio_owner is None)
+audio_window.close_all()
+audio_window.close()
 app.processEvents()
 
 print()

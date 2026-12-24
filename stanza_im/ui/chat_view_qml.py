@@ -115,6 +115,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     anchor_visible = QtCore.pyqtSignal(str)
     viewport_settled = QtCore.pyqtSignal()
     preserve_settled = QtCore.pyqtSignal()
+    inline_audio_state_changed = QtCore.pyqtSignal(str, bool, bool, str)
 
     def __init__(self, theme: ChatThemeFactory | None = None, parent=None):
         super().__init__(parent)
@@ -123,6 +124,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._avatar_radius = 20
         self._notes_enabled = False
         self._visible_refs: list[str] = []
+        self._chat_key = ""
         self._pending_anchor_ref = ""
         self._pending_anchor_ts = ""
         self._anchor_watchdog_token = 0
@@ -375,6 +377,21 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.wheelDebug.connect(self._on_wheel_debug)
         b.preserveSettled.connect(self._on_preserve_settled)
         b.zoomRequested.connect(self._on_zoom_step)
+        b.inlineAudioStateChanged.connect(self._emit_inline_audio_state)
+
+    def _emit_inline_audio_state(self, owner: str, active: bool,
+                                 playing: bool, url: str) -> None:
+        self.inline_audio_state_changed.emit(
+            str(owner or ""), bool(active), bool(playing), str(url or ""))
+
+    def set_chat_key(self, jid: str) -> None:
+        """Record the tab currently bound to this shared QML scene."""
+        self._chat_key = str(jid or "")
+        self._set_property("chatKey", self._chat_key)
+
+    def stop_inline_audio(self, owner: str = "") -> None:
+        """Stop persistent inline audio owned by *owner* (all when empty)."""
+        self._call("stopInlineAudioFor", str(owner or ""))
 
     def _apply_theme(self) -> None:
         if self._root is None:
@@ -537,6 +554,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def _apply_view_options(self) -> None:
         if self._root is None:
             return
+        self._root.setProperty("chatKey", self._chat_key)
         self._root.setProperty("avatarRadius", int(self._avatar_radius))
         self._root.setProperty("notesEnabled", bool(self._notes_enabled))
         self._root.setProperty("mentionSenders", bool(self.mention_senders))
@@ -2151,6 +2169,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             return
         try:
             self._call("pauseMedia")
+            self._call("stopInlineAudioFor", "")
         except (RuntimeError, TypeError):
             pass
         self._shutting_down = True
@@ -2179,7 +2198,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 "nearTop", "bottomReached", "scrollPositionChanged",
                 "visibleRefsChanged", "anchorVisible", "viewportSettled",
                 "settleDebug", "nearDebug", "wheelDebug", "preserveSettled",
-                "zoomRequested"):
+                "zoomRequested", "inlineAudioStateChanged"):
             try:
                 getattr(bridge, name).disconnect()
             except (AttributeError, TypeError, RuntimeError):

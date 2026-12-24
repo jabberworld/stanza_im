@@ -1508,9 +1508,22 @@ partial-read state and anchor restore work. Media URLs stay plain links in the
 rich-text body: the QML renderer draws the media card itself, so
 `_transform_body(..., allow_media=False)` avoids a second huge data-URI `<img>`
 decode by the rich-text widget. Video/audio cards are lazy: `InlineMedia.qml`
-is a static poster/play card without Qt Multimedia, and `InlineMediaPlayer.qml`
-(the only QML file importing QtMultimedia) is loaded only after the user
-presses Play, so opening a room cannot initialize the Qt Multimedia backend. A
+is a static poster/play card without Qt Multimedia; `InlineMediaPlayer.qml`
+(video's local player) and `InlineAudioEngine.qml` (the persistent audio
+engine) import QtMultimedia and load only after the user presses Play, so
+opening a room cannot initialize the Qt Multimedia backend. Audio playback is
+owned by a root-level `inlineAudioLoader` in `ChatView.qml` outside the
+`ListView`: `InlineAudioEngine` holds the source/play/pause/seek/volume state
+keyed by the owner tab's `chatKey` plus message ref, while `InlineMedia`/
+`InlineMediaPlayer` bind their controls to that engine and never stop it on
+delegate destruction. Switching tabs or replacing the model keeps audio
+playing, and returning to the owner tab re-binds the card controls;
+`QmlChatView.stop_inline_audio` stops it on owner-tab close/release and
+`pauseMedia()` pauses it. `ChatQmlBridge.inlineAudioStateChanged` reports
+`(owner_jid, active, playing, url)` through `QmlChatView.
+inline_audio_state_changed` to `ChatWindow._tab_audio_state`/`tab_audio_state`
+(keyed by the original owner tab), the hook for a future speaker badge in
+`_apply_tab_icon`; the badge is not drawn yet. A
 shared QML selection controller tracks an anchor/focus
 `(row, segment, character)` triple: sender, timestamp, reply quote and body are
 separate selectable segments, each with a lazy `TextEdit` activated only while
@@ -1670,8 +1683,8 @@ through the list handler. Edge auto-scroll starts only when the pointer
 leaves the viewport. Ordinary rows draw a thin separator, the vertical
 scrollbar appears only when the content overflows, the floating mention/jump/
 reaction buttons are 48 px, and a delegate-level `HoverHandler` reveals the
-message actions over the whole row. `pauseMedia()` stops inline QML media when
-the viewer opens. The typing indicator is a `ListView.footer` item (not an
+message actions over the whole row. `pauseMedia()` pauses inline QML media
+(including the persistent audio engine) when the viewer opens. The typing indicator is a `ListView.footer` item (not an
 overlay): its `typingHeight` joins the tail range (`lastItemBottomPx +
 typingHeight` in `_rangeBottom`/`_acceptScrollExtent`/`_settleBottom`), so it
 scrolls below the last message instead of covering it; a bottom-pinned chat
