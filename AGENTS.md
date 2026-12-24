@@ -1814,7 +1814,12 @@ entries); `_on_scroll_position` reads it, guards the repeat with
 `_clear_<name>_request()` helper resets the variable. `ChatWidget._open_link`
 then routes the scheme; its `finally` restores composer focus, and external
 `http(s)`/`mailto` links focus the input before `webbrowser.open` so returning
-from the browser needs no extra click. A missing branch means Chromium navigates, the request
+from the browser needs no extra click. On QML the equivalent control buttons
+call `ChatQmlBridge.openLink`, which queues `linkClicked` for the next
+event-loop turn — mutating the model synchronously from `MouseArea.onClicked`
+(e.g. a quick-response button hiding itself or a sent row being appended)
+destroys the clicked delegate during event dispatch and crashes Qt Quick. A
+missing branch means Chromium navigates, the request
 is denied by `_StanzaPage.acceptNavigationRequest`, and the resulting
 `loadFinished(false)` makes `_probe_chat_alive` reload the document — the user
 sees the whole conversation disappear. `tests/test_ui_tweaks.py` enforces this
@@ -3306,7 +3311,12 @@ it across reloads. `chat_themes._render_quick_buttons` renders
 `.stanza-quick-response` / `.stanza-quick-action` anchors under the body
 (`stanza:quick:response/<ref>/<value>/<lang>` and
 `stanza:quick:action/<ref>/<id>`); the WebEngine click is relayed through
-`window.__stanzaQuickRef` + the scroll poll (the fallback uses `anchorClicked`).
+`window.__stanzaQuickRef` + the scroll poll (the fallback uses `anchorClicked`);
+in the QML view the quick-response/action delegates call
+`ChatQmlBridge.openLink`, which queues `linkClicked` via `QTimer.singleShot(0)`
+so model updates (hiding the clicked button, appending the outgoing row) run
+after the QML click event unwinds rather than destroying the clicked delegate
+mid-event. [`tests/test_quick_response.py`, `tests/test_qml_chat_view.py`]
 Responses are offered only for the newest incoming text message **per sender**
 (so one participant's answer never hides a bot's poll in a MUC; in a 1:1 this
 collapses to the newest message). A newer text message from that sender without

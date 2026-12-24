@@ -1834,7 +1834,12 @@ its result array (indices are positional — earlier entries are never
 renumbered); `_on_scroll_position` reads it, guards the repeat with
 `self._last_<name>_ref` and emits `link_clicked`; a matching
 `_clear_<name>_request()` helper resets the variable, and `ChatWidget._open_link`
-routes the scheme. Without the branch Chromium navigates, `_StanzaPage.
+routes the scheme. On QML, `ChatQmlBridge.openLink` queues `linkClicked` with
+`QTimer.singleShot(0)` so handlers (quick response/action, delete/edit/react)
+never mutate the model while the delegate's `MouseArea.onClicked` event is
+still dispatching; synchronous removal of the clicked quick-response button or
+appending an outgoing row there could delete the delegate mid-event and crash
+Qt Quick. Without the branch Chromium navigates, `_StanzaPage.
 acceptNavigationRequest` denies the request and the resulting
 `loadFinished(false)` makes `_probe_chat_alive` reload the page, so the whole
 conversation disappears. `tests/test_ui_tweaks.py` checks this statically (every
@@ -3042,8 +3047,12 @@ copies are emitted as `muc_private_message` and sent copies as
   `stanza:quick:response/<ref>/<value>/<lang>` and
   `stanza:quick:action/<ref>/<id>`; the WebEngine handler relays them through
   `window.__stanzaQuickRef` and the scroll poll, while the `QTextBrowser`
-  fallback uses its normal `anchorClicked` signal. All `stanza:` controls are
-  preventDefaulted and never navigate the chat document.
+  fallback uses its normal `anchorClicked` signal. The QML quick buttons call
+  `ChatQmlBridge.openLink`, whose queued `linkClicked` runs after the click
+  event unwinds, so `set_quick_responses` (collapsing the response `Repeater`)
+  and an outgoing 1:1 row append cannot destroy the clicked delegate during
+  event dispatch. All `stanza:` controls are preventDefaulted and never
+  navigate the chat document.
 - A response is sent as a plaintext body copying the response's `xml:lang`;
   an action is sent as a bodyless `<action-selected xmlns='urn:xmpp:tmp:quick-response' id='…'/>`
   through `JabberClient.send_quick_action`. `MainWindow` shows/stores the

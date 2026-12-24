@@ -29,6 +29,7 @@ from stanza_im.include.images import image_file_size
 from stanza_im.include.media import MediaCache
 from stanza_im.include.utils import ts_to_time
 from stanza_im.ui.chat_themes import ChatThemeFactory
+from stanza_im.ui.chat_qml_bridge import ChatQmlBridge
 from stanza_im.ui.chat_view_qml import QmlChatView
 from stanza_im.ui.chat_widget import ChatWidget
 from stanza_im.ui.chat_window import ChatWindow
@@ -3320,6 +3321,75 @@ check("QML status timestamps use ordinary timestamp typography",
       and "anchors.right: parent.right" in _status_time_qml)
 _status_view.shutdown()
 _status_view.deleteLater()
+app.processEvents()
+
+# Control links are clicked from inside a QML delegate.  Their delivery must
+# wait for the click event to unwind; mutating the model synchronously inside
+# MouseArea.onClicked can destroy the clicked delegate and crash Qt Quick.
+_bridge = ChatQmlBridge()
+_bridge_links = []
+_bridge.linkClicked.connect(_bridge_links.append)
+_bridge.openLink("stanza:quick:response/q1/yes/en")
+check("the QML bridge defers link delivery until the event loop resumes",
+      _bridge_links == [])
+for _ in range(2):
+    app.processEvents()
+    QtTest.QTest.qWait(10)
+check("a deferred QML link is delivered in order",
+      _bridge_links == ["stanza:quick:response/q1/yes/en"])
+
+_quick_view = QmlChatView(ChatThemeFactory())
+_quick_view.resize(520, 420)
+_quick_view.show()
+_quick_payload = {
+    "responses": [{"value": "yes", "label": "Yes", "lang": "en"}],
+    "actions": [],
+}
+_quick_view.add_message(
+    sender="Bot", body="Pick one", timestamp="12:00",
+    direction="incoming", message_id="quick-q1",
+    raw_timestamp="2026-11-22T12:00:00Z",
+    quick_response=_quick_payload, quick_response_active=True,
+    quick_response_ref="quick-q1")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_quick_root = _quick_view.rootObject()
+_quick_button = _find_object_name(_quick_root, "quickResponseButton")
+check("the QML quick response button is active before the click",
+      _quick_button is not None
+      and bool(_quick_view._model.row(0).get("quickResponseActive")))
+_quick_links = []
+
+
+def _on_quick_link(url):
+    _quick_links.append(url)
+    _quick_view.set_quick_responses(set())
+    _quick_view.add_message(
+        sender="Me", body="yes", timestamp="12:01",
+        direction="outgoing", outgoing=True, message_id="quick-out",
+        raw_timestamp="2026-11-22T12:01:00Z")
+
+
+_quick_view.link_clicked.connect(_on_quick_link)
+_qx, _qy = _item_map(
+    _quick_button, _quick_root,
+    float(_quick_button.property("width")) / 2.0,
+    float(_quick_button.property("height")) / 2.0)
+QtTest.QTest.mouseClick(
+    _quick_view, QtCore.Qt.MouseButton.LeftButton,
+    QtCore.Qt.KeyboardModifier.NoModifier,
+    QtCore.QPoint(round(_qx), round(_qy)))
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("clicking a QML quick response updates the model after the click",
+      _quick_links == ["stanza:quick:response/quick-q1/yes/en"]
+      and _quick_view._model.rowCount() == 2
+      and not bool(_quick_view._model.row(0).get("quickResponseActive"))
+      and _quick_view._model.row(1).get("body") == "yes")
+_quick_view.shutdown()
+_quick_view.deleteLater()
 app.processEvents()
 
 print()

@@ -3137,6 +3137,7 @@ Rectangle {
                                         text: modelData.label || modelData.value
                                         color: "#1a73e8"; font.pixelSize: 11 }
                                     MouseArea { anchors.fill: parent
+                                        objectName: "quickResponseButton"
                                         onClicked: chatBridge.openLink(
                                             "stanza:quick:response/" +
                                             encodeURIComponent(
@@ -3160,6 +3161,7 @@ Rectangle {
                                         text: modelData.label || modelData.id
                                         color: "#3c4043"; font.pixelSize: 11 }
                                     MouseArea { anchors.fill: parent
+                                        objectName: "quickActionButton"
                                         onClicked: chatBridge.openLink(
                                             "stanza:quick:action/" +
                                             encodeURIComponent(

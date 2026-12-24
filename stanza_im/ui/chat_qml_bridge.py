@@ -43,7 +43,21 @@ class ChatQmlBridge(QtCore.QObject):
 
     @QtCore.pyqtSlot(str)
     def openLink(self, url: str) -> None:
-        self.linkClicked.emit(str(url or ""))
+        # Control links are clicked from inside a QML delegate's MouseArea.
+        # Deliver them after the current QML event unwinds: a handler may
+        # mutate the model (hide the clicked quick-response button, append an
+        # outgoing row), which would destroy/recreate delegates while Qt Quick
+        # is still dispatching the click.  This matches WebEngine's async
+        # scroll-poll relay.
+        value = str(url or "")
+
+        def deliver() -> None:
+            try:
+                self.linkClicked.emit(value)
+            except RuntimeError:
+                pass
+
+        QtCore.QTimer.singleShot(0, deliver)
 
     @QtCore.pyqtSlot(str)
     def reply(self, ref: str) -> None:
