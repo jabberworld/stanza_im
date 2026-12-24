@@ -1155,7 +1155,11 @@ group `roster_group_server`, the private-messages group
 `roster_group_personal_messages`, and the session-only
 `roster_group_not_in_list`) forces those groups after all contact groups, and
 `set_leading_groups` (set to the self-contact group, `roster_group_self`)
-forces it before them. An unknown 1:1 peer that messages us while absent from
+forces it before them. Contact roster updates are partial:
+`JabberClient.update_contact` forwards only explicitly given `name` and/or
+`groups` to slixmpp's `update_roster`, which fills omitted fields from the
+current roster item; renaming therefore keeps groups and a group move keeps the
+nickname (explicit `name=""`/`groups=[]` clears them). An unknown 1:1 peer that messages us while absent from
 the XMPP roster gets a session row in «Не в списке» (offline icon), including a
 service JID without `@`; its context menu offers «Добавить в список», reusing
 `AddContactDialog` with the JID and localpart prefilled. An explicitly added

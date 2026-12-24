@@ -1106,6 +1106,12 @@ starts a `QDrag` (`application/x-stanza-roster-jid`) and emits
 _on_contact_dropped_on_group` applies through `_set_contact_groups` (moving the
 contact to that one group; dropping on «Без группы» clears the groups; virtual
 groups are ignored). The target header is highlighted during the drag.
+Contact renaming (`_rename_contact`) and group moves (`_set_contact_groups`)
+both use `JabberClient.update_contact`, which sends only explicitly supplied
+roster fields (`name` and/or `groups`) to `update_roster`: an omitted field is
+filled by slixmpp from the current roster item, so renaming preserves the
+contact's groups and moving groups preserves its nickname; explicit `name=""`
+or `groups=[]` clears that field. [`tests/test_contact_update.py`]
 
 UI convention: context menus and menu-bar menus always use icons. Load them via
 `MainWindow._menu_icon(name)`, which resolves through

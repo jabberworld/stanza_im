@@ -5653,11 +5653,24 @@ class JabberClient:
         self.emit("vcard_received", room, card)
         return True
 
-    def update_contact(self, jid: str, name: str = "",
+    def update_contact(self, jid: str, name: str | None = None,
                        groups: list[str] | None = None) -> None:
-        """Rename *jid* and/or reassign it to *groups* on the roster."""
+        """Update the supplied roster fields of *jid*.
+
+        An omitted field is left unchanged by slixmpp (it falls back to the
+        current roster item); an explicit ``name=""`` or ``groups=[]`` clears
+        that field.  Renaming must not send an empty groups list, otherwise
+        the server removes every group membership.
+        """
+        kwargs: dict[str, object] = {}
+        if name is not None:
+            kwargs["name"] = str(name)
+        if groups is not None:
+            kwargs["groups"] = list(groups)
+        if not kwargs:
+            return
         try:
-            self.xmpp.update_roster(jid, name=name, groups=list(groups or []))
+            self.xmpp.update_roster(jid, **kwargs)
         except Exception:
             logger.exception("Could not update roster item %s", jid)
             return
