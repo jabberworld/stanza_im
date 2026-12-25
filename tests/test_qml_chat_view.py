@@ -2914,6 +2914,15 @@ check("a read receipt adds the eye before delivery in the QML row",
       and read_glyph.property("text") == "\U0001F441"
       and float(read_item.property("x"))
           < float(delivery_item.property("x")))
+_read_center = (_item_map(read_glyph, receipt_item)[1]
+                + float(read_glyph.property("height")) / 2.0)
+_delivery_center = (_item_map(delivery_glyph, receipt_item)[1]
+                    + float(delivery_glyph.property("height")) / 2.0)
+_receipt_cell_h = float(receipt_root.property("receiptGlyphHeight"))
+check("the read eye and delivery check share a vertical centre",
+      abs(_read_center - _delivery_center) <= 0.5
+      and abs(float(read_item.property("height")) - _receipt_cell_h) <= 0.5
+      and abs(float(delivery_item.property("height")) - _receipt_cell_h) <= 0.5)
 check("the QML receipt tooltips are bound to the title and label",
       "text: timeBox.readTitle" in chat_qml
       and "text: root.deliveredLabel" in chat_qml)

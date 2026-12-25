@@ -44,6 +44,9 @@ Rectangle {
     readonly property real receiptGutterWidth: Math.ceil(
         receiptEyeMetrics.implicitWidth
         + receiptCheckMetrics.implicitWidth + 14)
+    readonly property real receiptGlyphHeight: Math.max(1,
+        Math.max(receiptEyeMetrics.implicitHeight,
+                 receiptCheckMetrics.implicitHeight))
     // Reserve the width of a full date+time stamp with wide digits so today's
     // shorter HH:MM:SS timestamp keeps the action slot at the same indent as
     // older dated messages (the WebEngine skin reserves 21ch likewise).
@@ -2979,11 +2982,12 @@ Rectangle {
                                         && timeBox.readTitle.length > 0
                                     width: visible
                                         ? readReceiptGlyph.implicitWidth : 0
-                                    height: visible ? Math.max(1,
-                                        readReceiptGlyph.implicitHeight) : 0
+                                    height: visible
+                                        ? root.receiptGlyphHeight : 0
                                     Text {
                                         id: readReceiptGlyph
                                         objectName: "readReceiptGlyph"
+                                        anchors.verticalCenter: parent.verticalCenter
                                         text: "\uD83D\uDC41"
                                         color: root.mutedColor
                                         font.family: root.emojiFontFamily
@@ -3013,11 +3017,12 @@ Rectangle {
                                         && !!model.delivered
                                     width: visible
                                         ? deliveryReceiptGlyph.implicitWidth : 0
-                                    height: visible ? Math.max(1,
-                                        deliveryReceiptGlyph.implicitHeight) : 0
+                                    height: visible
+                                        ? root.receiptGlyphHeight : 0
                                     Text {
                                         id: deliveryReceiptGlyph
                                         objectName: "deliveryReceiptGlyph"
+                                        anchors.verticalCenter: parent.verticalCenter
                                         text: "\u2713"
                                         color: root.mutedColor
                                         font.family: root.timeFontFamily

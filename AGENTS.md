@@ -3080,6 +3080,10 @@ Only `model.outgoing` shows marks, each bound to `model.readTitle` /
 `model.delivered`, eye (`readReceipt`) left of the check (`deliveryReceipt`,
 tooltip `root.deliveredLabel` from `tr("msg_delivered")`), muted and
 non-interactive (`acceptedButtons: Qt.NoButton`, help cursor + `ToolTip`).
+Both glyphs occupy a shared fixed-height cell (`receiptGlyphHeight`) and are
+vertically centred in it, because the eye uses the colour-emoji font while the
+check uses `timeFontFamily`; top-aligning their different line boxes made the
+check sit a little lower.
 Outgoing bodies and media previews always reserve a fixed right gutter
 (`receiptGutterWidth`, measured from hidden glyph probes plus spacing;
 `bodyText`, `bodyEditLoader` and `bodySelect` omit it), so delivered/read

@@ -3535,8 +3535,10 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   reserve the same right gutter through `_mediaBoxFor(..., receiptGutterWidth)`
   and the `InlineMedia` maxWidth, keeping the marks in the gutter beside the
   preview rather than over the preview or timestamp, with the eye left of the
-  delivery check, tooltips from `readTitle` and `deliveredLabel`, and time
-  selection covering only the timestamp text. Outgoing bodies and media reserve
+  delivery check, tooltips from `readTitle` and `deliveredLabel`, both glyphs
+  vertically centred in a shared `receiptGlyphHeight` cell (the emoji eye and
+  time-font check have different line metrics), and time selection covering
+  only the timestamp text. Outgoing bodies and media reserve
   a fixed right gutter (`receiptGutterWidth` from hidden glyph probes;
   `bodyText`, `bodyEditLoader`, `bodySelect` respect it) so marks never reflow
   text or resize previews; incoming bodies and media keep full width.
