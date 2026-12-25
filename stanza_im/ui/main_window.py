@@ -10143,8 +10143,11 @@ class MainWindow(QtWidgets.QMainWindow):
         # de-duplicate (the same message must not render twice on reload).
         stamp = ts or _current_timestamp()
         chat = self._chat_window.get_chat(bare_jid)
+        active = (self._chat_area_available()
+                  and self._chat_window.current_jid() == bare_jid)
         if chat:
-            self._arm_unread_separator(bare_jid, chat)
+            if not active:
+                self._arm_unread_separator(bare_jid, chat)
             chat.add_message(sender=sender_name, body=body,
                              timestamp=stamp,
                              direction="incoming", unstyled=unstyled,
@@ -10170,8 +10173,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self._maybe_auto_enable_omemo(bare_jid)
 
         # Unread badge + tray blink (skip when conversation is on screen)
-        active = (self._chat_area_available()
-                  and self._chat_window.current_jid() == bare_jid)
         if not active:
             self._bump_unread(bare_jid, important=(priority == "high"),
                               ts=stamp, ref=reply_able_id)
@@ -11130,13 +11131,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self._notify_incoming_message(target, body, priority)
         stamp = ts or _current_timestamp()
         chat = self._chat_window.get_chat(target)
+        active = (self._chat_area_available()
+                  and self._chat_window.current_jid() == target)
         if (chat is None
                 and self._should_open_incoming_tab(priority)):
             chat = self._chat_window.open_chat(target, nick, focus=False)
+            active = False
         if chat is not None:
             self._apply_pm_presence(target, room, nick, chat)
             self._apply_call_support(target)
-            self._arm_unread_separator(target, chat)
+            if not active:
+                self._arm_unread_separator(target, chat)
             chat.add_message(sender=nick, body=body,
                              timestamp=stamp, direction="incoming",
                              unstyled=unstyled,
@@ -11160,8 +11165,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self._maybe_osd_message(nick, body, target)
         # A private message is attributed to its sender: it counts as unread in
         # its own roster row (skipping a conversation that is on screen).
-        active = (self._chat_area_available()
-                  and self._chat_window.current_jid() == target)
         if not active:
             self._bump_unread(target, important=(priority == "high"),
                               ts=stamp, ref=reply_able_id)

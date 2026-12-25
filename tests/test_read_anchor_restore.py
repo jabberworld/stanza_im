@@ -643,6 +643,12 @@ for handler in ("_on_message_received", "_on_muc_private_message",
     body = method_source(_mw_src, handler)
     check(f"{handler} arms the separator before the entry is rendered",
           body.index("_arm_unread_separator") < body.index("add_message"))
+for handler in ("_on_message_received", "_on_muc_private_message"):
+    body = method_source(_mw_src, handler)
+    check(f"{handler} arms the separator only for background chats",
+          "if not active:" in body
+          and body.index("if not active:")
+          < body.index("_arm_unread_separator"))
 
 # 11. opening a conversation says nothing about what was read ------------------
 focus_chat = method_source(_mw_src, "_focus_chat")

@@ -2469,9 +2469,17 @@ button. A message arriving in an
 open but unfocused tab is armed by `MainWindow._arm_unread_separator` **before**
 `ChatWidget.add_message` renders it (`ChatWidget.note_unread_arrival`), so the
 incoming entry carries the separator and the conversation the user already read
-stays separated; a fully read tab has no boundary yet, so one is taken from the
+stays separated; an active (on-screen) chat is not armed (`MainWindow` gates
+1:1 and MUC-private arming on `not active`, like the room path), so an arriving
+message cannot accumulate a fresh divider beside the one `mark_read` left.
+A fully read tab has no boundary yet, so one is taken from the
 newest message on screen. Arming *after* the render would be lost by the next
-`_render_all` pass. The rendered marker is decoupled from the unread boundary
+`_render_all` pass. The views enforce a single rendered divider: QML
+`add_message(unread_marker=True)` clears the previous marker, and
+`move_unread_separator`/`clear_unread_separator` update both model rows and the
+cached `_source_rows` (snapshot restore also sanitizes stale `unreadMarker`
+flags before setting the current one); WebEngine/fallback clear the old
+divider before appending a new marker. The rendered marker is decoupled from the unread boundary
 (`_divider_visible` tracks it): reaching the newest message or an explicit
 «Отметить прочитанным» (`ChatWidget.mark_read`) clears the boundary, counters,
 mentions and MDS state but leaves an already-rendered marker in place; a real

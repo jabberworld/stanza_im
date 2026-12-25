@@ -1197,29 +1197,34 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def add_message(self, **kwargs) -> str:
         row = self._row(kwargs)
+        if row.get("unreadMarker"):
+            self._set_unread_marker("")
         if self._window_rows <= 0:
             self._source_values.append(kwargs)
             self._source_lazy.append(False)
             self._source_rows.append(row)
             self._window_end = len(self._source_rows)
             self._model.append(row)
-            return ""
-        at_tail = self._window_end >= len(self._source_rows)
-        self._source_values.append(kwargs)
-        self._source_lazy.append(False)
-        self._source_rows.append(row)
-        if at_tail:
-            self._model.append(row)
-            count = self._window_end - self._window_start + 1
-            slack = min(QML_WINDOW_SLACK, max(0, self._window_rows // 2))
-            cap = self._window_rows + slack
-            if count > cap:
-                drop = count - self._window_rows
-                self._model.remove_prefix(drop)
-                self._window_start += drop
-            self._window_end = len(self._source_rows)
         else:
-            self._window_end = min(self._window_end, len(self._source_rows))
+            at_tail = self._window_end >= len(self._source_rows)
+            self._source_values.append(kwargs)
+            self._source_lazy.append(False)
+            self._source_rows.append(row)
+            if at_tail:
+                self._model.append(row)
+                count = self._window_end - self._window_start + 1
+                slack = min(QML_WINDOW_SLACK, max(0, self._window_rows // 2))
+                cap = self._window_rows + slack
+                if count > cap:
+                    drop = count - self._window_rows
+                    self._model.remove_prefix(drop)
+                    self._window_start += drop
+                self._window_end = len(self._source_rows)
+            else:
+                self._window_end = min(self._window_end,
+                                       len(self._source_rows))
+        if row.get("unreadMarker"):
+            self._source_marker_index = len(self._source_rows) - 1
         return ""
 
     def prepend_messages(self, messages: list[dict],
@@ -1400,6 +1405,11 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                          else None)
         if cached_marker != marker_index:
             return False
+        for index, row in enumerate(rows):
+            if isinstance(row, dict) and row.get("unreadMarker"):
+                cleaned = dict(row)
+                cleaned["unreadMarker"] = False
+                rows[index] = cleaned
         total = len(values)
         if not total:
             start = end = 0
@@ -1434,6 +1444,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 row = dict(window[offset])
                 row["unreadMarker"] = True
                 window[offset] = row
+                rows[marker_index] = row
         self._call("beginModelReplace")
         self._call("clearSelection")
         self._source_values = values
@@ -2305,25 +2316,39 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._reaction_count = max(0, int(count or 0))
         self._set_property("reactionCount", self._reaction_count)
 
-    def move_unread_separator(self, target_ref: str) -> None:
+    def _set_unread_marker(self, target_ref: str = "") -> bool:
+        """Keep exactly one unread marker in the model and cached source."""
         target = str(target_ref or "")
-        target_index = self._model.find_index(target) if target else -1
-        for index, row in enumerate(self._model.rows()):
-            wanted = (index == target_index)
-            if bool(row.get("unreadMarker")) != wanted:
-                ref = str(row.get("ref") or "")
-                if ref:
-                    self._model.update_ref(ref, {"unreadMarker": wanted})
-
-    def clear_unread_separator(self) -> bool:
+        source_index = self._source_ref_index(target) if target else -1
+        model_index = self._model.find_index(target) if target else -1
         changed = False
-        for row in self._model.rows():
-            if not row.get("unreadMarker"):
+        if source_index >= 0:
+            self._source_marker_index = source_index
+        else:
+            self._source_marker_index = None
+        for index, row in enumerate(self._source_rows):
+            if not isinstance(row, dict):
+                continue
+            wanted = source_index >= 0 and index == source_index
+            if bool(row.get("unreadMarker")) != wanted:
+                updated = dict(row)
+                updated["unreadMarker"] = wanted
+                self._source_rows[index] = updated
+                changed = True
+        for index, row in enumerate(self._model.rows()):
+            wanted = model_index >= 0 and index == model_index
+            if bool(row.get("unreadMarker")) == wanted:
                 continue
             ref = str(row.get("ref") or "")
-            if ref and self._model.update_ref(ref, {"unreadMarker": False}):
+            if ref and self._model.update_ref(ref, {"unreadMarker": wanted}):
                 changed = True
         return changed
+
+    def move_unread_separator(self, target_ref: str) -> None:
+        self._set_unread_marker(target_ref)
+
+    def clear_unread_separator(self) -> bool:
+        return self._set_unread_marker("")
 
     def flash_unread_separator(self) -> None:
         return

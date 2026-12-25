@@ -2845,16 +2845,21 @@ window.__stanzaMentionRef = '';
                 and self._deferred_scroll is None
                 and self._anchor_scroll is None)
 
-        def _append_chunk(self, html: str) -> None:
+        def _append_chunk(self, html: str, replace_marker: bool = False) -> None:
             safe = json.dumps(html)
             # Never chase the bottom while a read-anchor restore is pending:
             # a full unread window is appended chunk by chunk, and scrolling
             # each chunk to the end would hide the anchor and mark the block
             # read before the restore scroll paints.
             do_scroll = 1 if self._sticks_to_bottom() else 0
+            clear_old = (
+                "var old = chat.querySelectorAll('.stanza-unread');"
+                " for (var j = 0; j < old.length; j++) old[j].remove();"
+                if replace_marker else "")
             js = f"""
             var chat = document.getElementById('chat');
             if (chat) {{
+                {clear_old}
                 var div = document.createElement('div');
                 div.innerHTML = {safe};
                 var slot = document.getElementById('stanza-typing-slot');
@@ -2995,7 +3000,7 @@ window.__stanzaMentionRef = '';
                              "pending=%d)", len(self._pending))
                 self._pending.append(html)
                 return html
-            self._append_chunk(html)
+            self._append_chunk(html, replace_marker=bool(unread_marker))
             return html
 
         def add_prepared(self, html_node: str) -> None:
@@ -4092,6 +4097,8 @@ else:
                         delivered: bool = False):
             # *markup* (XEP-0394) is accepted for API parity with the WebEngine
             # view but the plain fallback does not render it.
+            if unread_marker:
+                self.clear_unread_separator()
             marker_html = (ChatThemeFactory.render_unread_marker()
                            if unread_marker else "")
             read_suffix = ""

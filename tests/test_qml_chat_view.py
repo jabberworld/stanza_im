@@ -3899,6 +3899,79 @@ cache_tabs.close_all()
 cache_tabs.close()
 app.processEvents()
 
+# 21c. A chat has at most one visible unread separator ----------------------
+marker_view = QmlChatView(ChatThemeFactory())
+marker_view.resize(420, 280)
+marker_view.show()
+marker_entries = [
+    {"ref": "um1", "body": "one", "message_id": "um1",
+     "raw_timestamp": "2026-01-04T10:00:00Z"},
+    {"ref": "um2", "body": "two", "message_id": "um2",
+     "raw_timestamp": "2026-01-04T10:01:00Z"},
+]
+
+
+def _marker_builder(entry):
+    return {
+        "sender": "Alice", "body": entry["body"],
+        "timestamp": "10:00", "direction": "incoming",
+        "message_id": entry["message_id"],
+        "raw_timestamp": entry["raw_timestamp"],
+    }
+
+
+def _model_marked_refs():
+    return [str(row.get("ref") or "") for row in marker_view._model.rows()
+            if row.get("unreadMarker")]
+
+
+def _source_marked_refs():
+    return [str(row.get("ref") or "") for row in marker_view._source_rows
+            if isinstance(row, dict) and row.get("unreadMarker")]
+
+
+marker_view.replace_entries(marker_entries, _marker_builder, marker_index=0)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("a rendered window has one unread marker",
+      _model_marked_refs() == ["um1"]
+      and _source_marked_refs() == ["um1"])
+marker_view.add_message(
+    sender="Alice", body="three", timestamp="10:02", direction="incoming",
+    message_id="um3", raw_timestamp="2026-01-04T10:02:00Z",
+    unread_marker=True)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("a live unread marker replaces the previous marker",
+      _model_marked_refs() == ["um3"]
+      and _source_marked_refs() == ["um3"])
+marker_view.move_unread_separator("um2")
+app.processEvents()
+check("moving the unread marker also updates the cached source",
+      _model_marked_refs() == ["um2"]
+      and _source_marked_refs() == ["um2"])
+_marker_snapshot = marker_view.export_render_snapshot()
+_stale_row = dict(marker_view._source_rows[0])
+_stale_row["unreadMarker"] = True
+_marker_snapshot["rows"][0] = _stale_row
+_marker_entries_all = marker_entries + [{
+    "ref": "um3", "body": "three", "message_id": "um3",
+    "raw_timestamp": "2026-01-04T10:02:00Z"}]
+check("restoring a snapshot removes stale cached markers",
+      marker_view.restore_render_snapshot(
+          _marker_snapshot, _marker_entries_all, _marker_builder,
+          marker_index=1)
+      and _model_marked_refs() == ["um2"]
+      and _source_marked_refs() == ["um2"])
+check("clearing the unread marker clears model and source cache",
+      marker_view.clear_unread_separator()
+      and _model_marked_refs() == [] and _source_marked_refs() == [])
+marker_view.shutdown()
+marker_view.deleteLater()
+app.processEvents()
+
 # 22. Multiline selection copy keeps normal newlines ------------------------
 multiline_view = QmlChatView(ChatThemeFactory())
 multiline_view.resize(420, 280)

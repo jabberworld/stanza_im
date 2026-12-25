@@ -2380,12 +2380,18 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   to its end) is wholly unread: the block spans the whole loaded window and the
   tab opens at its first message. an unread message in an open but unfocused tab is armed by
   `MainWindow._arm_unread_separator` before `add_message` renders it
-  (`ChatWidget.note_unread_arrival`). The counter, the unread boundary and the
-  rendered marker (`_divider_visible`) are decoupled: visible messages may
-  become read (`_apply_visible_unread`), while reaching the bottom or explicitly
-  marking the chat read (`mark_read`) clears the boundary/counters/mentions/MDS
-  but leaves an already-rendered marker in place; a real re-render (`_render_all`,
-  tab rebuild) resets it and cannot resurrect a cleared boundary. The visual
+  (`ChatWidget.note_unread_arrival`); an active on-screen chat is not armed, so
+  arriving messages do not accumulate dividers beside one left by `mark_read`.
+  The counter, the unread boundary and the rendered marker (`_divider_visible`)
+  are decoupled: visible messages may become read (`_apply_visible_unread`),
+  while reaching the bottom or explicitly marking the chat read (`mark_read`)
+  clears the boundary/counters/mentions/MDS but leaves an already-rendered
+  marker in place; a real re-render (`_render_all`, tab rebuild) resets it and
+  cannot resurrect a cleared boundary. At most one rendered marker exists: QML
+  `add_message(unread_marker=True)` clears the old marker, QML move/clear
+  update both model and cached source rows (snapshot restore strips stale
+  flags first), and WebEngine/fallback remove the old divider before adding
+  the new one. The visual
   marker is removed when the user scrolls it past the top (`divider_passed` →
   `ChatWidget.dismiss_divider`, which removes only the visual marker also after
   `mark_read` dropped the boundary, keeping a still-existing boundary/counter)
