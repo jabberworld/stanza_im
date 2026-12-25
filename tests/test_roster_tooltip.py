@@ -131,8 +131,8 @@ roster.show()
 app.processEvents()
 
 
-def _hover_roster(y: int) -> None:
-    local = QtCore.QPointF(24, y)
+def _hover_roster(y: int, x: int = 24) -> None:
+    local = QtCore.QPointF(x, y)
     global_pos = QtCore.QPointF(roster.mapToGlobal(local.toPoint()))
     event = QtGui.QMouseEvent(
         QtCore.QEvent.Type.MouseMove, local, global_pos,
@@ -196,6 +196,41 @@ check("the private-message tooltip shows the real JID",
 _check_avatar = getattr(tooltip_mod._WINDOW, "_avatar", None)
 check("the private-message tooltip shows the participant avatar",
       _check_avatar is not None and _check_avatar.isVisible())
+tooltip_mod.hide()
+
+# A roster row at the bottom-right screen edge with an avatar (wide popup)
+# must still show; clamping the popup over the pointer used to hide it at once.
+screen = QtWidgets.QApplication.primaryScreen()
+area = screen.availableGeometry()
+roster.set_tooltip_provider(
+    lambda jid: ("<b>Тренировка</b><br>"
+                 "JID: tren@conference.jabberworld.info",
+                 avatars_mod.default_avatar()))
+tren_index = next(
+    index for index, (kind, item) in enumerate(roster._visible_items())
+    if kind == "user" and item.jid == "tren@conference.jabberworld.info")
+tren_rect = roster._item_rect(tren_index)
+roster.resize(320, tren_rect.bottom() + 4)
+roster.move(area.left() + area.width() - roster.width() - 4,
+            area.top() + area.height() - roster.height() - 4)
+app.processEvents()
+row_y = roster._item_rect(tren_index).center().y()
+row_x = roster.width() - 3
+for _ in range(6):
+    _hover_roster(row_y, row_x)
+    app.processEvents()
+    QtTest.QTest.qWait(80)
+QtTest.QTest.qWait(250)
+app.processEvents()
+_edge_text = (tooltip_mod._WINDOW._label.text()
+              if tooltip_mod.is_visible() and tooltip_mod._WINDOW is not None
+              else "")
+_hover_global = roster.mapToGlobal(QtCore.QPoint(row_x, row_y))
+check("an avatar conference row at the screen edge shows a tooltip",
+      tooltip_mod.is_visible() and "Тренировка" in _edge_text)
+check("the edge tooltip does not cover the pointer",
+      tooltip_mod.is_visible()
+      and not tooltip_mod._WINDOW.geometry().contains(_hover_global))
 tooltip_mod.hide()
 
 roster.close()

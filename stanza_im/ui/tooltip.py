@@ -126,33 +126,64 @@ def _window() -> _ToolTipWindow:
 
 
 def _place(pos: QtCore.QPoint) -> QtCore.QPoint:
-    """Shift *pos* so the popup stays inside the visible screen area."""
+    """Place the popup near *pos* without covering the pointer or the screen edge."""
     win = _window()
     win.adjustSize()
     size = win.size()
-    target = pos + _OFFSET
     screen = QtWidgets.QApplication.screenAt(pos) \
         or QtWidgets.QApplication.primaryScreen()
-    if screen is not None:
-        area = screen.availableGeometry()
-        # Never let a wide (unwrapped) tooltip fall off the screen sideways.
-        limit_w = max(120, area.width() - 2 * _MARGIN)
-        limit_h = max(60, area.height() - 2 * _MARGIN)
-        if size.width() > limit_w:
-            # Pin the width (the label clips or wraps): a plain resize is
-            # ignored because the label's minimum hint is the huge text width.
-            win.setFixedWidth(limit_w)
-            win.adjustSize()
-            size = win.size()
-        if size.height() > limit_h:
-            win.resize(size.width(), limit_h)
-            size = win.size()
-        target = QtCore.QPoint(
-            min(max(area.left() + _MARGIN, target.x()),
-                area.right() - size.width() - _MARGIN),
-            min(max(area.top() + _MARGIN, target.y()),
-                area.bottom() - size.height() - _MARGIN))
-    return target
+    if screen is None:
+        return pos + _OFFSET
+    area = screen.availableGeometry()
+    # Never let a wide (unwrapped) tooltip fall off the screen sideways.
+    limit_w = max(120, area.width() - 2 * _MARGIN)
+    limit_h = max(60, area.height() - 2 * _MARGIN)
+    if size.width() > limit_w:
+        # Pin the width (the label clips or wraps): a plain resize is
+        # ignored because the label's minimum hint is the huge text width.
+        win.setFixedWidth(limit_w)
+        win.adjustSize()
+        size = win.size()
+    if size.height() > limit_h:
+        win.resize(size.width(), limit_h)
+        size = win.size()
+
+    min_x = area.left() + _MARGIN
+    max_x = area.left() + area.width() - size.width() - _MARGIN
+    min_y = area.top() + _MARGIN
+    max_y = area.top() + area.height() - size.height() - _MARGIN
+    if max_x < min_x:
+        max_x = min_x
+    if max_y < min_y:
+        max_y = min_y
+
+    offset_x, offset_y = _OFFSET.x(), _OFFSET.y()
+    candidates = [
+        QtCore.QPoint(pos.x() + offset_x, pos.y() + offset_y),
+        QtCore.QPoint(pos.x() + offset_x,
+                      pos.y() - offset_y - size.height()),
+        QtCore.QPoint(pos.x() - offset_x - size.width(),
+                      pos.y() + offset_y),
+        QtCore.QPoint(pos.x() - offset_x - size.width(),
+                      pos.y() - offset_y - size.height()),
+    ]
+
+    def _clamp(point: QtCore.QPoint) -> QtCore.QPoint:
+        return QtCore.QPoint(
+            min(max(min_x, point.x()), max_x),
+            min(max(min_y, point.y()), max_y),
+        )
+
+    for point in candidates:
+        if (min_x <= point.x() <= max_x
+                and min_y <= point.y() <= max_y):
+            return point
+
+    for point in candidates:
+        placed = _clamp(point)
+        if not QtCore.QRect(placed, size).contains(pos):
+            return placed
+    return _clamp(candidates[0])
 
 
 def _show_now(global_pos: QtCore.QPoint, html: str,

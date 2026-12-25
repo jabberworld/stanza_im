@@ -1165,8 +1165,9 @@ default 64). Its text font follows `appearance.tooltip_font`/`tooltip_font_size`
 reaches the native Qt tooltips through a `QToolTip { … }` rule in
 `MainWindow._apply_widget_fonts`. `tooltip.show(..., wrap=True, max_width=…)`
 wraps long content (the MUC subject: 700 px, newlines become `<br>`), and
-`_place` pins the popup to the screen width so even an unwrapped long line
-cannot run off the screen. The MUC participant tooltip names the occupant's client the way the
+`_place` chooses the below/above/left/right side with room, clamping to the
+screen without ever covering the pointer (a popup over the cursor would trigger
+the roster's `leaveEvent` and hide it immediately). The MUC participant tooltip names the occupant's client the way the
 roster does: the XEP-0092 `client` if known, otherwise the XEP-0115 caps mapping
 (`clients.find_client(caps_node)`), with the caps icon before the nick.
 
