@@ -74,6 +74,8 @@ class MessageListModel(QtCore.QAbstractListModel):
         super().__init__(parent)
         self._rows: list[dict] = []
         self._index: dict[str, int] = {}
+        self.replace_resets = 0
+        self.replace_incremental = 0
 
     def roleNames(self):  # noqa: N802 - Qt API
         return {role: name.encode("utf-8")
@@ -119,18 +121,58 @@ class MessageListModel(QtCore.QAbstractListModel):
         self._index = {}
         self.endResetModel()
 
-    def replace_rows(self, rows: list[dict]) -> None:
-        """Replace the complete window in one model reset.
+    def replace_rows(self, rows: list[dict],
+                     force_reset: bool = False) -> None:
+        """Replace the complete window, reusing delegates where possible.
 
-        The QML tab switch uses this instead of one clear + append per row:
-        the delegate layout gets one reset notification, not hundreds.
+        A full model reset destroys every ListView delegate.  Tab switching
+        mostly swaps same-sized windows, so update the overlapping rows via
+        ``dataChanged`` and only insert/remove the tail; a reset is kept for
+        the empty transitions, initial load and window jumps that may leave
+        ListView delegate positions stale.
         """
-        self.beginResetModel()
-        self._rows = [dict(row) for row in (rows or [])]
-        self._index = {}
-        for index, row in enumerate(self._rows):
-            self._remember(index, row)
-        self.endResetModel()
+        new = [dict(row) for row in (rows or [])]
+        old_len = len(self._rows)
+        new_len = len(new)
+        if not old_len and not new_len:
+            return
+        if force_reset or not old_len or not new_len:
+            self.replace_resets += 1
+            self.beginResetModel()
+            self._rows = new
+            self._rebuild_index()
+            self.endResetModel()
+            return
+        self.replace_incremental += 1
+        overlap = min(old_len, new_len)
+        if new_len < old_len:
+            self.beginRemoveRows(QtCore.QModelIndex(), new_len, old_len - 1)
+            del self._rows[new_len:]
+            self._rows[:overlap] = new[:overlap]
+            self._rebuild_index()
+            self.endRemoveRows()
+            if overlap:
+                self.dataChanged.emit(self.index(0, 0),
+                                      self.index(overlap - 1, 0),
+                                      self._all_roles())
+            return
+        if new_len > old_len:
+            self._rows[:old_len] = new[:old_len]
+            self._rebuild_index()
+            if old_len:
+                self.dataChanged.emit(self.index(0, 0),
+                                      self.index(old_len - 1, 0),
+                                      self._all_roles())
+            self.beginInsertRows(QtCore.QModelIndex(), old_len, new_len - 1)
+            self._rows.extend(new[old_len:])
+            self._rebuild_index()
+            self.endInsertRows()
+            return
+        self._rows[:] = new
+        self._rebuild_index()
+        self.dataChanged.emit(self.index(0, 0),
+                              self.index(new_len - 1, 0),
+                              self._all_roles())
 
     def append(self, row: dict) -> int:
         index = len(self._rows)
@@ -184,6 +226,10 @@ class MessageListModel(QtCore.QAbstractListModel):
         self._rebuild_index()
         self.endRemoveRows()
         return count
+
+    @staticmethod
+    def _all_roles() -> list[int]:
+        return list(_ROLE_BY_NAME.values())
 
     def _rebuild_index(self) -> None:
         self._index = {}

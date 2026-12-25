@@ -2762,6 +2762,33 @@ check("the model indexes a stanza-only row",
 check("the model updates a row by ref",
       model.update_ref("a", {"body": "changed"})
       and model.row(0)["body"] == "changed")
+_resets_before = model.replace_resets
+model.replace_rows([{"ref": "x", "body": "x"},
+                    {"ref": "y", "body": "y"},
+                    {"ref": "z", "body": "z"}])
+check("the model replaces same-sized windows without a reset",
+      model.replace_incremental == 1
+      and model.replace_resets == _resets_before
+      and [model.row(i)["ref"] for i in range(3)] == ["x", "y", "z"])
+model.replace_rows([{"ref": "p", "body": "p"},
+                    {"ref": "q", "body": "q"}])
+check("shrinking the window updates in place and trims the tail",
+      model.rowCount() == 2
+      and [model.row(i)["ref"] for i in range(2)] == ["p", "q"]
+      and model.replace_incremental == 2
+      and model.replace_resets == _resets_before)
+model.replace_rows([{"ref": "u", "body": "u"},
+                    {"ref": "v", "body": "v"},
+                    {"ref": "w", "body": "w"}])
+check("growing the window appends without a reset",
+      model.rowCount() == 3
+      and [model.row(i)["ref"] for i in range(3)] == ["u", "v", "w"]
+      and model.replace_incremental == 3
+      and model.replace_resets == _resets_before)
+model.replace_rows([{"ref": "reset", "body": "reset"}], force_reset=True)
+check("a forced replacement still performs a full reset",
+      model.rowCount() == 1 and model.row(0)["ref"] == "reset"
+      and model.replace_resets == _resets_before + 1)
 _ref_view = QmlChatView(ChatThemeFactory())
 _ref_row = _ref_view._row(
     {"sender": "JabRSS", "body": "next", "stanza_id": "sid-only",
@@ -3767,6 +3794,109 @@ check("avatar memo is cleared with avatar state",
       len(_resolved_icons) == 2)
 lazy_window.close_all()
 lazy_window.close()
+app.processEvents()
+
+# 21b. Cached QML tab sources survive arbitrary tab switching ---------------
+cache_tabs = ChatWindow(ChatThemeFactory())
+cache_tabs.set_chat_options({"renderer": "qml"})
+cache_a = cache_tabs.open_chat("cache-a@example.com", "Cache A")
+cache_b = cache_tabs.open_chat("cache-b@example.com", "Cache B")
+cache_a_rows = [{
+    "body": "cache a %d http://example.invalid/a/%d" % (i, i),
+    "sender": "Alice", "sender_jid": "alice@example.com",
+    "timestamp": "2026-01-03T10:%02d:00Z" % (i % 60),
+    "direction": "incoming", "message_id": "cache-a-%d" % i,
+} for i in range(30)]
+cache_b_rows = [{
+    "body": "cache b %d" % i, "sender": "Bob",
+    "sender_jid": "bob@example.com",
+    "timestamp": "2026-01-03T11:%02d:00Z" % (i % 60),
+    "direction": "incoming", "message_id": "cache-b-%d" % i,
+} for i in range(31)]
+cache_a.set_history(cache_a_rows, 50, True)
+cache_b.set_history(cache_b_rows, 50, True)
+cache_tabs._focus_tab("cache-a@example.com")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+cache_host = cache_tabs._qml_host
+_cache_calls = []
+_cache_orig = cache_a._entry_view_kwargs
+
+
+def _cache_spy(entry, unread_marker=False):
+    _cache_calls.append(entry.get("message_id"))
+    return _cache_orig(entry, unread_marker)
+
+
+cache_a._entry_view_kwargs = _cache_spy
+cache_tabs._focus_tab("cache-a@example.com")
+# Re-focusing the active tab is a no-op.
+_cache_first = len(_cache_calls)
+cache_tabs._focus_tab("cache-b@example.com")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("leaving a QML tab stores its prepared source",
+      isinstance(cache_a._qml_snapshot, dict)
+      and cache_a._qml_snapshot.get("rows")
+      and len(cache_a._qml_snapshot["rows"]) == 30)
+_cache_mem = memstats.ui_snapshot()
+check("the UI snapshot accounts for cached QML rows",
+      _cache_mem["qml_cached_tabs"] >= 1
+      and _cache_mem["qml_cached_rows"] >= 30)
+_cache_restores = cache_host._snapshot_restores
+cache_tabs._focus_tab("cache-a@example.com")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("returning to a cached QML tab restores rows without rebuilding",
+      cache_host._snapshot_restores == _cache_restores + 1
+      and len(_cache_calls) == _cache_first
+      and cache_a._qml_snapshot is None
+      and cache_host._model.rowCount() == 30
+      and cache_host._model.row(29)["body"].startswith("cache a 29"))
+# Cached content changes while the tab is inactive: adding a message must
+# invalidate that tab's snapshot and render the new tail instead of stale rows.
+cache_tabs._focus_tab("cache-b@example.com")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+cache_a.add_message(
+    sender="Alice", body="cache a live", timestamp="2026-01-03T12:00:00Z",
+    direction="incoming", sender_jid="alice@example.com",
+    message_id="cache-a-live")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_cache_restores = cache_host._snapshot_restores
+cache_tabs._focus_tab("cache-a@example.com")
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("a changed inactive tab invalidates its QML snapshot",
+      cache_host._snapshot_restores == _cache_restores
+      and cache_host._model.rowCount() == 31
+      and cache_host._model.row(30)["body"] == "cache a live")
+# Avatar refreshes use a revision (the file path can stay unchanged).
+cache_tabs._focus_tab("cache-b@example.com")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+cache_a.refresh_avatar_for_sender("Alice", "alice@example.com", force=True)
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_cache_restores = cache_host._snapshot_restores
+cache_tabs._focus_tab("cache-a@example.com")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("an avatar refresh invalidates the cached QML rows",
+      cache_host._snapshot_restores == _cache_restores
+      and cache_host._model.row(30)["body"] == "cache a live")
+cache_tabs.close_all()
+cache_tabs.close()
 app.processEvents()
 
 # 22. Multiline selection copy keeps normal newlines ------------------------

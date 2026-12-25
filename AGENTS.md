@@ -1571,28 +1571,39 @@ selection so its own copy shortcut is not stolen. A
 `ChatWindow` owns **one shared QML scene** for all QML tabs: the scene is
 moved to the active tab and repopulated from that tab's Python history, while
 inactive tabs keep no `QQuickWidget`/QML scene; switching no longer creates a
-new QML engine, and the scene is released once no QML tab remains. A switch
-reparents the scene directly through the next tab's layout slot (never through
-a temporary top-level `setParent(None)`) and `QmlChatView.unbind_scene()`
-invalidates the old tab's pending settle/bottom/anchor/preserve callbacks, so a
-moving `QQuickWidget` cannot feed stale events into the next conversation. On
-detach, `ChatWidget.detach_shared_view()` snapshots the live viewport
-(`QmlChatView.scroll_anchor()` returns the first visible stable ref and its
-offset, plus `scroll_fraction` as fallback); returning resumes that anchor
-instead of jumping to the newest message: `_render_after_resume` clears
-`_anchor_bottom`/`_bottom_user_requested` when `_user_scrolled_up` is set, and
-`_render_all` calls `QmlChatView.scroll_to_anchor(ref, offset)`. The anchor is
-parked through model replacement (`_pendingPreserveIndex`/`_pendingPreserveOffset`
-→ `preserveAtIndex(index, offset)`, including a window shift when the ref is
+new QML engine, and the scene is released once no QML tab remains. Prepared
+source rows are cached per `ChatWidget` across arbitrary tab switches without
+copying: detaching exports the materialized source window (`rows`, lazy flags,
+window bounds; no duplicate avatar/HTML strings) and its signature, and
+returning restores the same rows/model without `_entry_view_kwargs`/`_row`
+when content, settings, receipts, unread state, participants and avatars are
+unchanged (`_qml_snapshot_signature`; invalidation on mutation/avatar refresh/
+media thumbnail, cleared on close). `MessageListModel.replace_rows` updates
+overlapping rows through `dataChanged` and only inserts/removes the tail for
+same-sized/grown/shrunk windows, while non-overlapping window jumps force a
+reset; `QmlChatView` setters and the bind-time theme/view-option calls are
+idempotent. A switch reparents the scene directly through the next tab's
+layout slot (never through a temporary top-level `setParent(None)`) and
+`QmlChatView.unbind_scene()` invalidates the old tab's pending
+settle/bottom/anchor/preserve callbacks, so a moving `QQuickWidget` cannot
+feed stale events into the next conversation. On detach, `ChatWidget.
+detach_shared_view()` snapshots the live viewport (`QmlChatView.scroll_anchor()`
+returns the first visible stable ref and its offset, plus `scroll_fraction` as
+fallback); returning resumes that anchor instead of jumping to the newest
+message: `_render_after_resume` clears `_anchor_bottom`/`_bottom_user_requested`
+when `_user_scrolled_up` is set, and `_render_all` calls
+`QmlChatView.scroll_to_anchor(ref, offset)`. The anchor is parked through model
+replacement (`_pendingPreserveIndex`/`_pendingPreserveOffset` →
+`preserveAtIndex(index, offset)`, including a window shift when the ref is
 outside the tail) and restores the same message and viewport offset; a missing
 ref falls back to the saved fraction. A read tab that was not scrolled up still
-opens at the bottom. A model
-replacement resets the old `_scrollExtent`/footer pad, `lastItemBottomPx` and
-`contentY`, then waits for two equal `contentHeight` measurements before it
-accepts the new extent and clamps `contentY`; a deferred bottom/fraction scroll
-is applied only after that settle, and an exact (materialized) range may shrink
-when the model does, so a short chat can never inherit a longer chat's scroll
-range or show blank space below the last message. Delegate height comes from
+opens at the bottom. A model replacement resets the old `_scrollExtent`/footer
+pad, `lastItemBottomPx` and `contentY`, then waits for two equal `contentHeight`
+measurements before it accepts the new extent and clamps `contentY`; a deferred
+bottom/fraction scroll is applied only after that settle, and an exact
+(materialized) range may shrink when the model does, so a short chat can never
+inherit a longer chat's scroll range or show blank space below the last
+message. Delegate height comes from
 the body
 `Text.implicitHeight` (never volatile
 `TextEdit.contentHeight`), so no hidden measurement copy is needed, and the list
@@ -5031,8 +5042,9 @@ text is kept. Returning activity (`eventFilter`) resumes
    `memstats.ui_snapshot()` to list `qml_views`/`qml_widgets`, QML item/text/
    edit/image/loader counts, model rows, ListView count/content height/
    `cacheBuffer`/`reuseItems`, avatar/media data-URI counts, per-chat history/
-   messages/status/users/MUC rows and the top widget classes, so QML/tab
-   memory can be separated from Python heap. `ChatWidget` logs
+   messages/status/users/MUC rows, cached QML snapshot tabs/rows/data-URI bytes
+   and the top widget classes, so QML/tab memory can be separated from Python
+   heap. `ChatWidget` logs
    `CHAT[suspend-before/after/deleted]`, `CHAT[resume]` and
    `CHAT[detach-*]` samples with RSS and the same counters; `QmlChatView` logs
    its create/destroy. Older messages stay in

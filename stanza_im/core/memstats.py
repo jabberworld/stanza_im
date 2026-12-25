@@ -366,7 +366,9 @@ def ui_snapshot() -> dict:
         "qml_rows": 0, "qml_avatar_data": 0, "qml_media_data": 0,
         "qml_data_uri_bytes": 0, "qml_list_count": 0,
         "qml_content_height": 0, "qml_cache_buffer": 0,
-        "qml_reuse_items": False, "chat_widgets": 0,
+        "qml_reuse_items": False, "qml_cached_tabs": 0,
+        "qml_cached_rows": 0, "qml_cached_data_uri_bytes": 0,
+        "chat_widgets": 0,
         "suspended_chats": 0, "chat_history": 0, "chat_messages": 0,
         "chat_status": 0, "chat_users": 0, "chat_muc_rows": 0,
         "chat_tabs": [], "widget_classes": {}, "sqlite_open": 0,
@@ -459,6 +461,24 @@ def ui_snapshot() -> dict:
         out["chat_muc_rows"] += muc_rows
         tabs.append((str(getattr(chat, "jid", "") or ""), suspended,
                      history, messages, status, users, muc_rows))
+        snapshot = getattr(chat, "_qml_snapshot", None)
+        snapshot_rows = (snapshot.get("rows") or []
+                         if isinstance(snapshot, dict) else [])
+        if snapshot_rows:
+            out["qml_cached_tabs"] += 1
+            out["qml_cached_rows"] += sum(
+                1 for row in snapshot_rows if isinstance(row, dict))
+            for row in snapshot_rows:
+                if not isinstance(row, dict):
+                    continue
+                avatar = str(row.get("avatar") or "")
+                if avatar.startswith("data:"):
+                    out["qml_cached_data_uri_bytes"] += len(avatar)
+                media = row.get("media") or {}
+                thumb = str(media.get("thumbnailFile")
+                            or media.get("thumbnail") or "")
+                if thumb.startswith("data:"):
+                    out["qml_cached_data_uri_bytes"] += len(thumb)
     tabs.sort(key=lambda item: sum(item[2:]), reverse=True)
     out["chat_tabs"] = tabs
     return out
@@ -679,7 +699,11 @@ def report(logger, top: int = 12, deep: bool | None = None) -> None:
                  f" reuseItems={ui['qml_reuse_items']}"
                  f" avatar_data={ui['qml_avatar_data']}"
                  f" media_data={ui['qml_media_data']}"
-                 f" data_bytes={_fmt_bytes(ui['qml_data_uri_bytes'])}")
+                 f" data_bytes={_fmt_bytes(ui['qml_data_uri_bytes'])}"
+                 f" cached_tabs={ui['qml_cached_tabs']}"
+                 f" cached_rows={ui['qml_cached_rows']}"
+                 f" cached_uris="
+                 f"{_fmt_bytes(ui['qml_cached_data_uri_bytes'])}")
     lines.append(f"    chats: history={ui['chat_history']}"
                  f" messages={ui['chat_messages']}"
                  f" status={ui['chat_status']} users={ui['chat_users']}"

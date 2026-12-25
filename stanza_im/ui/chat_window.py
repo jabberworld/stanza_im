@@ -855,6 +855,9 @@ class ChatWindow(QtWidgets.QMainWindow):
         """Push a ready thumbnail into every open chat view."""
         for widget in self._tabs.values():
             try:
+                if (getattr(widget, "_qml_snapshot", None) is not None
+                        and widget.contains_media_url(url)):
+                    widget._qml_snapshot_rev += 1
                 widget._view.set_media_thumbnail(url, data_uri)
             except Exception:
                 pass

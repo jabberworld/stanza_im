@@ -641,6 +641,8 @@ class ChatWidget(QtWidgets.QWidget):
         self._suspended_fraction = 1.0
         self._suspended_ref = ""
         self._suspended_offset = 0.0
+        self._qml_snapshot: dict | None = None
+        self._qml_snapshot_rev = 0
         # True only after the *user* scrolled up; a transient "not at the
         # bottom" while the page loads must not block the history tail refresh.
         self._user_scrolled_up = False
@@ -853,6 +855,17 @@ class ChatWidget(QtWidgets.QWidget):
             self._suspended_ref = ""
             self._suspended_offset = 0.0
         self._disconnect_view_signals()
+        if unparent:
+            self._qml_snapshot = None
+        elif self._shared_qml is view:
+            try:
+                snap = view.export_render_snapshot()
+                if snap is not None:
+                    snap["signature"] = self._qml_snapshot_signature(
+                        getattr(view, "_source_values", []) or [])
+                    self._qml_snapshot = snap
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                self._qml_snapshot = None
         try:
             view.set_typing_indicator("")
         except (AttributeError, RuntimeError, TypeError):
@@ -3141,6 +3154,16 @@ class ChatWidget(QtWidgets.QWidget):
                 self.jid, len(entries),
                 entries[0].get("timestamp", "") if entries else "",
                 entries[-1].get("timestamp", "") if entries else "")
+        cached_qml = None
+        if bulk_qml and self._qml_snapshot is not None:
+            snapshot = self._qml_snapshot
+            self._qml_snapshot = None
+            try:
+                if (snapshot.get("signature")
+                        == self._qml_snapshot_signature(entries)):
+                    cached_qml = snapshot
+            except (AttributeError, TypeError, ValueError):
+                cached_qml = None
         # The separator is placed by _render_entry, so let the pass above emit
         # it again from scratch (theme change, font change, restore).
         self._unread_marker_shown = False
@@ -3158,13 +3181,26 @@ class ChatWidget(QtWidgets.QWidget):
                 if self._take_unread_marker(entry):
                     marker_index = index
             replace_start = time.monotonic()
+            used_snapshot = False
+            restore_snapshot = getattr(
+                self._view, "restore_render_snapshot", None)
+            if cached_qml is not None and callable(restore_snapshot):
+                try:
+                    used_snapshot = bool(restore_snapshot(
+                        cached_qml, entries,
+                        lambda entry: self._entry_view_kwargs(entry, False),
+                        marker_index=marker_index))
+                except (AttributeError, RuntimeError, TypeError, ValueError):
+                    logger.debug("RENDER[cache] restore failed jid=%s",
+                                 self.jid, exc_info=True)
+                    used_snapshot = False
             replace_entries = getattr(self._view, "replace_entries", None)
-            if callable(replace_entries):
+            if not used_snapshot and callable(replace_entries):
                 replace_entries(
                     entries,
                     lambda entry: self._entry_view_kwargs(entry, False),
                     marker_index=marker_index)
-            else:
+            elif not used_snapshot:
                 for index, entry in enumerate(entries):
                     bulk_messages.append(self._entry_view_kwargs(
                         entry, index == marker_index))
@@ -3172,10 +3208,10 @@ class ChatWidget(QtWidgets.QWidget):
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug(
                     "RENDER[replace] id=%d reason=%s jid=%s source=%d "
-                    "window=%d lazy=%s elapsed_ms=%.1f",
+                    "window=%d lazy=%s cached=%s elapsed_ms=%.1f",
                     render_id, reason, self.jid, len(entries),
                     int(getattr(self._view, "_window_rows", 0) or 0),
-                    callable(replace_entries),
+                    callable(replace_entries), used_snapshot,
                     (time.monotonic() - replace_start) * 1000.0)
             # QML does not use the WebEngine prepared-HTML cache.
             self._render_cache_refs = []
@@ -3349,6 +3385,61 @@ class ChatWidget(QtWidgets.QWidget):
             getattr(theme, "_chat_bg_color", None),
             getattr(theme, "_chat_text_color", None),
             getattr(theme, "_highlight_color", None),
+        )
+        return hashlib.sha1(repr(payload).encode("utf-8")).hexdigest()
+
+    def _qml_snapshot_signature(self, entries: list[dict]) -> str:
+        """Hash everything that can change a prepared QML row window."""
+        users = tuple(
+            (
+                str(user.get("nick") or ""),
+                str(user.get("avatar_path") or ""),
+                str(user.get("avatar_jid") or ""),
+                str(user.get("real_jid") or ""),
+                tuple(
+                    (
+                        str(hat.get("uri") or ""),
+                        str(hat.get("title") or ""),
+                        hat.get("hue"),
+                    )
+                    for hat in (user.get("hats") or [])
+                    if isinstance(hat, dict)
+                ),
+            )
+            for user in self._users
+        )
+        entries_payload = tuple(
+            (
+                self._render_ref(entry),
+                bool(entry.get("delivered")),
+                tuple(str(item) for item in (entry.get("read_by") or [])),
+                bool(entry.get("_read_seen")),
+                str(entry.get("_read_chat") or ""),
+            )
+            for entry in entries
+        )
+        payload = (
+            self._render_settings_hash(),
+            self._qml_snapshot_rev,
+            self.display_name,
+            self._self_nick,
+            entries_payload,
+            tuple(self._status_lines),
+            bool(self._cleared),
+            tuple(sorted(self._delivered_refs)),
+            tuple(sorted(self._read_refs)),
+            tuple(sorted((str(key), tuple(str(v) for v in viewers))
+                         for key, viewers in self._read_by_refs.items())),
+            tuple(sorted(self._quick_response_refs)),
+            tuple(sorted(self._quick_response_used_refs)),
+            tuple(sorted((str(key), str(value))
+                         for key, value in self._unread_boundary.items())),
+            bool(self._unread_marker_shown),
+            bool(self._unread_armed),
+            bool(self._unread_passed),
+            bool(self._unread_resolving),
+            bool(self._divider_dismissed),
+            users,
         )
         return hashlib.sha1(repr(payload).encode("utf-8")).hexdigest()
 
@@ -3590,6 +3681,7 @@ class ChatWidget(QtWidgets.QWidget):
     def detach(self):
         """Mark the widget as torn down: pending async history pages abort."""
         self._released = True
+        self._qml_snapshot = None
         self._log_memory("detach-before")
         if self._shared_qml is not None and self._view is self._shared_qml:
             self.detach_shared_view(unparent=True)
@@ -5315,6 +5407,8 @@ class ChatWidget(QtWidgets.QWidget):
         previous = {str(user.get("nick", "")): str(user.get("avatar_path") or "")
                     for user in self._users}
         self._users = list(users or [])
+        if refresh_avatars:
+            self._qml_snapshot_rev += 1
         if self_nick:
             self._self_nick = self_nick
         self._view.highlight_nick = self._self_nick
@@ -5353,6 +5447,8 @@ class ChatWidget(QtWidgets.QWidget):
                      if str(item.get("nick", "")) == nick), None)
         if state is None or user is None:
             return
+        if refresh_avatar:
+            self._qml_snapshot_rev += 1
         self._apply_muc_user_row(state, user, refresh_avatars=refresh_avatar)
 
     def set_self_nick(self, nick: str):
@@ -6397,6 +6493,7 @@ class ChatWidget(QtWidgets.QWidget):
         for the same occupant).
         """
         self._clear_icon_cache()
+        self._qml_snapshot_rev += 1
         changed = False
         for entry in self._history + self._messages:
             if self._same_nick(entry.get("sender", ""), sender):
@@ -6411,16 +6508,19 @@ class ChatWidget(QtWidgets.QWidget):
         """Remember our own JID (used for the outgoing message avatar)."""
         # The avatar cache is keyed by the bare JID.
         self._own_jid = str(jid or "").split("/", 1)[0]
+        self._qml_snapshot_rev += 1
         self._clear_icon_cache()
 
     def set_own_avatar(self, uri: str) -> None:
         """Set the pre-resolved data-URI of our own avatar (outgoing)."""
         self._own_avatar = str(uri or "")
+        self._qml_snapshot_rev += 1
         self._clear_icon_cache()
 
     def set_peer_avatar(self, uri: str) -> None:
         """Set the peer avatar of a 1:1/private chat (data-URI or path)."""
         self._peer_avatar = str(uri or "")
+        self._qml_snapshot_rev += 1
         self._clear_icon_cache()
 
     def refresh_avatars(self):
@@ -6433,6 +6533,7 @@ class ChatWidget(QtWidgets.QWidget):
         the reload fails).
         """
         self._clear_icon_cache()
+        self._qml_snapshot_rev += 1
         seen: set[tuple[str, str]] = set()
         for entry in self._history + self._messages:
             sender = entry.get("sender", "")

@@ -125,6 +125,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._notes_enabled = False
         self._visible_refs: list[str] = []
         self._chat_key = ""
+        self._snapshot_restores = 0
         self._pending_anchor_ref = ""
         self._pending_anchor_ts = ""
         self._anchor_watchdog_token = 0
@@ -394,7 +395,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def set_chat_key(self, jid: str) -> None:
         """Record the tab currently bound to this shared QML scene."""
-        self._chat_key = str(jid or "")
+        key = str(jid or "")
+        if key == self._chat_key:
+            return
+        self._chat_key = key
         self._set_property("chatKey", self._chat_key)
 
     def stop_inline_audio(self, owner: str = "") -> None:
@@ -1089,7 +1093,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 (index for index, row in enumerate(rows)
                  if str(row.get("ref") or "") == anchor_ref), -1)
         self._call("beginModelReplace")
-        self._model.replace_rows(rows)
+        self._model.replace_rows(rows, force_reset=True)
         if anchor_index >= 0:
             self._call("finishModelReplacePreserve", anchor_index,
                        float(anchor_offset or 0.0))
@@ -1363,6 +1367,86 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         window slide or jump needs them.
         """
         self._replace_source(entries, builder, True, marker_index)
+
+    def export_render_snapshot(self) -> dict | None:
+        """Hand the prepared source window to a tab for a later return."""
+        if self._shutting_down:
+            return None
+        return {
+            "rows": self._source_rows,
+            "lazy": self._source_lazy,
+            "marker_index": self._source_marker_index,
+            "window_start": self._window_start,
+            "window_end": self._window_end,
+        }
+
+    def restore_render_snapshot(self, snapshot: dict, entries: list[dict],
+                                builder, marker_index: int | None = None) -> bool:
+        """Restore a tab's cached source rows without rebuilding them."""
+        if self._shutting_down or not isinstance(snapshot, dict):
+            return False
+        rows = snapshot.get("rows")
+        lazy = snapshot.get("lazy")
+        if not isinstance(rows, list) or not isinstance(lazy, list):
+            return False
+        values = list(entries or [])
+        if len(rows) != len(values) or len(lazy) != len(values):
+            return False
+        if marker_index is not None and not (
+                0 <= int(marker_index) < len(values)):
+            marker_index = None
+        cached_marker = snapshot.get("marker_index")
+        cached_marker = (int(cached_marker) if cached_marker is not None
+                         else None)
+        if cached_marker != marker_index:
+            return False
+        total = len(values)
+        if not total:
+            start = end = 0
+            window: list[dict] = []
+        else:
+            start = int(snapshot.get("window_start") or 0)
+            end = int(snapshot.get("window_end") or 0)
+            start = max(0, min(start, total))
+            end = max(start, min(end, total))
+            if self._window_rows > 0 and end - start > self._window_rows:
+                end = start + self._window_rows
+            if end <= start:
+                start = (max(0, total - self._window_rows)
+                         if self._window_rows > 0 else 0)
+                end = total
+            window = rows[start:end]
+            if any(not isinstance(row, dict) for row in window):
+                return False
+        fallback_marker = False
+        if start > 0 and window:
+            fallback_marker = bool(
+                marker_index is not None and marker_index < start)
+        if fallback_marker:
+            window = list(window)
+            first = dict(window[0])
+            first["unreadMarker"] = True
+            window[0] = first
+        elif marker_index is not None and start <= marker_index < end:
+            offset = marker_index - start
+            if not window[offset].get("unreadMarker"):
+                window = list(window)
+                row = dict(window[offset])
+                row["unreadMarker"] = True
+                window[offset] = row
+        self._call("beginModelReplace")
+        self._call("clearSelection")
+        self._source_values = values
+        self._source_lazy = lazy
+        self._source_rows = rows
+        self._source_builder = builder
+        self._source_marker_index = (
+            int(marker_index) if marker_index is not None else None)
+        self._window_start, self._window_end = start, end
+        self._model.replace_rows(window)
+        self._call("finishModelReplace")
+        self._snapshot_restores += 1
+        return True
 
     def prepare_replace(self) -> None:
         """Reset viewport bookkeeping before one bulk model replace.
@@ -2258,7 +2342,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self.highlight_message(message_id)
 
     def set_notes_enabled(self, enabled: bool) -> None:
-        self._notes_enabled = bool(enabled)
+        enabled = bool(enabled)
+        if enabled == self._notes_enabled:
+            return
+        self._notes_enabled = enabled
         self._apply_view_options()
 
     def set_moderation_enabled(self, enabled: bool) -> None:
@@ -2276,7 +2363,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 self._model.update_ref(ref, {"moderatable": eligible})
 
     def set_avatar_radius(self, pct: int) -> None:
-        self._avatar_radius = int(pct or 0)
+        radius = max(0, min(100, int(pct or 0)))
+        if radius == self._avatar_radius:
+            return
+        self._avatar_radius = radius
         self._apply_view_options()
 
     def set_theme(self, theme: ChatThemeFactory | None) -> None:
@@ -2285,10 +2375,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             return
         self._theme = theme
         self._apply_theme()
-        self._apply_view_options()
 
     def set_chat_zoom(self, factor: float) -> None:
-        self._zoom = max(0.5, min(3.0, float(factor or 1.0)))
+        zoom = max(0.5, min(3.0, float(factor or 1.0)))
+        if zoom == self._zoom:
+            return
+        self._zoom = zoom
         self._apply_theme()
 
     def set_chat_bg_color(self, *args, **kwargs) -> None:
