@@ -1619,6 +1619,15 @@ second count change/layout. A window slide clears any active QML selection, so
 stale row indexes cannot publish a huge selection. This bounds delegate memory
 without an estimated-height virtual list, so reactions and other row-height
 changes keep working naturally (all rows in the window remain materialized).
+Tab switches do not rebuild every loaded row: `QmlChatView.replace_entries`
+(used by `ChatWidget._render_all` for QML) keeps raw entries plus a builder and
+materializes only rows entering the active window (`_materialize_row`), with
+`prepare_replace()` resetting viewport bookkeeping before the single model
+replace instead of clearing the model twice. Avatar resolution is memoized per
+render in `ChatWidget._icon_uri_cache` (keyed by direction/sender JID/nick,
+cleared on render, avatar/radius/visibility changes), so repeated MUC messages
+do not rescan participants or rebuild data URIs; DEBUG `RENDER[replace]` logs
+source/window/lazy row counts and replace time.
 QML image previews use an aspect-sized box (`previewWidth`/`previewHeight` in
 the media dict): SIMS dimensions or the cached thumbnail header (read without
 decoding) are scaled to `appearance.media_preview_size`, with a compact 3:2

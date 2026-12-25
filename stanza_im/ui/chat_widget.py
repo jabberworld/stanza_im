@@ -585,6 +585,9 @@ class ChatWidget(QtWidgets.QWidget):
         self._render_cache_refs: list[str] = []
         self._render_cache_settings = ""
         self._render_seq = 0
+        # Per-render memo of resolved sender avatars (data-URI construction and
+        # MUC participant lookup are otherwise repeated for every message).
+        self._icon_uri_cache: dict[tuple, str] = {}
         self._status_lines: list[tuple[str, str]] = []
         self._messages: list[dict] = []
         # Session-only delivery/read marks.  They must survive a re-render
@@ -2873,6 +2876,20 @@ class ChatWidget(QtWidgets.QWidget):
         """Return a PNG data-URI for the sender avatar (rounded as configured)."""
         if not self._show_avatars:
             return ""
+        key = (direction, sender_jid, sender)
+        cache = self.__dict__.setdefault("_icon_uri_cache", {})
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+        result = self._resolve_user_icon(direction, sender_jid, sender)
+        cache[key] = result
+        return result
+
+    def _clear_icon_cache(self) -> None:
+        self.__dict__.setdefault("_icon_uri_cache", {}).clear()
+
+    def _resolve_user_icon(self, direction: str, sender_jid: str = "",
+                           sender: str = "") -> str:
         if direction == "outgoing":
             if self._own_avatar:
                 return self._rounded_avatar_uri(self._own_avatar)
@@ -2898,7 +2915,7 @@ class ChatWidget(QtWidgets.QWidget):
                 if not sender_jid:
                     sender_jid = (participant.get("avatar_jid", "")
                                   or participant.get("real_jid", ""))
-                    if sender_jid:
+                    if sender_jid and logger.isEnabledFor(logging.DEBUG):
                         logger.debug(
                             "Resolved historical avatar: room=%s nick=%s jid=%s",
                             self.jid, sender, sender_jid)
@@ -3024,6 +3041,7 @@ class ChatWidget(QtWidgets.QWidget):
         render_id = int(self.__dict__.get("_render_seq", 0)) + 1
         self.__dict__["_render_seq"] = render_id
         render_start = time.monotonic()
+        self._clear_icon_cache()
         if logger.isEnabledFor(logging.DEBUG):
             stack = traceback.extract_stack(limit=6)[:-1]
             chain = " <- ".join(
@@ -3072,7 +3090,11 @@ class ChatWidget(QtWidgets.QWidget):
                 "RENDER[state] id=%d reason=%s keep=%.4f preserve=%r "
                 "visible=%r", render_id, reason, float(keep or 0.0),
                 self._preserve_fraction, self._view.visible_refs()[:2])
-        self._view.clear()
+        prepare_replace = getattr(self._view, "prepare_replace", None)
+        if bulk_qml and callable(prepare_replace):
+            prepare_replace()
+        else:
+            self._view.clear()
         self._divider_visible = False
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug("RENDER[clear] id=%d elapsed_ms=%.1f",
@@ -3110,8 +3132,9 @@ class ChatWidget(QtWidgets.QWidget):
             else:
                 self._view.add_status(text, timestamp)
         entries = self._ordered_entries()
-        for entry in entries:
-            self._media_with_fallbacks(entry)
+        if not bulk_qml:
+            for entry in entries:
+                self._media_with_fallbacks(entry)
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(
                 "ORDER[window] jid=%s rows=%d first=%s last=%s",
@@ -3127,14 +3150,35 @@ class ChatWidget(QtWidgets.QWidget):
         current_settings = self._render_settings_hash()
         self._prepared_html = []
         if bulk_messages is not None:
-            # QML has no prepared HTML cache.  Build the complete window once
-            # and replace the model in one reset instead of appending every
-            # row (a tab switch otherwise repeated the row-update cost).
-            for entry in entries:
-                bulk_messages.append(self._entry_view_kwargs(
-                    entry, self._take_unread_marker(entry)))
-            self._view.replace_messages(bulk_messages)
-            self._render_cache_refs = [self._render_ref(e) for e in entries]
+            # QML: mark the unread state in source order, then let the shared
+            # scene materialize only rows entering its active window.  Old
+            # loaded rows stay untouched until a scroll/jump needs them.
+            marker_index = None
+            for index, entry in enumerate(entries):
+                if self._take_unread_marker(entry):
+                    marker_index = index
+            replace_start = time.monotonic()
+            replace_entries = getattr(self._view, "replace_entries", None)
+            if callable(replace_entries):
+                replace_entries(
+                    entries,
+                    lambda entry: self._entry_view_kwargs(entry, False),
+                    marker_index=marker_index)
+            else:
+                for index, entry in enumerate(entries):
+                    bulk_messages.append(self._entry_view_kwargs(
+                        entry, index == marker_index))
+                self._view.replace_messages(bulk_messages)
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "RENDER[replace] id=%d reason=%s jid=%s source=%d "
+                    "window=%d lazy=%s elapsed_ms=%.1f",
+                    render_id, reason, self.jid, len(entries),
+                    int(getattr(self._view, "_window_rows", 0) or 0),
+                    callable(replace_entries),
+                    (time.monotonic() - replace_start) * 1000.0)
+            # QML does not use the WebEngine prepared-HTML cache.
+            self._render_cache_refs = []
             self._render_cache_fragments = []
             self._render_cache_settings = current_settings
             self._set_rendered(entries)
@@ -5967,6 +6011,7 @@ class ChatWidget(QtWidgets.QWidget):
         if show == self._show_avatars:
             return
         self._show_avatars = show
+        self._clear_icon_cache()
 
     def set_participant_font(self, family: str = "", size: int = 0):
         """Set the MUC participant sidebar font (empty = system default)."""
@@ -6158,6 +6203,7 @@ class ChatWidget(QtWidgets.QWidget):
         if radius == self._avatar_radius:
             return
         self._avatar_radius = radius
+        self._clear_icon_cache()
         try:
             self._view.set_avatar_radius(radius)
         except AttributeError:
@@ -6350,6 +6396,7 @@ class ChatWidget(QtWidgets.QWidget):
         change at all; *force* repaints the messages anyway (a new vCard photo
         for the same occupant).
         """
+        self._clear_icon_cache()
         changed = False
         for entry in self._history + self._messages:
             if self._same_nick(entry.get("sender", ""), sender):
@@ -6364,14 +6411,17 @@ class ChatWidget(QtWidgets.QWidget):
         """Remember our own JID (used for the outgoing message avatar)."""
         # The avatar cache is keyed by the bare JID.
         self._own_jid = str(jid or "").split("/", 1)[0]
+        self._clear_icon_cache()
 
     def set_own_avatar(self, uri: str) -> None:
         """Set the pre-resolved data-URI of our own avatar (outgoing)."""
         self._own_avatar = str(uri or "")
+        self._clear_icon_cache()
 
     def set_peer_avatar(self, uri: str) -> None:
         """Set the peer avatar of a 1:1/private chat (data-URI or path)."""
         self._peer_avatar = str(uri or "")
+        self._clear_icon_cache()
 
     def refresh_avatars(self):
         """Update avatar images in place after an avatar cached.
@@ -6382,6 +6432,7 @@ class ChatWidget(QtWidgets.QWidget):
         reloading the whole chat document (which would wedge live rendering if
         the reload fails).
         """
+        self._clear_icon_cache()
         seen: set[tuple[str, str]] = set()
         for entry in self._history + self._messages:
             sender = entry.get("sender", "")

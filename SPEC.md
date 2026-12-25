@@ -1655,6 +1655,22 @@ original tab), the hook for a future speaker badge in `_apply_tab_icon` (not
 drawn yet).  QtMultimedia remains lazily imported (never from `ChatView.qml`
 or `InlineMedia.qml`).
 
+### 10.1.2 QML Lazy Window Materialization
+
+A QML tab switch keeps the raw entries/payloads in `QmlChatView` and converts
+rows with `_row()` only when they enter the active render window:
+`replace_entries(entries, builder, marker_index)` stores raw entries plus a
+builder, `_materialize_row()` caches each converted row, and window slides/jumps
+materialize only newly exposed rows. `ChatWidget._render_all()` passes a lazy
+builder, precomputes the unread-marker index, and calls `prepare_replace()`
+rather than `view.clear()` so the shared model is reset once. Source-row
+updates/receipts/media/avatars still reach the source; unmaterialized rows are
+converted when needed. Sender avatar resolution is memoized per render in
+`ChatWidget._icon_uri_cache` (direction, sender JID, sender nick), invalidated
+on full renders and avatar/radius/visibility changes, avoiding repeated MUC
+participant scans and data-URI construction. DEBUG `RENDER[replace]` reports
+source rows, window size, lazy mode and replace time.
+
 ### 10.2 QTextBrowser Fallback
 
 When QWebEngine is not available, falls back to `QTextBrowser` with plain HTML

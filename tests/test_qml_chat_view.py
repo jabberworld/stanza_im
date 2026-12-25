@@ -3666,6 +3666,109 @@ audio_window.close_all()
 audio_window.close()
 app.processEvents()
 
+# 21. Lazy row materialization keeps tab switches bounded by the window ------
+lazy_view = QmlChatView(ChatThemeFactory())
+lazy_view.resize(420, 300)
+lazy_view.set_window_rows(20)
+lazy_view.show()
+lazy_entries = [{
+    "ref": "lazy-%03d" % index,
+    "body": "lazy body %03d" % index,
+    "raw_timestamp": "2026-12-24T12:%02d:%02dZ" % (index // 60, index % 60),
+    "sender": "Alice",
+} for index in range(240)]
+lazy_built = []
+
+
+def _lazy_builder(entry):
+    lazy_built.append(entry["ref"])
+    return {
+        "sender": entry["sender"], "body": entry["body"],
+        "timestamp": entry["raw_timestamp"], "direction": "incoming",
+        "message_id": entry["ref"], "raw_timestamp": entry["raw_timestamp"],
+    }
+
+
+lazy_view.replace_entries(lazy_entries, _lazy_builder, marker_index=235)
+for _ in range(5):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("a lazy QML replace materializes only its active window",
+      len(lazy_view._source_rows) == 240
+      and sum(row is not None for row in lazy_view._source_rows) == 20
+      and lazy_built == ["lazy-%03d" % index for index in range(220, 240)]
+      and lazy_view._model.rowCount() == 20)
+_lazy_rows = lazy_view._model.rows()
+check("the lazy window still carries the unread separator",
+      any(row.get("ref") == "lazy-235" and row.get("unreadMarker")
+          for row in _lazy_rows))
+_lazy_before = lazy_view._model.rowCount()
+lazy_view.prepare_replace()
+check("prepare_replace keeps the current model until the single replace",
+      lazy_view._model.rowCount() == _lazy_before)
+lazy_view._slide_window(-1)
+check("sliding a lazy window materializes only newly exposed rows",
+      sum(row is not None for row in lazy_view._source_rows) == 40
+      and lazy_built[20:] == ["lazy-%03d" % index
+                              for index in range(170, 190)])
+lazy_view.shutdown()
+lazy_view.deleteLater()
+app.processEvents()
+
+lazy_window = ChatWindow(ChatThemeFactory())
+lazy_window.set_chat_options({"renderer": "qml"})
+lazy_chat = lazy_window.open_chat("lazy-chat@example.com", "Lazy Chat")
+lazy_rows = [{
+    "sender": "Alice", "body": "lazy chat row %03d" % index,
+    "timestamp": "2026-12-24T12:%02d:%02dZ" % (index // 60, index % 60),
+    "direction": "incoming", "sender_jid": "alice@example.com",
+    "message_id": "lazy-chat-%03d" % index,
+} for index in range(300)]
+_lazy_calls = []
+_lazy_orig = lazy_chat._entry_view_kwargs
+
+
+def _lazy_kwargs_spy(entry, unread_marker=False):
+    _lazy_calls.append(entry.get("message_id"))
+    return _lazy_orig(entry, unread_marker)
+
+
+lazy_chat._entry_view_kwargs = _lazy_kwargs_spy
+lazy_chat.set_history(lazy_rows, 300, True)
+for _ in range(5):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_lazy_view = lazy_window._qml_host
+check("a long tab switch builds only the visible QML tail",
+      len(_lazy_calls) <= 100
+      and "lazy-chat-299" in _lazy_calls
+      and "lazy-chat-000" not in _lazy_calls
+      and len(_lazy_view._source_values) == 300
+      and sum(row is not None for row in _lazy_view._source_rows) == 100
+      and _lazy_view._model.rowCount() == 100)
+_resolved_icons = []
+_lazy_resolve_orig = lazy_chat._resolve_user_icon
+
+
+def _lazy_resolve_spy(*args):
+    _resolved_icons.append(args)
+    return _lazy_resolve_orig(*args)
+
+
+lazy_chat._resolve_user_icon = _lazy_resolve_spy
+lazy_chat._clear_icon_cache()
+for _ in range(3):
+    lazy_chat._user_icon("incoming", "alice@example.com", "Alice")
+check("sender avatars are memoized per render",
+      len(_resolved_icons) == 1)
+lazy_chat._clear_icon_cache()
+lazy_chat._user_icon("incoming", "alice@example.com", "Alice")
+check("avatar memo is cleared with avatar state",
+      len(_resolved_icons) == 2)
+lazy_window.close_all()
+lazy_window.close()
+app.processEvents()
+
 print()
 if FAILURES:
     print("FAILURES:", FAILURES)

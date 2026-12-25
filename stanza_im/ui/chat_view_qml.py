@@ -150,7 +150,15 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         # Sliding render window over the complete Python-side window. 0 keeps
         # every row materialized (direct QmlChatView tests and tiny chats).
         self._window_rows = 0
-        self._source_rows: list[dict] = []
+        # The source list is never truncated, but only rows touching the
+        # active QML window are converted by ``_row()`` (which builds HTML,
+        # media info and avatars).  ``_source_rows`` is a parallel cache of
+        # materialized rows; ``None`` marks an entry that is still raw.
+        self._source_rows: list[dict | None] = []
+        self._source_values: list[dict] = []
+        self._source_lazy: list[bool] = []
+        self._source_builder = None
+        self._source_marker_index: int | None = None
         self._window_start = 0
         self._window_end = 0
         self._sliding_window = False
@@ -986,12 +994,48 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             "ref", "replyAbleId", "messageId", "stanzaId",
             "origin_id", "message_id", "stanza_id", "archive_id"))
 
+    @staticmethod
+    def _raw_matches_ref(raw: dict, ref: str) -> bool:
+        if not isinstance(raw, dict):
+            return False
+        return any(str(raw.get(key) or "") == ref for key in (
+            "ref", "replyAbleId", "reply_able_id", "messageId",
+            "message_id", "stanzaId", "stanza_id", "origin_id",
+            "archive_id"))
+
+    def _materialize_row(self, index: int) -> dict:
+        """Build (and cache) one QML row only when it enters a window."""
+        if index < 0 or index >= len(self._source_rows):
+            return {}
+        row = self._source_rows[index]
+        if row is not None:
+            return row
+        raw = self._source_values[index]
+        values = raw
+        if (self._source_builder is not None
+                and self._source_lazy[index]):
+            values = self._source_builder(raw)
+        row = self._row(values)
+        if self._source_marker_index == index:
+            row["unreadMarker"] = True
+        self._source_rows[index] = row
+        return row
+
+    def _materialize_rows(self, start: int, end: int) -> list[dict]:
+        total = len(self._source_rows)
+        start = max(0, min(int(start), total))
+        end = max(start, min(int(end), total))
+        return [self._materialize_row(index) for index in range(start, end)]
+
     def _source_ref_index(self, ref: str) -> int:
         ref = str(ref or "")
         if not ref:
             return -1
         for index, row in enumerate(self._source_rows):
-            if self._row_matches_ref(row, ref):
+            if row is not None:
+                if self._row_matches_ref(row, ref):
+                    return index
+            elif self._raw_matches_ref(self._source_values[index], ref):
                 return index
         return -1
 
@@ -999,7 +1043,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         index = self._source_ref_index(ref)
         if index < 0:
             return False
-        row = self._source_rows[index]
+        row = self._materialize_row(index)
         changed = False
         for key, value in (values or {}).items():
             if row.get(key) != value:
@@ -1016,7 +1060,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         changed = False
         target = ref
         if index >= 0:
-            row = self._source_rows[index]
+            row = self._materialize_row(index)
             target = str(row.get("ref") or ref)
             changed = self._source_update(ref, values)
         # The model can still hold a rendered row with the same stable id even
@@ -1076,17 +1120,19 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if not overlap:
             self._window_start, self._window_end = start, end
             self._replace_window_rows(
-                self._source_rows[start:end],
+                self._materialize_rows(start, end),
                 anchor_ref if preserve else "",
                 anchor_offset if preserve else 0.0)
             return True
         else:
             if start < old_start:
-                self._model.prepend(self._source_rows[start:old_start])
+                self._model.prepend(
+                    self._materialize_rows(start, old_start))
             if start > old_start:
                 self._model.remove_prefix(start - old_start)
             if end > old_end:
-                self._model.append_rows(self._source_rows[old_end:end])
+                self._model.append_rows(
+                    self._materialize_rows(old_end, end))
             if end < old_end:
                 self._model.remove_suffix(old_end - end)
         self._window_start, self._window_end = start, end
@@ -1139,11 +1185,15 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def add_message(self, **kwargs) -> str:
         row = self._row(kwargs)
         if self._window_rows <= 0:
+            self._source_values.append(kwargs)
+            self._source_lazy.append(False)
             self._source_rows.append(row)
             self._window_end = len(self._source_rows)
             self._model.append(row)
             return ""
         at_tail = self._window_end >= len(self._source_rows)
+        self._source_values.append(kwargs)
+        self._source_lazy.append(False)
         self._source_rows.append(row)
         if at_tail:
             self._model.append(row)
@@ -1161,14 +1211,19 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def prepend_messages(self, messages: list[dict],
                          keep_position: bool = True) -> None:
-        rows = [self._row(entry) for entry in (messages or [])]
+        raw_rows = list(messages or [])
+        rows = [self._row(entry) for entry in raw_rows]
         if not rows:
             return
         self._call("clearSelection")
         anchor = self._first_window_ref() if keep_position else ""
         old_start, old_end = self._window_start, self._window_end
+        self._source_values[0:0] = raw_rows
+        self._source_lazy[0:0] = [False] * len(raw_rows)
         self._source_rows[0:0] = rows
         n = len(rows)
+        if self._source_marker_index is not None:
+            self._source_marker_index += n
         if self._window_rows <= 0:
             first = 0
             anchor_ref = ""
@@ -1231,7 +1286,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             # the model-replace settle path instead of leaving a stale range.
             self._window_start, self._window_end = start, end
             self._replace_window_rows(
-                self._source_rows[start:end],
+                self._materialize_rows(start, end),
                 anchor if keep_position else "")
 
     def add_status(self, text: str, timestamp: str = "") -> None:
@@ -1242,30 +1297,74 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self.add_message(body=text, bodyHtml=text, time=stamp,
                          kind="status")
 
-    def replace_messages(self, messages: list[dict]) -> None:
-        """Replace the source window and render its tail in one reset."""
+    def _replace_source(self, values: list[dict], builder,
+                        lazy: bool,
+                        marker_index: int | None = None) -> None:
         self._call("beginModelReplace")
         self._call("clearSelection")
-        self._source_rows = [self._row(values)
-                             for values in (messages or [])]
-        total = len(self._source_rows)
+        values = list(values or [])
+        self._source_values = values
+        self._source_lazy = [bool(lazy)] * len(values)
+        self._source_rows = [None] * len(values)
+        self._source_builder = builder if lazy else None
+        if (marker_index is not None and 0 <= int(marker_index) < len(values)):
+            self._source_marker_index = int(marker_index)
+        else:
+            self._source_marker_index = None
+        total = len(values)
         if self._window_rows > 0 and total > self._window_rows:
             start = total - self._window_rows
         else:
             start = 0
         end = total
-        window = self._source_rows[start:end]
-        if (start > 0 and window
-                and any(row.get("unreadMarker")
-                        for row in self._source_rows[:start])):
+        window = self._materialize_rows(start, end)
+        fallback_marker = False
+        if start > 0 and window:
+            if lazy:
+                fallback_marker = bool(
+                    self._source_marker_index is not None
+                    and self._source_marker_index < start)
+            else:
+                fallback_marker = any(
+                    bool(raw.get("unreadMarker",
+                                 raw.get("unread_marker")))
+                    for raw in values[:start] if isinstance(raw, dict))
+        if fallback_marker:
             # The unread separator fell outside the rendered tail.  Keep the
             # block visible by marking the first rendered row instead of
             # silently dropping the separator.
-            window = [dict(row) for row in window]
-            window[0]["unreadMarker"] = True
+            window = list(window)
+            first = dict(window[0])
+            first["unreadMarker"] = True
+            window[0] = first
         self._model.replace_rows(window)
         self._window_start, self._window_end = start, end
         self._call("finishModelReplace")
+
+    def replace_messages(self, messages: list[dict]) -> None:
+        """Replace the source window and render its tail in one reset."""
+        self._replace_source(messages, None, False)
+
+    def replace_entries(self, entries: list[dict], builder,
+                        marker_index: int | None = None) -> None:
+        """Replace the source with lazy entries and materialize its window.
+
+        *builder* receives one raw entry and returns the ChatView payload that
+        ``_row()`` converts; older/offscreen entries are not converted until a
+        window slide or jump needs them.
+        """
+        self._replace_source(entries, builder, True, marker_index)
+
+    def prepare_replace(self) -> None:
+        """Reset viewport bookkeeping before one bulk model replace.
+
+        Unlike :meth:`clear` this keeps the current QML delegates alive until
+        ``replace_messages``/``replace_entries`` swaps the model once.
+        """
+        self._call("clearSelection")
+        self._visible_refs = []
+        self._last_seen_sig = ("", "", "")
+        self._last_scroll_fraction = 0.0
 
     def add_prepared(self, html_node: str) -> None:
         return
@@ -1273,6 +1372,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def clear(self) -> None:
         self._call("clearSelection")
         self._source_rows = []
+        self._source_values = []
+        self._source_lazy = []
+        self._source_builder = None
+        self._source_marker_index = None
         self._window_start = self._window_end = 0
         self._model.clear()
         self._visible_refs = []
@@ -1304,9 +1407,16 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         path = str(path or "")
         if not sender:
             return
-        for row in self._source_rows:
-            if str(row.get("sender") or "") == sender:
-                row["avatar"] = path
+        for index, row in enumerate(self._source_rows):
+            if row is not None:
+                if str(row.get("sender") or "") == sender:
+                    row["avatar"] = path
+            elif not self._source_lazy[index]:
+                raw = self._source_values[index]
+                if (isinstance(raw, dict)
+                        and str(raw.get("sender") or "") == sender):
+                    raw["avatar"] = path
+                    raw["user_icon_path"] = path
         for row in self._model.rows():
             if str(row.get("sender") or "") != sender:
                 continue
@@ -1332,8 +1442,13 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 pass
         if path:
             media = {}
-            for row in self._source_rows:
-                candidate = row.get("media") or {}
+            for index, row in enumerate(self._source_rows):
+                if row is not None:
+                    candidate = row.get("media") or {}
+                else:
+                    raw = self._source_values[index]
+                    candidate = (raw.get("media") or {}
+                                 if isinstance(raw, dict) else {})
                 if str(candidate.get("url") or "") == url:
                     media = dict(candidate)
                     break
@@ -1345,11 +1460,21 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             logger.debug("QMLTHUMB url=%s uri=%s file=%s", url,
                          _image_source_debug(data_uri),
                          _image_source_debug(values.get("thumbnailFile")))
-        for row in self._source_rows:
-            media = row.get("media") or {}
-            if str(media.get("url") or "") == url:
-                media.update(values)
-                row["media"] = media
+        for index, row in enumerate(self._source_rows):
+            if row is not None:
+                media = row.get("media") or {}
+                if str(media.get("url") or "") == url:
+                    media.update(values)
+                    row["media"] = media
+            elif not self._source_lazy[index]:
+                raw = self._source_values[index]
+                if not isinstance(raw, dict):
+                    continue
+                media = raw.get("media") or {}
+                if str(media.get("url") or "") == url:
+                    media = dict(media)
+                    media.update(values)
+                    raw["media"] = media
         self._model.update_media(url, values)
 
     def mark_message_delivered(self, message_id: str) -> None:
@@ -1371,11 +1496,22 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def set_quick_responses(self, active_refs) -> None:
         refs = {str(ref) for ref in (active_refs or []) if ref}
-        for row in self._source_rows:
-            ref = str(row.get("quickResponseRef") or "")
-            active = bool(ref and ref in refs)
-            if bool(row.get("quickResponseActive")) != active:
-                row["quickResponseActive"] = active
+        for index, row in enumerate(self._source_rows):
+            if row is not None:
+                ref = str(row.get("quickResponseRef") or "")
+                active = bool(ref and ref in refs)
+                if bool(row.get("quickResponseActive")) != active:
+                    row["quickResponseActive"] = active
+            elif not self._source_lazy[index]:
+                raw = self._source_values[index]
+                if not isinstance(raw, dict):
+                    continue
+                ref = str(raw.get("quickResponseRef")
+                          or raw.get("quick_response_ref") or "")
+                active = bool(ref and ref in refs)
+                raw["quickResponseActive"] = active
+                if "quick_response_active" in raw:
+                    raw["quick_response_active"] = active
         for row in self._model.rows():
             ref = str(row.get("quickResponseRef") or "")
             active = bool(ref and ref in refs)
@@ -1524,7 +1660,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             return
         best = -1
         for index, row in enumerate(self._source_rows):
-            value = str(row.get("rawTime") or "")
+            if row is not None:
+                value = str(row.get("rawTime") or "")
+            else:
+                raw = self._source_values[index]
+                value = str(raw.get("rawTime")
+                            or raw.get("raw_timestamp")
+                            or raw.get("timestamp") or "") \
+                    if isinstance(raw, dict) else ""
             if value and value <= stamp:
                 best = index
         if best < 0:
