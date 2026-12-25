@@ -607,13 +607,22 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             # A deferred highlight/anchor callback can outlive its QQuickWidget.
             self._root = None
 
+    @staticmethod
+    def _normalize_selection_text(text: str) -> str:
+        """Normalize Qt rich-text line separators to plain ``\n``."""
+        return (str(text or "")
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+                .replace("\u2028", "\n")
+                .replace("\u2029", "\n"))
+
     def _copy_text(self, text: str) -> None:
-        value = str(text or "")
+        value = self._normalize_selection_text(text)
         if value:
             QtWidgets.QApplication.clipboard().setText(value)
 
     def _set_primary_selection(self, text: str) -> None:
-        value = str(text or "")
+        value = self._normalize_selection_text(text)
         if not value:
             return
         try:
@@ -633,7 +642,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 root, "selectionText", QtCore.Q_RETURN_ARG(QtCore.QVariant))
         except (TypeError, RuntimeError):
             return ""
-        text = str(value or "")
+        text = self._normalize_selection_text(str(value or ""))
         self._copy_text(text)
         return text
 

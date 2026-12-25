@@ -1578,6 +1578,16 @@ Rectangle {
             chatBridge.openLink(link)
     }
 
+    function normalizeSelectionText(text) {
+        // Qt Quick rich-text TextEdit.getText() separates lines with U+2028 /
+        // U+2029; normalize for normal clipboard consumers.
+        return String(text || "")
+            .replace(/\r\n/g, "\n")
+            .replace(/\r/g, "\n")
+            .replace(/\u2028/g, "\n")
+            .replace(/\u2029/g, "\n")
+    }
+
     function selectionText() {
         if (!root.selectionActive)
             return ""
@@ -1620,7 +1630,7 @@ Rectangle {
             if (parts.length)
                 blocks.push(parts.join("\n"))
         }
-        return blocks.join("\n\n")
+        return root.normalizeSelectionText(blocks.join("\n\n"))
     }
 
     function setupSegmentEditor(index, segment, editor) {

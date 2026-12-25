@@ -1533,7 +1533,11 @@ back to the model's plain text. Selected segments are applied through
 `TextEdit.select()` and offscreen rows through the model's plain-text segment
 accessor, so a selection can cross messages and still reaches the context menu,
 Forward and «В заметки»; `selectionText()` copies them in visual order
-(`sender time`, quote, body, blank line between messages). A mouse press only
+(`sender time`, quote, body, blank line between messages). Qt Quick rich-text
+`TextEdit.getText` returns U+2028/U+2029 line separators; `normalizeSelectionText`
+maps CR/CRLF and those separators to `\n`, and `QmlChatView._copy_text`/
+`_set_primary_selection` normalize defensively, so Ctrl+C, context copy and
+PRIMARY selection paste with ordinary line breaks. A mouse press only
 records the press row/segment in `list.contentItem` coordinates and updates the
 click counter — it does not clear an existing selection, enter `selectionActive`
 or create a `TextEdit`. A press without movement keeps the normal click action

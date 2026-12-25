@@ -3769,6 +3769,56 @@ lazy_window.close_all()
 lazy_window.close()
 app.processEvents()
 
+# 22. Multiline selection copy keeps normal newlines ------------------------
+multiline_view = QmlChatView(ChatThemeFactory())
+multiline_view.resize(420, 280)
+multiline_view.show()
+multiline_body = "first line\nsecond line\n\nthird line"
+multiline_view.add_message(
+    sender="Alice", body=multiline_body, timestamp="12:20",
+    direction="incoming", message_id="multi-copy-1",
+    raw_timestamp="2026-11-22T12:20:00Z")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+multiline_root = multiline_view.rootObject()
+multiline_view._call("selectSegmentRange", 0, "body", 0, 0, "body",
+                     len(multiline_body))
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+_normalized_js = _js_call(
+    multiline_root, "normalizeSelectionText",
+    "a\u2028b\u2029c\r\nd\re")
+check("QML selection text normalizes Unicode line separators",
+      _normalized_js == "a\nb\nc\nd\ne")
+_multiline_selected = _js_call(multiline_root, "selectionText")
+check("a multiline QML selection keeps normal newlines",
+      _multiline_selected == multiline_body
+      and "\u2028" not in _multiline_selected
+      and "\u2029" not in _multiline_selected)
+_clipboard = QtWidgets.QApplication.clipboard()
+_clipboard.clear()
+_copied = multiline_view.copy_selection()
+check("copying a multiline QML selection preserves its lines",
+      _copied == multiline_body
+      and _clipboard.text() == multiline_body)
+_clipboard.clear()
+multiline_view.setFocus()
+QtTest.QTest.keyClick(
+    multiline_view, QtCore.Qt.Key.Key_C,
+    QtCore.Qt.KeyboardModifier.ControlModifier)
+app.processEvents()
+check("Ctrl+C copies multiline QML text with newlines",
+      _clipboard.text() == multiline_body)
+check("PRIMARY selection normalizes line separators",
+      QmlChatView._normalize_selection_text(
+          "one\u2028two\u2029three\r\nfour")
+      == "one\ntwo\nthree\nfour")
+multiline_view.shutdown()
+multiline_view.deleteLater()
+app.processEvents()
+
 print()
 if FAILURES:
     print("FAILURES:", FAILURES)

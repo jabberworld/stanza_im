@@ -3821,7 +3821,9 @@ else:
             menu = self.createStandardContextMenu()
             pos = self.viewport().mapFromGlobal(event.globalPos())
             anchor = self.anchorAt(pos)
-            selected = self.textCursor().selectedText().replace("\u2029", "\n")
+            selected = (self.textCursor().selectedText()
+                        .replace("\u2028", "\n")
+                        .replace("\u2029", "\n"))
             content = share_payload(anchor, "", "", selected)
             to_add = []
             if content:
