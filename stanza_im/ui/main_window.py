@@ -1630,7 +1630,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if getattr(self._config.notifications, "osd_enabled", False):
             self._osd.show(self._menu_icon("voice-request.svg"),
                            tr("event_voice_osd_title"), text,
-                           on_click=lambda: self._osd_click(room))
+                           on_click=self._show_events_tab)
         self._tray.show_message(APP_NAME, text)
 
     def _on_voice_grant(self, room: str, nick: str, jid: str) -> None:
@@ -1759,11 +1759,14 @@ class MainWindow(QtWidgets.QMainWindow):
         MainWindow._update_tray_tooltip(self)
 
     def _show_events_tab(self) -> None:
-        """Switch the roster tab bar to the Events tab (used by the digest)."""
+        """Switch the roster tab bar to the Events tab.
+
+        Used by the digest and the voice-request OSD.
+        """
         index = self._tab_index("events")
         if index >= 0:
             self._roster_tabs.setCurrentIndex(index)
-        # The digest OSD can be clicked while the main window is hidden or
+        # An events OSD can be clicked while the main window is hidden or
         # minimised.  Switching a hidden tab looks like a no-op, so bring the
         # roster page (with the Events tab) to the front as well.
         if self.isMinimized():

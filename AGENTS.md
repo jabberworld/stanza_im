@@ -437,7 +437,9 @@ only to moderators/owners/admins (`_can_moderate_room`): an Events row
 (`_VoiceRequestRow`) «Пользователь … просит право голоса» with «Предоставить»
 (`client.grant_voice(room, nick, jid)` → `muc#admin` `<item role='participant'/>`,
 XEP-0045 §8.3) / «Отклонить» (marks the row only), plus an OSD and a tray
-balloon. `MainWindow._on_muc_voice_request` uses the requester's **occupant JID**
+balloon. Clicking the request OSD calls `MainWindow._show_events_tab()`, which
+brings the main window/roster page forward and selects the Events tab (the
+failed-request OSD still opens the room chat). `MainWindow._on_muc_voice_request` uses the requester's **occupant JID**
 (`room/nick`, not the bare room) as the target and derives the nick from it when
 the stanza carried none, so the row names the visitor and the grant reaches the
 right occupant. A **failed** request (`voice_request_failed`, e.g. the server rate-limit

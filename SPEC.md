@@ -2049,7 +2049,10 @@ names the requester and the grant targets the right occupant. Moderators
 see the request as an Events row (`_VoiceRequestRow`: «Пользователь … просит
 право голоса») with «Предоставить» (`client.grant_voice(room, nick, jid)` →
 `muc#admin` `<item role='participant'/>`, XEP-0045 §8.3) / «Отклонить» (marks the
-row only), plus an OSD and a tray balloon. A rejected request (the server
+row only), plus an OSD and a tray balloon; clicking that OSD selects the
+roster's Events tab via `_show_events_tab()` (raising the main window/roster
+page if needed), while the rejected-request OSD keeps opening the room chat.
+A rejected request (the server
 throttles repeats with `<error type='wait'><resource-constraint/>`) is tracked
 by the sent `id` (`JabberClient._voice_requests`) and surfaced via
 `voice_request_failed` as a tray balloon + OSD (if enabled) + chat status line.

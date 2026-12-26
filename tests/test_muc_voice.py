@@ -23,7 +23,9 @@ from PyQt6 import QtWidgets
 from stanza_im.core.client import _muc_voice_request
 from stanza_im.core.storage import Config
 from stanza_im.i18n import en, load as i18n_load, ru
-from stanza_im.ui.main_window import MainWindow, _VoiceRequestRow
+from stanza_im.ui.main_window import (
+    MainWindow, _PAGE_ROSTER, _VoiceRequestRow,
+)
 
 i18n_load("en")
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
@@ -295,6 +297,28 @@ row = w._events_list.itemWidget(w._events_list.item(w._events_list.count() - 1))
 check("a moderator gets a voice-request row",
       isinstance(row, _VoiceRequestRow) and row.jid == "guest@x"
       and row.nick == "guest")
+# Clicking the request OSD goes to the Events tab (not the room chat).
+_voice_osd = []
+_orig_osd_show = w._osd.show
+_orig_osd_click = w._osd_click
+_chat_clicks = []
+w._osd.show = lambda *a, **k: _voice_osd.append((a, k))
+w._osd_click = lambda *a, **k: _chat_clicks.append(a)
+w._config.notifications.osd_enabled = True
+w._roster_tabs.setCurrentIndex(w._tab_index("roster"))
+w._on_muc_voice_request(room, "osdguest@x", "OSDGuest")
+_voice_click = _voice_osd[-1][1].get("on_click") if _voice_osd else None
+check("the voice-request OSD carries a click callback",
+      callable(_voice_click))
+if callable(_voice_click):
+    _voice_click()
+    app.processEvents()
+check("clicking the voice-request OSD opens the Events tab",
+      w._roster_tabs.currentIndex() == w._tab_index("events")
+      and w._stack.currentIndex() == _PAGE_ROSTER
+      and not _chat_clicks)
+w._osd.show = _orig_osd_show
+w._osd_click = _orig_osd_click
 # The Events row must name a bare-room form's nickname, not the room JID.
 w._on_muc_voice_request(room, "formguest@x/phone", "ФормаГость")
 row_form = w._events_list.itemWidget(
