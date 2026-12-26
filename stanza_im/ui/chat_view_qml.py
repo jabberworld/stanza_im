@@ -1355,7 +1355,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             first = dict(window[0])
             first["unreadMarker"] = True
             window[0] = first
-        self._model.replace_rows(window)
+        self._model.replace_rows(window, force_reset=True)
         self._window_start, self._window_end = start, end
         self._call("finishModelReplace")
 
@@ -1454,7 +1454,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._source_marker_index = (
             int(marker_index) if marker_index is not None else None)
         self._window_start, self._window_end = start, end
-        self._model.replace_rows(window)
+        self._model.replace_rows(window, force_reset=True)
         self._call("finishModelReplace")
         self._snapshot_restores += 1
         return True

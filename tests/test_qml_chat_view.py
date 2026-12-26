@@ -1046,6 +1046,9 @@ check("QML polls visible refs while active",
 check("the QML footer pad is based on contentHeight minus the pad",
       "list.contentHeight - root._bottomPad" in chat_qml
       and "_padChanging" in chat_qml)
+check("QML rejects invalid last-delegate geometry before reporting bottom",
+      "var invalidGeometry = needed <= 0.5" in chat_qml
+      and "root._bottomUserRequested = false" in chat_qml)
 check("the QML materializes short histories and virtualizes long ones",
       "cacheBuffer: list.count <= root.materializeLimit" in chat_qml
       and "? root.materializeBuffer" in chat_qml
@@ -2765,30 +2768,36 @@ check("the model updates a row by ref",
 _resets_before = model.replace_resets
 model.replace_rows([{"ref": "x", "body": "x"},
                     {"ref": "y", "body": "y"},
-                    {"ref": "z", "body": "z"}])
-check("the model replaces same-sized windows without a reset",
+                    {"ref": "z", "body": "z"}], force_reset=False)
+check("an explicit in-place replacement reuses the rows",
       model.replace_incremental == 1
       and model.replace_resets == _resets_before
       and [model.row(i)["ref"] for i in range(3)] == ["x", "y", "z"])
 model.replace_rows([{"ref": "p", "body": "p"},
-                    {"ref": "q", "body": "q"}])
-check("shrinking the window updates in place and trims the tail",
+                    {"ref": "q", "body": "q"}], force_reset=False)
+check("shrinking an explicit in-place window trims the tail",
       model.rowCount() == 2
       and [model.row(i)["ref"] for i in range(2)] == ["p", "q"]
       and model.replace_incremental == 2
       and model.replace_resets == _resets_before)
 model.replace_rows([{"ref": "u", "body": "u"},
                     {"ref": "v", "body": "v"},
-                    {"ref": "w", "body": "w"}])
-check("growing the window appends without a reset",
+                    {"ref": "w", "body": "w"}], force_reset=False)
+check("growing an explicit in-place window appends rows",
       model.rowCount() == 3
       and [model.row(i)["ref"] for i in range(3)] == ["u", "v", "w"]
       and model.replace_incremental == 3
       and model.replace_resets == _resets_before)
+model.replace_rows([{"ref": "default-reset", "body": "reset"}])
+check("a normal full replacement resets the model by default",
+      model.rowCount() == 1
+      and model.row(0)["ref"] == "default-reset"
+      and model.replace_resets == _resets_before + 1
+      and model.replace_incremental == 3)
 model.replace_rows([{"ref": "reset", "body": "reset"}], force_reset=True)
-check("a forced replacement still performs a full reset",
+check("a forced replacement performs a full reset",
       model.rowCount() == 1 and model.row(0)["ref"] == "reset"
-      and model.replace_resets == _resets_before + 1)
+      and model.replace_resets == _resets_before + 2)
 _ref_view = QmlChatView(ChatThemeFactory())
 _ref_row = _ref_view._row(
     {"sender": "JabRSS", "body": "next", "stanza_id": "sid-only",
@@ -3817,11 +3826,11 @@ cache_a_rows = [{
     "direction": "incoming", "message_id": "cache-a-%d" % i,
 } for i in range(30)]
 cache_b_rows = [{
-    "body": "cache b %d" % i, "sender": "Bob",
+    "body": "cache b %d " % i + "long text " * (i % 4), "sender": "Bob",
     "sender_jid": "bob@example.com",
     "timestamp": "2026-01-03T11:%02d:00Z" % (i % 60),
     "direction": "incoming", "message_id": "cache-b-%d" % i,
-} for i in range(31)]
+} for i in range(80)]
 cache_a.set_history(cache_a_rows, 50, True)
 cache_b.set_history(cache_b_rows, 50, True)
 cache_tabs._focus_tab("cache-a@example.com")
@@ -3842,10 +3851,16 @@ cache_a._entry_view_kwargs = _cache_spy
 cache_tabs._focus_tab("cache-a@example.com")
 # Re-focusing the active tab is a no-op.
 _cache_first = len(_cache_calls)
+_cache_b_resets = cache_host._model.replace_resets
+_cache_b_incremental = cache_host._model.replace_incremental
 cache_tabs._focus_tab("cache-b@example.com")
-for _ in range(6):
+for _ in range(8):
     app.processEvents()
     QtTest.QTest.qWait(20)
+check("switching to a larger uncached chat resets the model and layout",
+      cache_host._model.replace_resets == _cache_b_resets + 1
+      and cache_host._model.replace_incremental == _cache_b_incremental
+      and bool(cache_host.rootObject().property("lastItemReady")))
 check("leaving a QML tab stores its prepared source",
       isinstance(cache_a._qml_snapshot, dict)
       and cache_a._qml_snapshot.get("rows")
@@ -3855,16 +3870,34 @@ check("the UI snapshot accounts for cached QML rows",
       _cache_mem["qml_cached_tabs"] >= 1
       and _cache_mem["qml_cached_rows"] >= 30)
 _cache_restores = cache_host._snapshot_restores
+_cache_resets = cache_host._model.replace_resets
+_cache_incremental = cache_host._model.replace_incremental
 cache_tabs._focus_tab("cache-a@example.com")
-for _ in range(6):
+for _ in range(10):
     app.processEvents()
     QtTest.QTest.qWait(20)
+_cache_root = cache_host.rootObject()
+_cache_list = _find_class(_cache_root, "QQuickListView")
+_cache_bottom = float(_cache_root.property("lastItemBottomPx"))
+_cache_height = float(_cache_list.property("contentHeight"))
+_cache_y = float(_cache_list.property("contentY"))
 check("returning to a cached QML tab restores rows without rebuilding",
       cache_host._snapshot_restores == _cache_restores + 1
       and len(_cache_calls) == _cache_first
       and cache_a._qml_snapshot is None
       and cache_host._model.rowCount() == 30
       and cache_host._model.row(29)["body"].startswith("cache a 29"))
+check("a snapshot restore resets the model instead of patching rows",
+      cache_host._model.replace_resets == _cache_resets + 1
+      and cache_host._model.replace_incremental == _cache_incremental)
+check("returning to a smaller cached chat keeps real delegate geometry",
+      bool(_cache_root.property("lastItemReady"))
+      and _cache_bottom > 0
+      and abs(_cache_bottom - _cache_height) <= 2.0
+      and _cache_y > 0
+      and int(_cache_root.property("lastVisibleIndex"))
+      == cache_host._model.rowCount() - 1
+      and "cache-a-29" in cache_host.visible_refs())
 # Cached content changes while the tab is inactive: adding a message must
 # invalidate that tab's snapshot and render the new tail instead of stale rows.
 cache_tabs._focus_tab("cache-b@example.com")

@@ -122,14 +122,15 @@ class MessageListModel(QtCore.QAbstractListModel):
         self.endResetModel()
 
     def replace_rows(self, rows: list[dict],
-                     force_reset: bool = False) -> None:
-        """Replace the complete window, reusing delegates where possible.
+                     force_reset: bool = True) -> None:
+        """Replace the complete window.
 
-        A full model reset destroys every ListView delegate.  Tab switching
-        mostly swaps same-sized windows, so update the overlapping rows via
-        ``dataChanged`` and only insert/remove the tail; a reset is kept for
-        the empty transitions, initial load and window jumps that may leave
-        ListView delegate positions stale.
+        A complete source swap (a tab switch or snapshot restore) changes the
+        delegates' conversation and row heights, so it must reset the model:
+        incremental ``dataChanged``/remove/insert updates leave Qt Quick's
+        ListView with stale delegate geometry (collapsed rows, negative last
+        item positions, a bogus bottom).  ``force_reset=False`` is an explicit
+        opt-in for an in-place update of the *same* chat's overlapping rows.
         """
         new = [dict(row) for row in (rows or [])]
         old_len = len(self._rows)

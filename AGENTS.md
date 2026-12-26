@@ -1578,11 +1578,17 @@ window bounds; no duplicate avatar/HTML strings) and its signature, and
 returning restores the same rows/model without `_entry_view_kwargs`/`_row`
 when content, settings, receipts, unread state, participants and avatars are
 unchanged (`_qml_snapshot_signature`; invalidation on mutation/avatar refresh/
-media thumbnail, cleared on close). `MessageListModel.replace_rows` updates
-overlapping rows through `dataChanged` and only inserts/removes the tail for
-same-sized/grown/shrunk windows, while non-overlapping window jumps force a
-reset; `QmlChatView` setters and the bind-time theme/view-option calls are
-idempotent. A switch reparents the scene directly through the next tab's
+media thumbnail, cleared on close). A complete source swap — tab switching /
+`_replace_source` and snapshot restore — calls
+`MessageListModel.replace_rows(..., force_reset=True)`; `replace_rows` resets
+by default because patching delegates incrementally across chats leaves Qt
+Quick ListView geometry stale (collapsed rows, negative last-item positions,
+a bogus bottom/read state). `force_reset=False` is only an explicit in-place
+update of the same chat's rows, and non-overlapping window jumps reset too.
+`QmlChatView._settleBottom` also rejects implausible last-delegate geometry
+(non-positive, or stacked at the top while `contentHeight` is larger) and
+retries layout without reporting bottom. `QmlChatView` setters and the
+bind-time theme/view-option calls are idempotent. A switch reparents the scene directly through the next tab's
 layout slot (never through a temporary top-level `setParent(None)`) and
 `QmlChatView.unbind_scene()` invalidates the old tab's pending
 settle/bottom/anchor/preserve callbacks, so a moving `QQuickWidget` cannot

@@ -593,6 +593,34 @@ Rectangle {
             }
         }
         var needed = item.y + item.height
+        // A model swap that did not reset ListView can leave the last
+        // delegate stacked at the top (or at a negative y).  Never accept
+        // that geometry as the tail: the bogus extent would make the view
+        // claim it is at the bottom (clearing unread) while rows are blank.
+        var invalidGeometry = needed <= 0.5
+            || (list.count > 1 && item.y < 0.5
+                && list.contentHeight > needed + 1)
+        if (invalidGeometry) {
+            if (root.debugBottom)
+                chatBridge.settleLog("invalid token=" + token
+                    + " attempt=" + attempt + " itemY=" + item.y
+                    + " needed=" + needed + " h=" + list.contentHeight
+                    + " count=" + list.count)
+            if (attempt < 12) {
+                list.positionViewAtEnd()
+                list.forceLayout()
+                Qt.callLater(function() {
+                    root._settleBottom(token, attempt + 1)
+                })
+                return
+            }
+            root._pinning = false
+            root._padChanging = false
+            root._followPending = false
+            root._stickBottom = false
+            root._bottomUserRequested = false
+            return
+        }
         // The first pad estimate is based on the old contentHeight; changing
         // it can make ListView re-estimate the unrendered rows.  Converge a
         // few times instead of leaving a large blank footer below the last
