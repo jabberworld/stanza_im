@@ -236,6 +236,12 @@ updates the open window's header and field labels in place (`update_card`, no
 content rebuild and no tab switch) rather than opening another, and
 `probe_entity` (now a client **ping** only) is re-issued so the Status tab
 refreshes too (`update_status` merges values without changing the active tab).
+The header photo is clickable (`_ClickablePhoto`, pointing-hand cursor and
+`vcard_open_photo` tooltip) when the card has a validated cached original
+(`avatar_path`): a click or Enter emits `photo_requested(path)`;
+`update_card` retargets or disables it in place. `MainWindow.
+_on_vcard_photo_requested` converts the path to a `file://` URL and opens it
+with `_on_media_view_requested(..., local_source=True)`.
 The Status tab shows per-resource client blocks
 (`ui/resource_tree.py::resource_tree_html`, one `<table>` for all resources — no
 blank line between them — status icon before the name, the live local time on
@@ -3943,7 +3949,14 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   or create the default WebEngine profile — WebEngine is loaded lazily by
   `MediaViewer._ensure_webengine` only for video, respecting
   `webengine_mode=off`) and reports a real download failure through
-  `load_failed`, shown as «Файл не найден» in the tab. A video codec/decode
+  `load_failed`, shown as «Файл не найден» in the tab.
+  `MediaPreviewService.ensure_original[_async]` resolves local `file://`
+  URLs/absolute paths directly without HTTP or media-cache writes (missing
+  files raise/report); `MediaViewer(..., local_source=True)` (also detected
+  from a file URL, used for vCard photos) loads that original and keeps only
+  Save as in the image overlay, hiding Copy link/Share for a local file;
+  saved copies skip a same-file copy. Remote viewers retain all three actions.
+  A video codec/decode
   error — or `loadedmetadata` with `videoWidth === 0`/`videoHeight === 0`
   (HEVC may play audio without an `error` event), including a failure queued
   before the QWebChannel bridge is ready — retries once with a downloaded
@@ -4641,6 +4654,9 @@ class GroupChatInfo:     # room, nick, subject, users
   The conference roster context menu ("Copy conference address") copies
   `xmpp:<jid>?join`. The vCard field values are selectable; «Сайт» is a link
   opening the browser and «Email» a `mailto:` link opening the mail client.
+- **Photo** — clicking the vCard header photo (or Enter while focused) opens
+  the original cached image in `MediaViewer` with zoom/pan and «Сохранить…»;
+  local photos hide Copy link/Share because there is no shareable URL.
 
 ## 15. i18n System (`i18n/`)
 

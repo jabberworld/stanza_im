@@ -6044,6 +6044,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if raw and not path:
             try:
                 path = save_avatar(jid, raw)
+                if path:
+                    card["avatar_path"] = path
             except Exception:
                 path = ""
         self._refresh_avatar(jid, path)
@@ -6263,6 +6265,7 @@ class MainWindow(QtWidgets.QMainWindow):
         dlg.refresh_requested.connect(self._refresh_vcard)
         dlg.features_requested.connect(
             self._on_resource_features_requested)
+        dlg.photo_requested.connect(self._on_vcard_photo_requested)
         if is_room:
             dlg.edit_requested.connect(
                 lambda _j, room=bare, c=card, p=parent:
@@ -12485,9 +12488,18 @@ class MainWindow(QtWidgets.QMainWindow):
             else:
                 win.mark_track_final()
 
+    def _on_vcard_photo_requested(self, path: str) -> None:
+        """Open a vCard photo's original file in the media viewer."""
+        local = usable_avatar(str(path or ""))
+        if not local:
+            return
+        url = QtCore.QUrl.fromLocalFile(os.path.abspath(local)).toString()
+        self._on_media_view_requested(url, "image", local_source=True)
+
     def _on_media_view_requested(self, url: str, kind: str,
                                  fullscreen: bool = False,
-                                 restore_chat_focus: bool = False):
+                                 restore_chat_focus: bool = False,
+                                 local_source: bool = False):
         if not url:
             return
         # Opening the external viewer takes over playback from the inline chat
@@ -12496,7 +12508,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # Imported lazily so startup never pulls in QtWebEngine.
         from stanza_im.ui.media_viewer import MediaViewer
         viewer = MediaViewer(url, kind, self._media_service, self,
-                             geometry_cfg=self._config.media_viewer)
+                             geometry_cfg=self._config.media_viewer,
+                             local_source=local_source)
         viewer_id = id(viewer)
         viewer._restore_chat_focus = bool(restore_chat_focus)
         self._media_viewers[viewer_id] = viewer
@@ -12574,6 +12587,8 @@ class MainWindow(QtWidgets.QMainWindow):
             local = await self._media_service.ensure_original(url)
             if not local:
                 raise RuntimeError("could not download media")
+            if os.path.abspath(local) == os.path.abspath(path):
+                return
             await asyncio.to_thread(shutil.copyfile, local, path)
         except Exception as exc:  # noqa: BLE001 - surfaced in the log
             logger.warning("Could not save media %s: %s", url, exc)

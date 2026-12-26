@@ -19,6 +19,11 @@ _STATUS_SCALARS = (
     "vcard_updated")
 
 
+def _photo_source(card: dict) -> str:
+    """The validated on-disk original of *card*'s photo ('' when absent)."""
+    return usable_avatar(str(card.get("avatar_path") or ""))
+
+
 def _photo_pixmap(card: dict, size: int = 96) -> QtGui.QIcon:
     photo = card.get("photo")
     if isinstance(photo, str):
@@ -34,7 +39,7 @@ def _photo_pixmap(card: dict, size: int = 96) -> QtGui.QIcon:
                 size, size,
                 QtCore.Qt.AspectRatioMode.KeepAspectRatio,
                 QtCore.Qt.TransformationMode.SmoothTransformation))
-    path = usable_avatar(card.get("avatar_path") or "")
+    path = _photo_source(card)
     if path:
         pix = QtGui.QPixmap(path)
         if not pix.isNull():
@@ -47,12 +52,59 @@ def _photo_pixmap(card: dict, size: int = 96) -> QtGui.QIcon:
         QtWidgets.QStyle.StandardPixmap.SP_FileDialogDetailedView)
 
 
+class _ClickablePhoto(QtWidgets.QLabel):
+    """Header photo that opens the original in the media viewer when clicked."""
+
+    clicked = QtCore.pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._clickable = False
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+
+    def set_clickable(self, clickable: bool) -> None:
+        self._clickable = bool(clickable)
+        if self._clickable:
+            self.setCursor(QtGui.QCursor(
+                QtCore.Qt.CursorShape.PointingHandCursor))
+            self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+        else:
+            self.unsetCursor()
+            self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+
+    def mousePressEvent(self, event):  # noqa: N802 - Qt API
+        if (self._clickable and event.button()
+                == QtCore.Qt.MouseButton.LeftButton):
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):  # noqa: N802 - Qt API
+        if (self._clickable and event.button()
+                == QtCore.Qt.MouseButton.LeftButton
+                and self.rect().contains(event.position().toPoint())):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):  # noqa: N802 - Qt API
+        if self._clickable and event.key() in (
+                QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter,
+                QtCore.Qt.Key.Key_Space):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class VCardInfoDialog(QtWidgets.QDialog):
     """Read-only summary of a contact's vCard."""
 
     edit_requested = QtCore.pyqtSignal(str)   # jid
     refresh_requested = QtCore.pyqtSignal(str)  # jid
     features_requested = QtCore.pyqtSignal(str)  # full resource JID
+    photo_requested = QtCore.pyqtSignal(str)  # local original image path
 
     def __init__(self, jid: str, card: dict, status: dict | None = None,
                  parent=None, show_edit: bool = False,
@@ -66,6 +118,8 @@ class VCardInfoDialog(QtWidgets.QDialog):
         # updates the text/visibility in place instead of rebuilding.
         self._field_labels: dict[str, QtWidgets.QLabel] = {}
         self._field_forms: dict[str, QtWidgets.QFormLayout] = {}
+        self._photo_path = ""
+        self._photo_label: _ClickablePhoto | None = None
 
         layout = QtWidgets.QVBoxLayout(self)
         self._content = self._build_content(card, status or {})
@@ -115,9 +169,9 @@ class VCardInfoDialog(QtWidgets.QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
 
         head = QtWidgets.QHBoxLayout()
-        pic = QtWidgets.QLabel()
+        pic = _ClickablePhoto()
         pic.setFixedSize(96, 96)
-        pic.setPixmap(_photo_pixmap(card).pixmap(96, 96))
+        pic.clicked.connect(self._on_photo_clicked)
         self._photo_label = pic
         head.addWidget(pic, 0, QtCore.Qt.AlignmentFlag.AlignTop)
 
@@ -165,13 +219,14 @@ class VCardInfoDialog(QtWidgets.QDialog):
         self._status_index = tabs.addTab(
             self._status_page(status_data), tr("vcard_tab_status"))
         layout.addWidget(tabs, 1)
+        self._set_photo(card)
         return content
 
     def update_card(self, card: dict, status: dict | None = None) -> None:
         """Refresh the open dialog **in place** (no rebuild, no tab jump)."""
         self._jid = card.get("jid") or self._jid
         # Header: avatar, title and address.
-        self._photo_label.setPixmap(_photo_pixmap(card).pixmap(96, 96))
+        self._set_photo(card)
         self._title_label.setText(card.get("fn") or self._jid)
         self._subtitle_label.setText(card.get("jid") or self._jid)
         # General/work/address/about fields.
@@ -182,6 +237,18 @@ class VCardInfoDialog(QtWidgets.QDialog):
             self._set_field(key, card.get(key))
         if status:
             self.update_status(status)
+
+    def _set_photo(self, card: dict) -> None:
+        path = _photo_source(card)
+        self._photo_path = path
+        self._photo_label.setPixmap(_photo_pixmap(card).pixmap(96, 96))
+        self._photo_label.set_clickable(bool(path))
+        self._photo_label.setToolTip(
+            tr("vcard_open_photo") if path else "")
+
+    def _on_photo_clicked(self) -> None:
+        if self._photo_path:
+            self.photo_requested.emit(self._photo_path)
 
     def _copy_jid(self):
         from stanza_im.include.xmpp_uri import make_xmpp_uri

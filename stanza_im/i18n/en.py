@@ -799,6 +799,7 @@ STRINGS = {
     "vcard_field_org": "Organization",
     "vcard_field_orgunit": "Department",
     "vcard_field_tel": "Phone",
+    "vcard_open_photo": "Open photo",
     "vcard_pick_photo": "Choose photo...",
     "vcard_remove_photo": "Remove photo",
     "vcard_photo_filter": "Images (*.png *.jpg *.jpeg *.gif *.webp)",

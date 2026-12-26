@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
@@ -124,9 +125,12 @@ class MediaViewer(QtWidgets.QMainWindow):
     share_requested = QtCore.pyqtSignal(str)  # url
 
     def __init__(self, url: str, kind: str, service, parent=None,
-                 geometry_cfg=None):
+                 geometry_cfg=None, local_source: bool = False):
         super().__init__(parent)
         self._url = url
+        self._local_source = bool(
+            local_source or QtCore.QUrl(url).isLocalFile()
+            or (os.path.isabs(str(url or "")) and "://" not in str(url or "")))
         kind = str(kind)
         self._kind = ("video" if kind.startswith("video")
                       else "audio" if kind.startswith("audio") else "image")
@@ -168,10 +172,14 @@ class MediaViewer(QtWidgets.QMainWindow):
         row = QtWidgets.QHBoxLayout(overlay)
         row.setContentsMargins(4, 4, 4, 4)
         row.setSpacing(2)
-        for icon_name, label, signal in (
-                ("arrow-down.svg", tr("media_save"), self.save_requested),
+        actions = [("arrow-down.svg", tr("media_save"), self.save_requested)]
+        if not self._local_source:
+            # A local file (e.g. a vCard photo) has no shareable URL.
+            actions.extend([
                 ("copy.svg", tr("media_copy_link"), self.copy_requested),
-                ("send-arrow.svg", tr("ctx_share"), self.share_requested)):
+                ("send-arrow.svg", tr("ctx_share"), self.share_requested),
+            ])
+        for icon_name, label, signal in actions:
             btn = QtWidgets.QToolButton(overlay)
             btn.setIcon(QtGui.QIcon(find_icon(icon_name)))
             btn.setIconSize(QtCore.QSize(16, 16))

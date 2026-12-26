@@ -68,6 +68,7 @@ class _Probe:
         self.finished = SimpleNamespace(connect=lambda *a: None)
         self.refresh_requested = SimpleNamespace(connect=lambda *a: None)
         self.features_requested = SimpleNamespace(connect=lambda *a: None)
+        self.photo_requested = SimpleNamespace(connect=lambda *a: None)
         self.edit_requested = SimpleNamespace(connect=lambda *a: None)
 
     def setModal(self, _modal):

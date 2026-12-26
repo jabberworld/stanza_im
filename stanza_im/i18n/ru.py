@@ -799,6 +799,7 @@ STRINGS = {
     "vcard_field_org": "Организация",
     "vcard_field_orgunit": "Отдел",
     "vcard_field_tel": "Телефон",
+    "vcard_open_photo": "Открыть фото",
     "vcard_pick_photo": "Выбрать фото...",
     "vcard_remove_photo": "Убрать фото",
     "vcard_photo_filter": "Изображения (*.png *.jpg *.jpeg *.gif *.webp)",

@@ -317,7 +317,14 @@ arrives, `_open_vcard_info` updates the already-open window in place
 (`update_card`: header + field labels rewritten, the content widget is not
 recreated and the active tab is preserved) instead of opening a second one,
 and re-issues `probe_entity` (now a client **ping** only) so the Status tab
-refreshes too (`update_status` merges values without switching tabs). The Status
+refreshes too (`update_status` merges values without switching tabs).
+The header photo is a `_ClickablePhoto`: when the card carries a validated
+cached original (`avatar_path`; `save_avatar` keeps the raw PHOTO bytes there),
+clicking or pressing Enter emits `photo_requested(path)` with pointing-hand
+cursor and the `vcard_open_photo` tooltip; `update_card` retargets or disables
+it in place. `MainWindow._on_vcard_photo_requested` opens the path as a local
+`file://` image through `_on_media_view_requested(..., local_source=True)`
+(no chat composer focus restoration). The Status
 tab renders per-resource client blocks (`_render_clients` → the shared
 `ui/resource_tree.py::resource_tree_html`, the same tree as the roster tooltip)
 in a dedicated **«Клиенты:»** form row (label left, tree right, hidden when
@@ -2650,7 +2657,9 @@ grows, so the view scrolls back to the end when it was already there (the same
 `stick` rule as `update_reactions`).
 `thumbnail_ready` is pushed into every open
 view via `ChatView.set_media_thumbnail` (in-place `src` swap, no document
-reset). Clicking the preview emits `stanza:view:` → `MediaViewer` (images are
+reset). `MediaPreviewService.ensure_original[_async]` recognizes local
+`file://` URLs/absolute paths and returns the existing file directly (no HTTP,
+no cache write; missing files error). Clicking the preview emits `stanza:view:` → `MediaViewer` (images are
 fitted to the viewport by downscaling only: an image smaller than the viewport,
 including after resize or fullscreen, keeps its original size at `_zoom = 1.0`
 while a larger image is scaled to fit; Ctrl+wheel zoom is relative to that
@@ -2722,7 +2731,12 @@ images and as an HTML overlay (wired through the `_VideoBridge`) for videos;
 `MainWindow._on_media_view_requested` connects them to the existing
 `_on_media_save_requested`/`_on_media_copy_requested`/`_on_share_requested`
 handlers, passing the viewer as the dialog parent so the save/share dialogs open
-over the viewer, not the roster. Covered by `tests/test_media.py`.
+over the viewer, not the roster. `MediaViewer(..., local_source=True)` (also
+auto-detected for file URLs; used for vCard photos) shows the local original
+and keeps only Save as in the image overlay — Copy link and Share are hidden
+because a local file has no shareable URL; `_save_media_to` skips copying a
+file onto itself. Remote media viewers keep all three actions. Covered by
+`tests/test_media.py`, `tests/test_vcard_photo.py`.
 
 **CAPTCHA Forms (XEP-0158, `ui/captcha_dialog.py` + XEP-0221 media)**:
 `<media xmlns='urn:xmpp:media-element'/>` on a form field is parsed from the

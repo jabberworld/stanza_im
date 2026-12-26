@@ -12,6 +12,7 @@ import asyncio
 import base64
 import html
 import logging
+import os
 import time
 from urllib.parse import quote
 
@@ -527,7 +528,27 @@ class MediaPreviewService(QtCore.QObject):
 
     # ── Originals (viewer / "Save as...") ─────────────────────────
 
+    @staticmethod
+    def _local_file(url: str) -> tuple[bool, str]:
+        """Return ``(is_local, existing_path)`` for a local file URL/path."""
+        text = str(url or "").strip()
+        if not text:
+            return False, ""
+        parsed = QtCore.QUrl(text)
+        if parsed.scheme().lower() == "file":
+            path = parsed.toLocalFile()
+        elif not parsed.scheme() and os.path.isabs(text):
+            path = text
+        else:
+            return False, ""
+        return True, path if path and os.path.isfile(path) else ""
+
     async def ensure_original(self, url: str) -> str | None:
+        local, path = self._local_file(url)
+        if local:
+            if not path:
+                raise FileNotFoundError(url)
+            return path
         path = self._cache.original_path(url)
         if path:
             return path
@@ -536,6 +557,14 @@ class MediaPreviewService(QtCore.QObject):
 
     def ensure_original_async(self, url: str, on_ready, on_error=None) -> None:
         """Resolve the cached original without blocking the UI thread."""
+        local, path = self._local_file(url)
+        if local:
+            if path:
+                on_ready(path)
+            elif on_error is not None:
+                QtCore.QTimer.singleShot(
+                    0, lambda: on_error(FileNotFoundError(url)))
+            return
         path = self._cache.original_path(url)
         if path:
             on_ready(path)
