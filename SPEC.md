@@ -2686,9 +2686,18 @@ copies are emitted as `muc_private_message` and sent copies as
 ### 14.3 Message Displayed Synchronization (XEP-0490)
 
 - Own "displayed up to" state is tracked per chat (`_mds_last_sid/…_id`) from
-  the server `stanza-id` of received 1:1 / PM / MUC messages and published to
-  the private PEP node `urn:xmpp:mds:displayed:0` (item id = the chat's JID,
-  payload `<displayed><stanza-id by=… id=…/></displayed>`). Publish-options
+  the genuine server `stanza-id` of received 1:1 / PM / MUC messages and
+  published to the private PEP node `urn:xmpp:mds:displayed:0` (item id = the
+  chat's JID, payload `<displayed><stanza-id by=… id=…/></displayed>`).
+  XEP-0490 §4.2 authority: `by` is the bare room JID for public conferences
+  and our bare account JID for 1:1 chats and room private messages. A room
+  message without a stanza-id (an older server/room that does not assign one)
+  is neither tracked nor published; local message/origin ids are never used.
+  Incoming payloads must carry exactly one `<stanza-id/>` with `id` and `by`,
+  the PEP notification must originate from our bare JID, and `by` must match
+  the conversation's expected authority; malformed, missing or foreign
+  authority points are ignored (`MainWindow` passes its conference classifier
+  to the client). Publish-options
   (persist/max/send-last/access=whitelist) are attached when the server
   advertises `http://jabber.org/protocol/pubsub#publish-options`.
 - **Server-assist**: when the server announces `urn:xmpp:mds:server-assist:0`,
@@ -2713,9 +2722,10 @@ copies are emitted as `muc_private_message` and sent copies as
   and ignored. The server XEP-0359 `stanza-id` is stored in its own
   `stanza_id` column (live 1:1/MUC, PM, carbon, replay and MAM) and rendered as
   `data-stanza-sid`; `data-stanza-id` remains the control ref. The MDS
-  published point is always a server `stanza-id`: the scroll poll reports
-  `sid` only from `data-stanza-sid` (never the local `data-stanza-id`/
-  `origin-id`) and `_mds_point_sid` has no `origin_id` fallback. An unknown
+  published point is always a genuine XEP-0359 `stanza-id`: the scroll poll
+  reports `sid` only from `data-stanza-sid` (never the local
+  `data-stanza-id`/`origin-id`) and `_mds_point_sid` uses only a stored
+  `stanza_id` (no `archive_id`/`origin_id` fallback). An unknown
   RSM `after` makes a server return the first archive page, so a local id must
   never become the shared cursor. An id that exists locally only as an
   `origin_id`/`message_id` is invalid (`timestamp_for_server_ref` matches

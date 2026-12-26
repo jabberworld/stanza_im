@@ -1406,6 +1406,9 @@ class JabberClient:
         self._mds_last_sid: dict[str, str] = {}
         self._mds_last_id: dict[str, str] = {}
         self._mds_local: dict[str, str] = {}
+        # MainWindow supplies its conversation classifier so the PEP
+        # authority check follows the same room rules as the UI.
+        self._mds_conference_lookup: Callable[[str], bool] | None = None
         # Sids this client published itself: a PEP echo of our own publish
         # (the server buffers it while the client is inactive, XEP-0352) must
         # never be mistaken for another device's displayed state.
@@ -2038,10 +2041,10 @@ class JabberClient:
             return
         ref = str(displayed.get("id", "") or "")
         sid, by = self._embedded_mds(msg)
-        if sid and (not by or by.split("/")[0] == self.jid_str):
+        if sid:
             target = str(msg["to"] or msg["from"] or "").split("/")[0]
             if target:
-                self._mds_apply_remote(target, sid)
+                self._mds_apply_remote(target, sid, by=by)
         if ref:
             self.emit("chat_marker_displayed", str(msg["from"]), ref)
 
@@ -6348,8 +6351,55 @@ class JabberClient:
 
     # ── XEP-0490 Message Displayed Synchronization ───────────────
 
+    def set_mds_conference_lookup(self, lookup: Callable[[str], bool]) -> None:
+        """Classify a chat key as a public MUC room for MDS authority."""
+        self._mds_conference_lookup = lookup
+
+    def _mds_is_conference_chat(self, chat_jid: str) -> bool:
+        """True when *chat_jid* is a public room (not a 1:1/room PM)."""
+        key = str(chat_jid or "").strip()
+        if not key or "/" in key:
+            return False
+        if key in self._known_rooms or key in self.groupchats:
+            return True
+        lookup = self._mds_conference_lookup
+        if callable(lookup):
+            try:
+                return bool(lookup(key))
+            except Exception:  # noqa: BLE001 - classifier must not break MDS
+                logger.debug("MDS conference lookup failed for %s", key,
+                             exc_info=True)
+        return False
+
+    def _mds_authority(self, chat_jid: str) -> str:
+        """Archive authority expected for *chat_jid* (XEP-0490 §4.2/§5).
+
+        Public rooms assign stanza-ids to the room's bare JID; 1:1 chats and
+        groupchat private messages use our account server (own bare JID).
+        """
+        key = str(chat_jid or "").strip()
+        if not key:
+            return ""
+        if self._mds_is_conference_chat(key):
+            return key
+        return self.jid_str.split("/", 1)[0]
+
+    def _mds_authority_ok(self, chat_jid: str, by: str) -> bool:
+        expected = self._mds_authority(chat_jid)
+        by_bare = str(by or "").strip().split("/", 1)[0]
+        return bool(expected and by_bare
+                    and by_bare == expected.split("/", 1)[0])
+
     def _mds_track(self, chat_jid: str, msg, server_sid: str) -> None:
-        """Remember the latest server stanza-id (+ message id) of *chat_jid*."""
+        """Remember the latest **server** stanza-id of *chat_jid*.
+
+        XEP-0490 requires the XEP-0359 archive stanza-id; a local message or
+        origin id must never enter this map (it is not an MDS cursor).
+        """
+        server_sid = str(server_sid or "").strip()
+        chat_jid = str(chat_jid or "").strip()
+        if not chat_jid or not server_sid:
+            return
         self._mds_last_sid[chat_jid] = server_sid
         msg_id = str(msg.get("id") or "")
         if msg_id:
@@ -6374,18 +6424,22 @@ class JabberClient:
         chat_jid = str(chat_jid or "").strip()
         if not chat_jid:
             return
-        sid = sid or self._mds_last_sid.get(chat_jid)
+        sid = str(sid or self._mds_last_sid.get(chat_jid) or "").strip()
         if not sid:
             logger.debug("MDS: nothing to mark displayed in %s", chat_jid)
+            return
+        authority = self._mds_authority(chat_jid)
+        if not authority:
             return
         msg_id = msg_id or self._mds_last_id.get(chat_jid, "")
         self._mds_local[chat_jid] = sid
         self._note_own_sid(sid)
         loop = asyncio.get_event_loop()
         if self._mds_server_assist and msg_id:
-            task = self._mds_publish_message(chat_jid, sid, msg_id)
+            task = self._mds_publish_message(chat_jid, sid, msg_id,
+                                             by=authority)
         else:
-            task = self._mds_publish_pep(chat_jid, sid)
+            task = self._mds_publish_pep(chat_jid, sid, by=authority)
         loop.create_task(task)
 
     async def _mds_init(self) -> None:
@@ -6424,9 +6478,7 @@ class JabberClient:
         ET.SubElement(pubsub, "{%s}items" % NS_PUBSUB).set("node", NS_MDS)
         result = await iq.send()
         for item_id, sid, by in self._mds_scan_result(result.xml):
-            if by and by.split("/")[0] != self.jid_str:
-                continue
-            self._mds_apply_remote(item_id, sid, force=True)
+            self._mds_apply_remote(item_id, sid, force=True, by=by)
 
     def _note_own_sid(self, sid: str) -> None:
         """Remember a displayed sid published by this client."""
@@ -6436,10 +6488,11 @@ class JabberClient:
             self._mds_own_sids.clear()
         self._mds_own_sids.add(sid)
 
-    async def _mds_publish_pep(self, chat_jid: str, sid: str) -> None:
-        await self._mds_build_pep(chat_jid, sid).send()
+    async def _mds_publish_pep(self, chat_jid: str, sid: str,
+                               by: str = "") -> None:
+        await self._mds_build_pep(chat_jid, sid, by=by).send()
 
-    def _mds_build_pep(self, chat_jid: str, sid: str):
+    def _mds_build_pep(self, chat_jid: str, sid: str, by: str = ""):
         """Build the PEP publish IQ (not sent), used by tests too."""
         iq = self.xmpp.Iq()
         iq["type"] = "set"
@@ -6451,7 +6504,7 @@ class JabberClient:
         item.set("id", chat_jid)
         disp = ET.SubElement(item, "{%s}displayed" % NS_MDS)
         sid_el = ET.SubElement(disp, "{urn:xmpp:sid:0}stanza-id")
-        sid_el.set("by", self.jid_str)
+        sid_el.set("by", str(by or self._mds_authority(chat_jid)))
         sid_el.set("id", sid)
         if self._mds_pubsub_options:
             options = ET.SubElement(pubsub, "{%s}publish-options" % NS_PUBSUB)
@@ -6474,10 +6527,11 @@ class JabberClient:
         return iq
 
     async def _mds_publish_message(self, chat_jid: str, sid: str,
-                                   msg_id: str) -> None:
-        await self._mds_build_message(chat_jid, sid, msg_id).send()
+                                   msg_id: str, by: str = "") -> None:
+        await self._mds_build_message(chat_jid, sid, msg_id, by=by).send()
 
-    def _mds_build_message(self, chat_jid: str, sid: str, msg_id: str):
+    def _mds_build_message(self, chat_jid: str, sid: str, msg_id: str,
+                           by: str = ""):
         msg = self.xmpp.Message()
         msg["to"] = chat_jid
         msg["type"] = "chat"
@@ -6485,7 +6539,7 @@ class JabberClient:
         marker.set("id", msg_id)
         disp = ET.SubElement(msg.xml, "{%s}displayed" % NS_MDS)
         sid_el = ET.SubElement(disp, "{urn:xmpp:sid:0}stanza-id")
-        sid_el.set("by", self.jid_str)
+        sid_el.set("by", str(by or self._mds_authority(chat_jid)))
         sid_el.set("id", sid)
         return msg
 
@@ -6493,9 +6547,7 @@ class JabberClient:
         if str(msg["from"]).split("/")[0] != self.jid_str:
             return
         for item_id, sid, by in self._mds_scan_event(msg):
-            if by and by.split("/")[0] != self.jid_str:
-                continue
-            self._mds_apply_remote(item_id, sid)
+            self._mds_apply_remote(item_id, sid, by=by)
 
     @staticmethod
     def _embedded_mds(stanza) -> tuple[str, str]:
@@ -6505,20 +6557,30 @@ class JabberClient:
             xml = stanza
         if xml is None:
             return "", ""
-        for disp in xml.iter("{%s}displayed" % NS_MDS):
-            sid_el = disp.find("{urn:xmpp:sid:0}stanza-id")
-            if sid_el is not None:
-                return sid_el.get("id") or "", sid_el.get("by") or ""
-        return "", ""
+        displays = list(xml.iter("{%s}displayed" % NS_MDS))
+        if len(displays) != 1:
+            return "", ""
+        ids = [el for el in displays[0]
+               if el.tag == "{urn:xmpp:sid:0}stanza-id"]
+        if len(ids) != 1:
+            return "", ""
+        sid = str(ids[0].get("id") or "").strip()
+        by = str(ids[0].get("by") or "").strip()
+        return (sid, by) if sid and by else ("", "")
 
     @staticmethod
     def _mds_payload(container):
-        for child in container:
-            if child.tag == "{%s}displayed" % NS_MDS:
-                sid_el = child.find("{urn:xmpp:sid:0}stanza-id")
-                if sid_el is not None:
-                    return sid_el.get("id") or "", sid_el.get("by") or ""
-        return "", ""
+        displays = [child for child in container
+                    if child.tag == "{%s}displayed" % NS_MDS]
+        if len(displays) != 1:
+            return "", ""
+        ids = [el for el in displays[0]
+               if el.tag == "{urn:xmpp:sid:0}stanza-id"]
+        if len(ids) != 1:
+            return "", ""
+        sid = str(ids[0].get("id") or "").strip()
+        by = str(ids[0].get("by") or "").strip()
+        return (sid, by) if sid and by else ("", "")
 
     def _mds_scan_event(self, msg):
         for el in msg.xml:
@@ -6542,8 +6604,15 @@ class JabberClient:
                 yield item.get("id") or "", sid, by
 
     def _mds_apply_remote(self, chat_jid: str, sid: str,
-                          force: bool = False) -> None:
+                          force: bool = False, by: str = "") -> None:
+        chat_jid = str(chat_jid or "").strip()
+        sid = str(sid or "").strip()
         if not sid or not chat_jid:
+            return
+        if not self._mds_authority_ok(chat_jid, by):
+            logger.debug(
+                "MDS[reject] jid=%s sid=%s by=%r expected=%s",
+                chat_jid, sid, by, self._mds_authority(chat_jid))
             return
         if sid in self._mds_own_sids:
             # Our own publish echoed back by the server, possibly delayed while
@@ -7565,8 +7634,8 @@ class JabberClient:
             return
         media = message_media(inner)
         sid, by = self._embedded_mds(inner)
-        if sid and (not by or by.split("/")[0] == self.jid_str):
-            self._mds_apply_remote(bare, sid)
+        if sid:
+            self._mds_apply_remote(bare, sid, by=by)
         if not body and not media:
             # A carbon copy of a receipt/chat marker has no body and is not a
             # message; it must not render as an empty outgoing "Me" row.
@@ -7639,8 +7708,8 @@ class JabberClient:
             stable_id = archive_id
         if not stable_id:
             stable_id = msg_id
-        if server_sid or stable_id:
-            self._mds_track(room, msg, server_sid or stable_id)
+        if server_sid:
+            self._mds_track(room, msg, server_sid)
         media = message_media(msg)
         markup = message_markup(msg)
         quick = _quick_response(msg)

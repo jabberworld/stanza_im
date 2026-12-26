@@ -4968,6 +4968,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._client.call_devices = self._call_device_config()
         self._client.call_auto_accept = bool(getattr(
             getattr(self._config, "calls", None), "auto_accept", False))
+        self._client.set_mds_conference_lookup(self._is_conference_jid)
         if getattr(self._client.omemo, "available", False):
             self._client.omemo.on_trust_warning = self._on_omemo_trust_warning
             self._client.omemo.alias_sync = bool(getattr(
@@ -10697,19 +10698,24 @@ class MainWindow(QtWidgets.QMainWindow):
 
     async def _mds_point_sid(self, key: str, entry: dict | None,
                              ts: str) -> str:
-        """The stanza-id of the newest locally stored message at *ts*."""
+        """The server stanza-id of the newest local message at *ts*.
+
+        XEP-0490 only accepts an XEP-0359 stanza-id here.  In particular a
+        local message/origin id must never become the shared point: another
+        device would use it as an RSM cursor, and a client with a separate
+        archive would not find it as a stanza-id.
+        """
         from stanza_im.core import history
-        sid = str((entry or {}).get("seen_sid") or "")
-        if sid and await history.timestamp_for_ref_async(key, sid) == ts:
-            return sid
+        candidates = [str((entry or {}).get("seen_sid") or ""),
+                      str((entry or {}).get("read_sid") or "")]
+        for sid in candidates:
+            if sid and await history.timestamp_for_server_ref_async(
+                    key, sid) == ts:
+                return sid
         rows = await history.load_history_async(key, limit=1, until=ts)
         if rows:
-            row = rows[-1]
-            # Never promote a local message/origin id to the XEP-0490 point:
-            # another device uses it as a MAM archive cursor and an unknown id
-            # makes the server return the first archive page instead of the gap.
-            return str(row.get("stanza_id") or row.get("archive_id") or "")
-        return str((entry or {}).get("read_sid") or sid)
+            return str(rows[-1].get("stanza_id") or "")
+        return ""
 
     async def _reconcile_mds_unread(self, key: str, *,
                                     force: bool = False) -> None:

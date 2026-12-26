@@ -225,6 +225,19 @@ point = asyncio.run(MainWindow._mds_point_sid(
     _m, "origin@example", _m._unread_chats["origin@example"],
     "2026-11-01T10:00:00Z"))
 check("_mds_point_sid never returns a local origin id", point != "origin-1")
+check("_mds_point_sid publishes no point without stanza-id", point == "")
+history.store_message(
+    "archive-only@example", "outgoing", "mam only",
+    "2026-11-01T10:05:00Z", sender="Me", archive_id="archive-only-1",
+    stanza_id="", origin_id="origin-archive-only",
+    message_id="origin-archive-only")
+_m2 = MainWindow.__new__(MainWindow)
+_m2._unread_chats = {"archive-only@example": unread_state.blank()}
+point2 = asyncio.run(MainWindow._mds_point_sid(
+    _m2, "archive-only@example", _m2._unread_chats["archive-only@example"],
+    "2026-11-01T10:05:00Z"))
+check("_mds_point_sid does not turn a MAM archive id into a stanza-id",
+      point2 == "")
 
 
 # 4b. End-to-end: an old invalid shared id still stores the outgoing tail -----

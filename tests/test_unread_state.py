@@ -165,7 +165,8 @@ win._recount_unread()
 c = JabberClient("me@example.com/res", "pw", message_displayed_sync=True)
 c.set_displayed_state(win._unread_displayed)
 c.on("mds_displayed", win._on_mds_displayed)
-c._mds_apply_remote("carol@example.com", "carol-sid-old")
+c._mds_apply_remote("carol@example.com", "carol-sid-old",
+                    by=c.jid_str)
 check("stale catch-up keeps restored unread",
       win._unread_counts.get("carol@example.com") == 4)
 
@@ -180,7 +181,8 @@ history.store_message(
 _pending = []
 _start_task = win._start_task
 win._start_task = _pending.append
-c._mds_apply_remote("carol@example.com", "carol-sid-new")
+c._mds_apply_remote("carol@example.com", "carol-sid-new",
+                    by=c.jid_str)
 win._start_task = _start_task
 asyncio.get_event_loop().run_until_complete(
     asyncio.gather(*_pending, return_exceptions=True))
@@ -340,6 +342,7 @@ def _forced_recon(published):
     r._chat_window = None
     r._mds_reconciling = set()
     r._mds_reconciled = set()
+    r._mds_force_done = set()
     r._recount_unread = lambda: None
     r._refresh_unread_badge = lambda _jid: None
     r._push_unread_to_chat = lambda _jid: None
@@ -390,6 +393,7 @@ def _gap_recon(key, shared_sid, read_ts, unread=0):
     r._chat_window = None
     r._mds_reconciling = set()
     r._mds_reconciled = set()
+    r._mds_force_done = set()
     r._recount_unread = lambda: None
     r._refresh_unread_badge = lambda _jid: None
     r._push_unread_to_chat = lambda _jid: None
@@ -553,6 +557,7 @@ _kkm_recon._config = None
 _kkm_recon._chat_window = None
 _kkm_recon._mds_reconciling = set()
 _kkm_recon._mds_reconciled = set()
+_kkm_recon._mds_force_done = set()
 _kkm_recon._history_gap_checked = {}
 _kkm_recon._recount_unread = lambda: None
 _kkm_recon._refresh_unread_badge = lambda _jid: None
@@ -568,7 +573,8 @@ _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _mw_src = open(os.path.join(_root, "stanza_im", "ui", "main_window.py"),
                encoding="utf-8").read()
 check("roster rows carry the stored counters",
-      "unread_count=self._unread_counts.get(jid, 0)" in _mw_src)
+      'unread_count=entry["unread"] if entry else 0' in _mw_src
+      and "unread_count=self._unread_counts.get(room, 0)" in _mw_src)
 check("quit flushes unread state", "self._flush_unread()" in _mw_src)
 check("startup seeds the displayed state",
       "set_displayed_state(self._unread_displayed)" in _mw_src)
@@ -576,7 +582,7 @@ check("flush persists the displayed sids and the account",
       "unread_state.save_chats(self._unread_chats" in _mw_src
       and "account=self._config.jid" in _mw_src)
 check("mention counters reach the roster rows",
-      "unread_mentions=self._unread_mentions.get(jid, 0)" in _mw_src
+      'unread_mentions=entry["mentions"] if entry' in _mw_src
       and "unread_mentions=self._unread_mentions.get(room, 0)" in _mw_src)
 check("an unresolved shared id is not a newer local point",
       "local_ts and remote_ts and local_ts > remote_ts" in _mw_src)

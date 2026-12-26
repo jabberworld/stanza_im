@@ -2990,13 +2990,21 @@ A bodyless carbon copy (a receipt, chat marker or other non-message payload) is
 ignored: it would otherwise render as an empty outgoing "Me" row.
 
 Message Displayed Synchronization (XEP-0490, `chat.message_displayed_sync`,
-default on): the latest server `stanza-id` per chat is tracked on receive and
-published to the private PEP node `urn:xmpp:mds:displayed:0` when the chat is
-focused/active (server-assist via a companion XEP-0333 marker when the server
-announces `urn:xmpp:mds:server-assist:0`); incoming PEP events (routed like the
-extended-presence notifications, see below) and a catch-up
-fetch apply remote displayed states (`mds_displayed(chat_jid, sid)`); they never
-add a chat status line. A PEP echo of a state this client published itself
+default on): the latest genuine server `stanza-id` per chat is tracked on
+receive and published to the private PEP node `urn:xmpp:mds:displayed:0` when
+the chat is focused/active (server-assist via a companion XEP-0333 marker when
+the server announces `urn:xmpp:mds:server-assist:0`). The stanza-id authority
+(`by`) follows XEP-0490 §4.2: a public room's bare JID for MUC chats, our bare
+JID for 1:1 and room private messages. Malformed payloads (not exactly one
+`<stanza-id/>` with `id` and `by`) and an invalid/foreign `by` are ignored;
+a local message/origin id is never tracked or published (a room without
+XEP-0359 stanza-ids simply gets no MDS point). Incoming PEP events (routed like
+the extended-presence notifications, see below; the event itself still has to
+come from our bare JID) and a catch-up fetch apply remote displayed states
+(`mds_displayed(chat_jid, sid)`); they never add a chat status line.
+`MainWindow` supplies its conference classifier to the client
+(`set_mds_conference_lookup`) so both directions use the same room rules.
+A PEP echo of a state this client published itself
 (recognised by the `_mds_own_sids` registry, which matters because the server
 buffers the echo while the client is inactive, XEP-0352) is ignored, so a
 single-device account never treats its own read position as "another device".
@@ -3019,9 +3027,11 @@ kept.
 The server XEP-0359 `stanza-id` is stored in its own `stanza_id` column (live
 1:1/MUC, PM, carbon, replay and MAM) and the view carries it as
 `data-stanza-sid`; `data-stanza-id` stays the reply/edit/reaction control ref.
-The MDS published point is **always a server `stanza-id`**: the scroll poll
-reports `sid` only from `data-stanza-sid` (never the local `data-stanza-id`/
-`origin-id`), and `_mds_point_sid` does not fall back to `origin_id` either. A
+The MDS published point is **always a genuine XEP-0359 server `stanza-id`**:
+the scroll poll reports `sid` only from `data-stanza-sid` (never the local
+`data-stanza-id`/`origin-id`), `_mds_point_sid` returns only a stored
+`stanza_id` (never `archive_id`/`origin_id`), and a MUC without stanza-ids is
+not tracked at all. A
 local id published as the shared point is not a valid MAM archive cursor: an
 unknown `<after>` makes servers return the first archive page (rbook's 250 old
 results instead of the three new messages), so an outgoing 1:1 message without
