@@ -85,6 +85,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._own_avatar = ""
         self._chat_options = {}
         self._qml_host = None
+        self._qml_container = None
         self._qml_bound_widget = None
         self._participant_font = ("", 0)
         self._input_font = ("", 0)
@@ -197,6 +198,16 @@ class ChatWindow(QtWidgets.QMainWindow):
             signal = getattr(host, "inline_audio_state_changed", None)
             if signal is not None:
                 signal.connect(self._on_qml_audio_state_changed)
+            # Move the stable container between tabs, never the QQuickWidget
+            # itself: reparenting the QQuickWidget can invalidate its RHI
+            # surface and crash later in QQuickWidget::event.
+            container = QtWidgets.QWidget()
+            container.setObjectName("qmlChatHostContainer")
+            layout = QtWidgets.QVBoxLayout(container)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+            layout.addWidget(host)
+            self._qml_container = container
             self._qml_host = host
         return self._qml_host
 
@@ -254,10 +265,12 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._clear_all_tab_audio_states()
         self._unbind_qml_widget(unparent=True)
         host, self._qml_host = self._qml_host, None
+        container, self._qml_container = self._qml_container, None
         try:
-            host.setParent(None)
+            slot = container if container is not None else host
+            slot.setParent(None)
             host.shutdown()
-            host.deleteLater()
+            slot.deleteLater()
         except (AttributeError, RuntimeError):
             pass
 

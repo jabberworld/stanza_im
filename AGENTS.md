@@ -1578,9 +1578,11 @@ also publishes the selected text as the Linux PRIMARY selection
 overwriting the normal clipboard. Clicking the composer clears the QML
 selection so its own copy shortcut is not stolen. A
 `ChatWindow` owns **one shared QML scene** for all QML tabs: the scene is
-moved to the active tab and repopulated from that tab's Python history, while
-inactive tabs keep no `QQuickWidget`/QML scene; switching no longer creates a
-new QML engine, and the scene is released once no QML tab remains. Prepared
+moved to the active tab inside a stable wrapper (`ChatWindow.
+_qml_container`, a plain `QWidget` holding the `QQuickWidget` in its layout)
+and repopulated from that tab's Python history, while inactive tabs keep no
+`QQuickWidget`/QML scene; switching no longer creates a new QML engine, and
+the wrapper/scene are released once no QML tab remains. Prepared
 source rows are cached per `ChatWidget` across arbitrary tab switches without
 copying: detaching exports the materialized source window (`rows`, lazy flags,
 window bounds; no duplicate avatar/HTML strings) and its signature, and
@@ -1597,11 +1599,13 @@ update of the same chat's rows, and non-overlapping window jumps reset too.
 `QmlChatView._settleBottom` also rejects implausible last-delegate geometry
 (non-positive, or stacked at the top while `contentHeight` is larger) and
 retries layout without reporting bottom. `QmlChatView` setters and the
-bind-time theme/view-option calls are idempotent. A switch reparents the scene directly through the next tab's
-layout slot (never through a temporary top-level `setParent(None)`) and
-`QmlChatView.unbind_scene()` invalidates the old tab's pending
-settle/bottom/anchor/preserve callbacks, so a moving `QQuickWidget` cannot
-feed stale events into the next conversation. On detach, `ChatWidget.
+bind-time theme/view-option calls are idempotent. A switch reparents only
+the stable wrapper through the next tab's layout slot (never the
+`QQuickWidget` itself, whose RHI surface can crash later in
+`QQuickWidget::event`, and never through a temporary top-level
+`setParent(None)`); `QmlChatView.unbind_scene()` invalidates the old tab's
+pending settle/bottom/anchor/preserve callbacks, so a moved scene cannot feed
+stale events into the next conversation. On detach, `ChatWidget.
 detach_shared_view()` snapshots the live viewport (`QmlChatView.scroll_anchor()`
 returns the first visible stable ref and its offset, plus `scroll_fraction` as
 fallback); returning resumes that anchor instead of jumping to the newest
@@ -5060,8 +5064,9 @@ text is kept. Returning activity (`eventFilter`) resumes
    (the participant data stays in `_users` and `resume` rebuilds the rows) and
    swaps in a `_NullView` stub (messages
    keep accumulating in Python); QML tabs do not have per-tab `QQuickWidget`s:
-   one shared scene belongs to `ChatWindow`, is moved to the active tab and is
-   repopulated from Python history, so suspend is a no-op for them. The scene is
+   one shared scene belongs to `ChatWindow`, moves to the active tab inside its
+   stable wrapper and is repopulated from Python history, so suspend is a
+   no-op for them. The scene is
    shut down and deleted only when the last QML tab closes. `resume` (lazy, on
    tab activation) for WebEngine/fallback
    rebuilds the view and re-renders `_history`/`_messages` **once**, deferred by

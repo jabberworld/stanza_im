@@ -266,12 +266,35 @@ check("only the active QML tab owns the shared scene",
       shared_c._view is shared_window._qml_host
       and not isinstance(shared_a._view, QmlChatView)
       and not isinstance(shared_b._view, QmlChatView))
+shared_host = shared_window._qml_host
+shared_container = shared_window._qml_container
+check("the shared QQuickWidget lives in a stable wrapper",
+      shared_container is not None
+      and shared_host.parentWidget() is shared_container)
+
+
+class _QmlParentChangeFilter(QtCore.QObject):
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Type.ParentChange:
+            self.count += 1
+        return False
+
+
+shared_parent_changes = _QmlParentChangeFilter()
+shared_host.installEventFilter(shared_parent_changes)
 shared_window._focus_tab("a@example.com")
 app.processEvents()
 check("switching QML tabs reuses the same scene",
       len(shared_window.findChildren(QmlChatView)) == 1
       and shared_a._view is shared_window._qml_host
-      and not isinstance(shared_c._view, QmlChatView))
+      and not isinstance(shared_c._view, QmlChatView)
+      and shared_window._qml_host is shared_host
+      and shared_host.parentWidget() is shared_container
+      and shared_parent_changes.count == 0)
 shared_a.set_history([{
     "body": "hello A", "sender": "A",
     "timestamp": "2026-01-01T12:00:00Z", "direction": "incoming",
@@ -287,8 +310,12 @@ app.processEvents()
 check("a shared QML scene repopulates the selected tab",
       shared_window._qml_host._model.rowCount() == 1
       and "hello B" in shared_window._qml_host._model.row(0)["body"])
-check("the second switch keeps the scene in its new slot",
-      shared_window._qml_host.parent() is shared_b._view_slot)
+check("the second switch moves only the wrapper to the new slot",
+      shared_window._qml_host is shared_host
+      and shared_host.parentWidget() is shared_container
+      and shared_container.parent() is shared_b._view_slot
+      and shared_parent_changes.count == 0)
+shared_host.removeEventFilter(shared_parent_changes)
 long_rows = [{
     "body": "long %d" % i, "sender": "A",
     "timestamp": "2026-01-01T13:%02d:00Z" % (i % 60),
@@ -319,6 +346,60 @@ app.processEvents()
 check("closing every QML tab releases the shared scene",
       shared_window._qml_host is None
       and len(shared_window.findChildren(QmlChatView)) == 0)
+
+# Opening a second QML chat with an unread anchor must restore the anchor
+# without reparenting the shared QQuickWidget (fail6).
+anchor_switch = ChatWindow(ChatThemeFactory())
+anchor_switch.set_chat_options({"renderer": "qml"})
+anchor_room = anchor_switch.open_chat(
+    "anchor-room@conference.example.com", "Anchor Room")
+anchor_room_rows = [{
+    "sender": "Alice", "body": "room row %d" % index,
+    "timestamp": "2026-12-26T09:%02d:00Z" % (index % 60),
+    "direction": "incoming", "sender_jid": "alice@example.com",
+    "message_id": "anchor-room-%d" % index,
+} for index in range(30)]
+anchor_room.set_history(anchor_room_rows, 50, True)
+anchor_switch._focus_tab(anchor_room.jid)
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+anchor_host = anchor_switch._qml_host
+anchor_container = anchor_switch._qml_container
+anchor_parent_changes = _QmlParentChangeFilter()
+anchor_host.installEventFilter(anchor_parent_changes)
+anchor_chat = anchor_switch.open_chat(
+    "1234060895@tg.jabberworld.info", "TG")
+anchor_chat_rows = [{
+    "sender": "1234060895", "body": "message %d " % index + "text " * 30,
+    "timestamp": "2026-12-26T11:%02d:00Z" % index,
+    "direction": "incoming",
+    "sender_jid": "1234060895@tg.jabberworld.info",
+    "message_id": "anchor-chat-%d" % index,
+    "stanza_id": str(1798293878072000 + index),
+} for index in range(37)]
+anchor_boundary = {
+    "ref": "anchor-chat-15", "ts": anchor_chat_rows[15]["timestamp"],
+    "sid": anchor_chat_rows[15]["stanza_id"]}
+anchor_chat.set_restore_anchor(anchor_boundary)
+anchor_chat.set_history(anchor_chat_rows, 50, True,
+                        anchor=anchor_boundary)
+for _ in range(20):
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+check("an unread anchor restores after switching to a new QML tab",
+      anchor_switch._qml_host is anchor_host
+      and anchor_switch._qml_bound_widget is anchor_chat
+      and anchor_chat._view is anchor_host
+      and anchor_host.parentWidget() is anchor_container
+      and anchor_container.parent() is anchor_chat._view_slot
+      and anchor_parent_changes.count == 0
+      and not anchor_host.anchor_restore_pending()
+      and anchor_host._model.rowCount() == 37)
+anchor_host.removeEventFilter(anchor_parent_changes)
+anchor_switch.close_all()
+anchor_switch.close()
+app.processEvents()
 
 # Returning to a QML tab after scrolling up history must keep the same
 # reading position (not jump to the newest message).  The shared scene saves
@@ -409,11 +490,13 @@ for _ in range(4):
     app.processEvents()
     QtTest.QTest.qWait(20)
 close_host = close_tabs._qml_host
+close_container = close_tabs._qml_container
 check("closing a new QML tab restores the previous active one",
       close_tabs.current_jid() == "close-b@example.com"
       and close_tabs._qml_bound_widget is close_b
       and close_b._view is close_host
-      and close_host.parent() is close_b._view_slot
+      and close_host.parentWidget() is close_container
+      and close_container.parent() is close_b._view_slot
       and len(close_tabs.findChildren(QmlChatView)) == 1)
 close_tabs.close_chat("close-b@example.com")
 for _ in range(4):
@@ -423,7 +506,8 @@ check("the shared QML scene follows the next activation-history tab",
       close_tabs.current_jid() == "close-c@example.com"
       and close_tabs._qml_bound_widget is close_c
       and close_c._view is close_host
-      and close_host.parent() is close_c._view_slot
+      and close_host.parentWidget() is close_container
+      and close_container.parent() is close_c._view_slot
       and len(close_tabs.findChildren(QmlChatView)) == 1)
 close_tabs.close_all()
 close_tabs.close()

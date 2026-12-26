@@ -805,9 +805,11 @@ class ChatWidget(QtWidgets.QWidget):
             set_key(self.jid)
         view.bind_scene()
         self._view = view
-        # addWidget() reparents the scene directly from the previous slot.
-        # Do not make it a temporary top-level window first.
-        self._view_slot_layout.addWidget(view, stretch=1)
+        # Move the stable wrapper, not the QQuickWidget: reparenting the
+        # QQuickWidget itself can invalidate its RHI surface on some Qt builds.
+        slot = view.parentWidget() or view
+        self._view_slot_layout.addWidget(slot, stretch=1)
+        slot.show()
         view.show()
         view.set_avatar_radius(self._avatar_radius)
         view.set_notes_enabled(self._notes_enabled)
@@ -871,14 +873,15 @@ class ChatWidget(QtWidgets.QWidget):
         except (AttributeError, RuntimeError, TypeError):
             pass
         try:
+            slot = view.parentWidget() or view
             view.hide()
             view.unbind_scene()
             if self._view_slot_layout is not None:
-                self._view_slot_layout.removeWidget(view)
-            # A tab switch reparents the scene through addWidget() on the next
+                self._view_slot_layout.removeWidget(slot)
+            # A tab switch reparents the wrapper through addWidget() on the next
             # tab; only a real teardown should park it as a top-level widget.
             if unparent:
-                view.setParent(None)
+                slot.setParent(None)
         except (AttributeError, RuntimeError):
             pass
         logger.debug("QML[detach] jid=%s unparent=%s", self.jid, unparent)
