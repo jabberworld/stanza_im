@@ -3630,7 +3630,19 @@ class JabberClient:
         if gi.joined:
             return
         gi.joined = True
-        occupants = occupants if occupants is not None else list(gi.users)
+        if gi.users:
+            # Pass rich presence state, not bare nicks: the UI rebuilds its
+            # fresh occupant map from this snapshot and must keep role,
+            # affiliation, real JID and caps/client data that arrived before
+            # the self-presence triggered this join event.
+            snapshot = []
+            for nick, info in gi.users.items():
+                entry = dict(info) if isinstance(info, dict) else {}
+                entry["nick"] = str(nick)
+                snapshot.append(entry)
+            occupants = snapshot
+        elif occupants is None:
+            occupants = []
         logger.info("Joined room %s as %s (%d occupants)%s",
                     room, gi.nick, len(occupants), " [created]" if created else "")
         self.emit("muc_joined", room, subject or gi.subject, occupants, created)
@@ -5134,12 +5146,15 @@ class JabberClient:
 
     def _flush_muc_outbox(self, room: str) -> None:
         """Send messages queued while *room* was not joined, in order."""
-        pending = self._muc_pending_messages.pop(room, None)
+        pending_map = getattr(self, "_muc_pending_messages", None)
+        if not isinstance(pending_map, dict):
+            return
+        pending = pending_map.pop(room, None)
         if not pending:
             return
         gi = self.groupchats.get(room)
         if (gi is None or not gi.joined or not self._muc_connected()):
-            self._muc_pending_messages[room] = pending
+            pending_map[room] = pending
             return
         logger.debug("MUC %s flushing %d queued message(s)",
                      room, len(pending))

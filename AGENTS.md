@@ -677,11 +677,20 @@ rooms (not only bookmark auto-join rooms), preserving credentials and adding
 them to the retry set; `_autojoin_bookmarks` then only adds newly bookmarked
 rooms and skips rooms already joined or with a join in flight. A stream resume
 keeps the live memberships. `join_muc` clears the client's previous occupant
-map and `MainWindow._on_muc_joined` replaces `_muc_users[room]` with the fresh
-occupant dump instead of merging (the server sends no unavailable presences
-for people who vanished while offline), so stale pre-reboot participants
-disappear immediately (`muc_session_reset` also clears the open tabs'
-participant sidebars, join/grace/retry/moderator state).
+map and `MainWindow._on_muc_joined` replaces the membership of
+`_muc_users[room]` with the fresh occupant dump (the server sends no
+unavailable presences for people who vanished while offline), so stale
+pre-reboot participants disappear immediately; for nicks that remain, the join
+merges rich live/previous state instead of blanking it: `JabberClient.
+_emit_muc_joined` passes structured occupant dicts from `gi.users`
+(nick/show/status/role/affiliation/real_jid/caps/client/occupant_id/hats/
+photo_hash) and `MainWindow` combines them with the previous entry and cached
+avatar (`_muc_cached_avatar`, disk `room/nick` or real-JID fallback), while
+the join-time `queue_participant_vcard` calls remain. That keeps roles
+(moderator/owner grouping), real JIDs and avatars for occupants whose initial
+presences arrived before the self-presence, without resurrecting ghosts
+(`muc_session_reset` also clears the open tabs' participant sidebars,
+join/grace/retry/moderator state). [`tests/test_muc_join_state.py`]
 **MUC outbox**: `client.send_muc_message` checks `GroupChatInfo.joined` and
 the transport: when the room is not joined (or we are disconnected) a
 groupchat message is not sent into the void — MUC outgoing rows appear only
@@ -1490,7 +1499,10 @@ which applies a cached card at once (participant TTL 3 days) or appends the nick
 to a single rate-limited background worker (2 requests/s, skipping occupants
 who left); `_seed_muc_chat` uses the same queue for the join-time occupant list
 (never one vCard IQ per occupant); a cached avatar **file** for `room/nick` is used immediately
-(`_muc_cached_avatar`) so a returning nick shows its avatar without a request.
+(`_muc_cached_avatar`) so a returning nick shows its avatar without a request;
+a `_on_muc_joined` snapshot preserves the previous entry's avatar or restores
+it from that file (or the real JID's cache), so cached cards applied before
+the join are not lost by the fresh occupant replacement.
 A card that finally arrives updates **only that participant's row** and its
 messages (`ChatWidget.refresh_participant`; the message avatars are repainted
 with `refresh_avatar_for_sender(..., force=True)`, since the avatar file keeps

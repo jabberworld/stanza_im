@@ -1536,7 +1536,9 @@ Single conversation tab. Layout:
   the misses are fetched one at a time (2/s, departing occupants skipped; the
   join-time `_seed_muc_chat` uses the same queue), and
   a cached avatar file for `room/nick` is used without any request
-  (`_muc_cached_avatar`). A fetched card refreshes only that participant's row
+  (`_muc_cached_avatar`); the fresh join merge preserves previous cached
+  avatars and restores missing ones from disk (or real-JID cache), so cards
+  applied before the join are not lost. A fetched card refreshes only that participant's row
   and its messages (`ChatWidget.refresh_participant`; the messages are repainted
   with `refresh_avatar_for_sender(..., force=True)` because the avatar path and
   sender JID stay the same), never the roster or the whole list. A cached card
@@ -2206,7 +2208,13 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   flight. `MainWindow._on_muc_session_reset` clears stale `_muc_users`,
   `_muc_joined`, grace/retry/moderator state and every open room's sidebar;
   `join_muc` clears the client occupant map and `_on_muc_joined` replaces the
-  UI occupant map with the fresh dump instead of merging it. Stream resume
+  UI occupant membership with the fresh dump instead of keeping ghosts, but
+  merges rich state for nicks still present: `_emit_muc_joined` passes
+  structured occupant dicts from `gi.users`, and `_on_muc_joined` combines
+  live role/affiliation/real_jid/caps/client fields with the previous entry
+  and cached avatar (`_muc_cached_avatar`, including `room/nick` and real-JID
+  disk fallback), so pre-self-presence occupants keep their moderator grouping,
+  real JIDs and avatars while absent participants are dropped. Stream resume
   keeps memberships unchanged. The fetched list is handed to the Bookmarks tab
   once (`bookmarks_snapshot()`). PEP subscriptions are gated by the contact's
   advertised caps and paced by a semaphore, so RSS/transport peers do not get a

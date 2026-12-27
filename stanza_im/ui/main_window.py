@@ -3411,6 +3411,87 @@ class MainWindow(QtWidgets.QMainWindow):
                 logger.debug("Could not drop MUC outbox for %s", room,
                              exc_info=True)
 
+    @staticmethod
+    def _muc_join_occupant(occ):
+        """Normalize one join occupant entry to ``(nick, rich_fields)``."""
+        if isinstance(occ, dict):
+            info = dict(occ)
+            return str(info.get("nick") or ""), info
+        if isinstance(occ, str):
+            return occ, {}
+        if isinstance(occ, (tuple, list)) and occ:
+            nick = str(occ[0] or "")
+            info = (dict(occ[1]) if len(occ) > 1
+                    and isinstance(occ[1], dict) else {})
+            return nick, info
+        try:
+            frm = str(occ["from"])
+        except Exception:  # noqa: BLE001 - plain string/object fallback
+            return str(occ or ""), {}
+        nick = frm.split("/", 1)[1] if "/" in frm else frm
+        info: dict = {}
+        for key in ("show", "status"):
+            try:
+                info[key] = str(occ[key] or "")
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            muc = occ["muc"]
+            info["role"] = str(muc.get("role", "") or "")
+            info["affiliation"] = str(muc.get("affiliation", "") or "")
+            item = muc["item"]
+            if item is not None:
+                info["real_jid"] = str(item.get("jid", "") or "")
+        except Exception:  # noqa: BLE001
+            pass
+        return nick, info
+
+    def _muc_join_user(self, room: str, nick: str, occ_info: dict,
+                       previous: dict, live: dict) -> dict:
+        """Build one fresh join occupant while keeping rich presence/cache."""
+        previous = previous if isinstance(previous, dict) else {}
+        occ_info = occ_info if isinstance(occ_info, dict) else {}
+        live = live if isinstance(live, dict) else {}
+        entry = dict(previous)
+        entry["nick"] = nick
+        source = live if live else occ_info
+        for key in ("show", "status", "role", "affiliation"):
+            if key in source:
+                entry[key] = str(source.get(key) or "")
+            elif key in occ_info:
+                entry[key] = str(occ_info.get(key) or "")
+            else:
+                entry[key] = str(previous.get(key) or "")
+        if not entry.get("show"):
+            entry["show"] = "online"
+        entry["real_jid"] = str(
+            live.get("real_jid") or occ_info.get("real_jid")
+            or previous.get("real_jid") or "")
+        for key in ("caps_node", "caps_ver", "caps_hash", "occupant_id",
+                    "client", "client_version", "client_os", "client_tzo",
+                    "photo_hash"):
+            value = live.get(key)
+            if value in (None, ""):
+                value = occ_info.get(key)
+            if value in (None, ""):
+                value = previous.get(key)
+            entry[key] = value if value not in (None, "") else ""
+        hats = live.get("hats") or occ_info.get("hats") or previous.get("hats")
+        entry["hats"] = list(hats or [])
+        avatar_file, avatar_jid = self._muc_cached_avatar(
+            room, nick, previous)
+        if not avatar_file and entry["real_jid"]:
+            bare = entry["real_jid"].split("/", 1)[0]
+            if bare and has_avatar(bare):
+                avatar_file = avatar_path(bare)
+                avatar_jid = bare
+        entry["avatar_path"] = avatar_file
+        entry["avatar_jid"] = avatar_jid
+        entry["status_updated"] = (
+            previous.get("status_updated")
+            or time.strftime("%Y-%m-%d %H:%M:%S"))
+        return entry
+
     def _on_muc_joined(self, room: str, subject: str, occupants,
                        created: bool = False):
         self._muc_join_tries.pop(room, None)
@@ -3459,22 +3540,40 @@ class MainWindow(QtWidgets.QMainWindow):
         self._apply_muji_support(room)
         self._apply_muc_admin(room)
         self._apply_omemo_support(room)
-        # A join always starts a fresh occupant list.  Never merge it into a
-        # pre-reconnect/rejoin dictionary: old participants would stay forever
-        # because the server sends no unavailable presences for them.
+        # A join always starts a fresh occupant list.  Never keep participants
+        # absent from the new membership (the server sends no unavailable
+        # presences for people who vanished while offline), but merge rich
+        # presence and avatar state for nicks that are still present: initial
+        # presences arrive before the self-presence that triggers this event.
+        previous_users = self._muc_users.get(room, {})
+        if not isinstance(previous_users, dict):
+            previous_users = {}
+        live_users: dict = {}
+        if self._client is not None:
+            gi = self._client.groupchats.get(room)
+            if gi is not None and isinstance(getattr(gi, "users", None), dict):
+                live_users = gi.users
+        ordered: list[tuple[str, dict]] = []
+        seen: set[str] = set()
+        for occ in occupants or []:
+            nick, occ_info = self._muc_join_occupant(occ)
+            if not nick or nick in seen:
+                continue
+            seen.add(nick)
+            ordered.append((nick, occ_info))
+        for nick in live_users:
+            nick = str(nick or "")
+            if not nick or nick in seen:
+                continue
+            seen.add(nick)
+            ordered.append((nick, {}))
         users: dict[str, dict] = {}
         self._muc_users[room] = users
-        for occ in occupants or []:
-            if isinstance(occ, str):
-                nick = occ
-            elif isinstance(occ, (tuple, list)) and occ:
-                nick = occ[0]
-            else:
-                nick = str(occ)
-            users.setdefault(nick, {
-                "nick": nick, "show": "online", "status": "",
-                "role": "", "affiliation": "",
-            })
+        for nick, occ_info in ordered:
+            users[nick] = self._muc_join_user(
+                room, nick, occ_info,
+                previous_users.get(nick) or {},
+                live_users.get(nick) or {})
         if chat:
             self_nick = self._muc_self_nicks.get(room, "")
             chat.set_self_nick(self_nick)
