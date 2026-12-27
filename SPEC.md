@@ -1668,6 +1668,9 @@ is true, a `speaker.svg` badge immediately after it in the left-side
 `_TabStatusIcons` tab-button widget (the only slot for two icons on QTabBar;
 the text shifts right, paused/stopped hides the speaker, and an absent status
 shows only the speaker); tab moves and closes keep the widget with its tab.
+Width changes call `_TabBar.relayout_tab()` to force a fresh tab rect and
+repaint the old+new area, preventing nick overlap and stale pixels on a
+background tab.
 QtMultimedia remains lazily imported (never from `ChatView.qml` or
 `InlineMedia.qml`).
 

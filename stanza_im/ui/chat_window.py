@@ -29,6 +29,9 @@ class _TabStatusIcons(QtWidgets.QWidget):
         super().__init__(parent)
         self.setAttribute(
             QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(
+            QtCore.Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setAutoFillBackground(False)
         self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed,
                            QtWidgets.QSizePolicy.Policy.Fixed)
         self._status = QtGui.QPixmap()
@@ -93,6 +96,18 @@ class _TabBar(QtWidgets.QTabBar):
         super().__init__(parent)
         self.setExpanding(False)
         self.setTabsClosable(True)
+
+    def relayout_tab(self, index: int) -> None:
+        """Force QTabBar to recalculate one tab after a button width change.
+
+        ``setTabButton``/``updateGeometry`` alone leaves the cached tab rect
+        at the old width until the tab text itself changes; setting the same
+        text triggers QTabBar's internal layout pass without touching the
+        unread caption or tab colours.
+        """
+        if 0 <= index < self.count():
+            self.setTabText(index, self.tabText(index))
+            self.updateGeometry()
 
     def mousePressEvent(self, event):
         if event.button() == QtCore.Qt.MouseButton.MiddleButton:
@@ -1059,6 +1074,11 @@ class ChatWindow(QtWidgets.QMainWindow):
         if index < 0:
             return
         tab_bar = self._tab_widget.tabBar()
+        before = tab_bar.tabRect(index)
+        current = tab_bar.tabButton(
+            index, QtWidgets.QTabBar.ButtonPosition.LeftSide)
+        old_width = current.width() if isinstance(current, _TabStatusIcons) else 0
+        layout_changed = False
         show = self._tab_status.get(jid)
         status_pix = QtGui.QPixmap()
         if show and self._icons:
@@ -1070,28 +1090,37 @@ class ChatWindow(QtWidgets.QMainWindow):
         active, playing = self._tab_audio_state.get(jid, (False, False))
         speaker_pix = self._tab_speaker_pixmap() if playing else QtGui.QPixmap()
         if status_pix.isNull() and speaker_pix.isNull():
-            if (jid in self._tab_status_icons
-                    or tab_bar.tabButton(
-                        index, QtWidgets.QTabBar.ButtonPosition.LeftSide)
-                    is not None):
+            if (jid in self._tab_status_icons or current is not None):
                 self._drop_tab_status_widget(
                     tab_bar, index, jid, self._tab_status_icons)
-            return
-        button = tab_bar.tabButton(
-            index, QtWidgets.QTabBar.ButtonPosition.LeftSide)
-        if not isinstance(button, _TabStatusIcons):
-            if button is not None:
+                layout_changed = True
+        else:
+            button = current
+            if not isinstance(button, _TabStatusIcons):
+                if button is not None:
+                    tab_bar.setTabButton(
+                        index, QtWidgets.QTabBar.ButtonPosition.LeftSide,
+                        None)
+                    try:
+                        button.deleteLater()
+                    except RuntimeError:
+                        pass
+                button = _TabStatusIcons(tab_bar)
                 tab_bar.setTabButton(
-                    index, QtWidgets.QTabBar.ButtonPosition.LeftSide, None)
-                try:
-                    button.deleteLater()
-                except RuntimeError:
-                    pass
-            button = _TabStatusIcons(tab_bar)
-            tab_bar.setTabButton(
-                index, QtWidgets.QTabBar.ButtonPosition.LeftSide, button)
-        self._tab_status_icons[jid] = button
-        button.set_icons(status_pix, speaker_pix)
+                    index, QtWidgets.QTabBar.ButtonPosition.LeftSide, button)
+                layout_changed = True
+            self._tab_status_icons[jid] = button
+            button.set_icons(status_pix, speaker_pix)
+            if button.width() != old_width:
+                layout_changed = True
+        if layout_changed:
+            relayout = getattr(tab_bar, "relayout_tab", None)
+            if callable(relayout):
+                relayout(index)
+            else:
+                tab_bar.updateGeometry()
+        after = tab_bar.tabRect(index)
+        tab_bar.update(before.united(after))
 
     def tab_audio_state(self, jid: str) -> tuple[bool, bool]:
         """Return (active, playing) inline-audio state for *jid*."""

@@ -1591,7 +1591,11 @@ icon and, while `playing` is true, a `speaker.svg` badge immediately after it
 in the left-side `_TabStatusIcons` tab-button widget (QTabBar has only one
 `tabIcon`, so the widget reserves width and shifts the text right; paused or
 stopped audio hides the speaker, no status shows only the speaker, and tab
-move/close cleanup keeps the widget with its tab). A
+move/close cleanup keeps the widget with its tab). Changing the widget width
+runs `_TabBar.relayout_tab()` (a same-text `setTabText` invalidates QTabBar's
+cached tab rect) and repaints the old+new tab rect, so the speaker never
+overlaps the nick and disappearing badges leave no stale text pixels even on
+an inactive tab. A
 shared QML selection controller tracks an anchor/focus
 shared QML selection controller tracks an anchor/focus
 `(row, segment, character)` triple: sender, timestamp, reply quote and body are

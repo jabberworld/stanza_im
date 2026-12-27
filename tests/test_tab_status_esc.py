@@ -55,6 +55,16 @@ def _tab_has_audio(cw, jid):
     return bool(widget is not None and widget.has_audio_indicator())
 
 
+def _tab_geometry(cw, jid):
+    index = cw._tab_widget.indexOf(cw._tabs[jid])
+    bar = cw._tab_widget.tabBar()
+    option = QtWidgets.QStyleOptionTab()
+    bar.initStyleOption(option, index)
+    text_rect = bar.style().subElementRect(
+        QtWidgets.QStyle.SubElement.SE_TabBarTabText, option, bar)
+    return bar.tabRect(index), text_rect
+
+
 # ── 1:1 chat tab status icons ──────────────────────────────────────
 
 cw = ChatWindow(theme, icons=icons)
@@ -114,20 +124,30 @@ check("status tabs start without an audio indicator",
       and not _tab_has_audio(cw, "alice@example.com")
       and _tab_has_status(cw, "bob@example.com")
       and not _tab_has_audio(cw, "bob@example.com"))
+_status_rect, _status_text = _tab_geometry(cw, "alice@example.com")
 cw._set_tab_audio_state("alice@example.com", True, True)
 _alice_button = _tab_status_widget(cw, "alice@example.com")
+_play_rect, _play_text = _tab_geometry(cw, "alice@example.com")
 check("playing audio adds the speaker immediately after status",
       _alice_button.has_status() and _alice_button.has_audio_indicator()
       and _alice_button.width() == 34
       and _alice_button.speaker_pixmap().width() > 0)
+check("the speaker expands the tab instead of overlapping the nick",
+      _play_rect.width() == _status_rect.width() + 18
+      and _alice_button.geometry().right() < _play_text.left()
+      and _play_text.width() == _status_text.width())
 check("the speaker does not appear on the other tab",
       not _tab_has_audio(cw, "bob@example.com"))
 cw._set_tab_audio_state("alice@example.com", True, False)
 _alice_paused = _tab_status_widget(cw, "alice@example.com")
+_paused_rect, _paused_text = _tab_geometry(cw, "alice@example.com")
 check("pausing hides the speaker but keeps the status icon",
       _alice_paused is not None and _alice_paused.has_status()
       and not _alice_paused.has_audio_indicator()
       and _alice_paused.width() == 16)
+check("pausing restores the original tab width and text position",
+      _paused_rect == _status_rect and _paused_text == _status_text
+      and _alice_paused.geometry().right() < _paused_text.left())
 cw._set_tab_audio_state("alice@example.com", True, True)
 check("resuming shows the speaker again",
       _tab_has_status(cw, "alice@example.com")
@@ -141,6 +161,18 @@ cw._set_tab_audio_state("bob@example.com", False, False)
 check("stopping audio removes the speaker",
       not _tab_has_audio(cw, "bob@example.com")
       and _tab_has_status(cw, "bob@example.com"))
+# Stop the owner while a different tab is active: the old tab must shrink
+# and repaint without leaving the speaker area over stale text.
+cw._set_tab_audio_state("alice@example.com", True, True)
+cw._tab_widget.setCurrentIndex(
+    cw._tab_widget.indexOf(cw._tabs["bob@example.com"]))
+cw._set_tab_audio_state("alice@example.com", False, False)
+_bg_rect, _bg_text = _tab_geometry(cw, "alice@example.com")
+check("stopping background audio restores the owner tab geometry",
+      not _tab_has_audio(cw, "alice@example.com")
+      and _bg_rect == _status_rect and _bg_text == _status_text
+      and _tab_status_widget(cw, "alice@example.com").geometry().right()
+      < _bg_text.left())
 cw.set_contact_status("alice@example.com", None)
 cw._set_tab_audio_state("alice@example.com", True, True)
 check("audio without a status icon shows only the speaker",
