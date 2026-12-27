@@ -718,6 +718,10 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             media.setdefault("playbackFile", "")
             media.setdefault("playbackPending", False)
             media.setdefault("playbackError", "")
+            media.setdefault(
+                "resolvedUrl",
+                str(media.get("resolved_url") or media.get("resolvedUrl")
+                    or ""))
         service = getattr(self._theme, "_media", None)
         thumb_path = ""
         if service is not None and media.get("url"):
@@ -753,6 +757,12 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 register = getattr(service, "register_media", None)
                 if callable(register):
                     register(media)
+                resolve = getattr(service, "resolved_url", None)
+                if callable(resolve):
+                    resolved = resolve(url)
+                    if resolved:
+                        media["resolvedUrl"] = str(resolved)
+                        media["resolved_url"] = str(resolved)
             except Exception:
                 pass
         if media.get("kind") == "image":
@@ -872,16 +882,20 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             return False
 
     def _body_without_media_url(self, body: str, media: dict) -> str:
-        """Strip the media fallback URL once its card replaces the link."""
+        """Strip all media URLs once the preview card replaces the link."""
         text = body
         try:
             text, _visible = self._theme._media_body(body, media)
         except Exception:  # noqa: BLE001
             text = body
-        url = str((media or {}).get("url") or "")
-        if url and url in text:
-            text = text.replace(url, "", 1)
-            text = re.sub(r"[ \t]{2,}", " ", text).strip()
+        try:
+            from stanza_im.include.media import strip_media_urls
+            text = strip_media_urls(text, media)
+        except Exception:  # noqa: BLE001 - fall back to the primary URL only
+            url = str((media or {}).get("url") or "")
+            if url and url in text:
+                text = text.replace(url, "", 1)
+                text = re.sub(r"[ \t]{2,}", " ", text).strip()
         return text
 
     def _body_html(self, values: dict, body_text: str | None = None) -> str:
@@ -1584,11 +1598,19 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         except Exception:
             local = ""
         if local:
-            self._update_media_fields(url, {
+            values = {
                 "playbackFile": QtCore.QUrl.fromLocalFile(local).toString(),
                 "playbackPending": False,
                 "playbackError": "",
-            })
+            }
+            try:
+                resolved = service.resolved_url(url)
+            except Exception:
+                resolved = ""
+            if resolved:
+                values["resolvedUrl"] = resolved
+                values["resolved_url"] = resolved
+            self._update_media_fields(url, values)
             return
         if url in self._media_prepare_pending:
             return
@@ -1605,11 +1627,19 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             if not path:
                 self._prepare_media_failed(url, "Media playback failed")
                 return
-            self._update_media_fields(url, {
+            values = {
                 "playbackFile": QtCore.QUrl.fromLocalFile(path).toString(),
                 "playbackPending": False,
                 "playbackError": "",
-            })
+            }
+            try:
+                resolved = service.resolved_url(url)
+            except Exception:
+                resolved = ""
+            if resolved:
+                values["resolvedUrl"] = resolved
+                values["resolved_url"] = resolved
+            self._update_media_fields(url, values)
 
         def _error(exc) -> None:
             self._media_prepare_pending.discard(url)
@@ -1632,6 +1662,13 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         service = getattr(self._theme, "_media", None)
         path = ""
         if service is not None:
+            try:
+                resolved = service.resolved_url(url)
+                if resolved:
+                    values["resolvedUrl"] = str(resolved)
+                    values["resolved_url"] = str(resolved)
+            except Exception:
+                pass
             try:
                 path = service.cache.thumb_path(url) or ""
                 if path:
@@ -2273,11 +2310,24 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         if action_text:
             menu.addAction(tr("ctx_share"),
                            lambda t=action_text: self.share_requested.emit(t))
+        row = (self._model.row(self._model.find_index(ref)) or {}
+               if ref else {})
         if media_url:
+            row_media = row.get("media") or {}
+            copy_url = str(row_media.get("resolvedUrl") or "") or media_url
+            resolver = getattr(getattr(self._theme, "_media", None),
+                               "resolved_url", None)
+            if callable(resolver):
+                try:
+                    resolved = resolver(media_url)
+                except Exception:  # noqa: BLE001
+                    resolved = ""
+                if resolved:
+                    copy_url = str(resolved)
             menu.addSeparator()
             menu.addAction(
                 tr("media_copy_link"),
-                lambda u=media_url:
+                lambda u=copy_url:
                 self.media_copy_requested.emit(u))
             menu.addAction(
                 tr("media_save"),
@@ -2286,8 +2336,6 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 tr("media_open_viewer"),
                 lambda u=media_url, k="image":
                 self.media_open_requested.emit(u, k))
-        row = (self._model.row(self._model.find_index(ref)) or {}
-               if ref else {})
         if ref:
             menu.addSeparator()
             menu.addAction(

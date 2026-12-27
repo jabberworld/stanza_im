@@ -704,7 +704,14 @@ class ChatThemeFactory:
                     text = text[:start] + text[end:]
             except (TypeError, ValueError, IndexError):
                 pass
-        return text, bool(url) and url in text
+        try:
+            from stanza_im.include.media import strip_media_urls
+            primary_visible = bool(url) and url in text
+            text = strip_media_urls(
+                text, media, keep=(url,) if primary_visible else ())
+        except Exception:  # noqa: BLE001 - keep the primary-only fallback
+            primary_visible = bool(url) and url in text
+        return text, primary_visible
 
     def render_message(self, sender: str, body: str, timestamp: str,
                        direction: str, is_next: bool = False,

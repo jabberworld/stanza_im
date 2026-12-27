@@ -12006,8 +12006,43 @@ class MainWindow(QtWidgets.QMainWindow):
         if url:
             self._media_service.request(url, force=True)
 
+    def _canonical_media_url(self, url: str) -> str:
+        """Return the candidate URL that actually downloaded *url*."""
+        url = str(url or "")
+        if not url:
+            return ""
+        service = self.__dict__.get("_media_service")
+        resolver = getattr(service, "resolved_url", None)
+        if callable(resolver):
+            try:
+                resolved = resolver(url)
+            except Exception:  # noqa: BLE001 - fall back to the supplied URL
+                resolved = ""
+            if resolved:
+                return str(resolved)
+        return url
+
+    def _canonicalize_media_content(self, content: str) -> str:
+        """Replace media primary URLs in shared/forwarded text with resolved ones."""
+        text = str(content or "")
+        if not text:
+            return text
+        try:
+            from stanza_im.include.media import media_kind
+            from stanza_im.include.utils import extract_urls
+            for url in extract_urls(text):
+                if media_kind(url) is None:
+                    continue
+                resolved = self._canonical_media_url(url)
+                if resolved and resolved != url:
+                    text = text.replace(url, resolved)
+        except Exception:  # noqa: BLE001 - best effort
+            pass
+        return text
+
     def _on_media_copy_requested(self, url: str):
-        QtWidgets.QApplication.clipboard().setText(url or "")
+        QtWidgets.QApplication.clipboard().setText(
+            self._canonical_media_url(url))
 
     # ── Share (forward a URL/media/selection to contacts & conferences) ──
 
@@ -12113,9 +12148,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_share_requested(self, content: str, parent=None, media=None) -> None:
         """Open the share window for a chat URL/media/selection or xmpp: body."""
-        content = (content or "").strip()
+        content = self._canonicalize_media_content((content or "").strip())
         if not self._client or not content:
             return
+        if isinstance(media, dict) and media.get("url"):
+            media = dict(media)
+            media["url"] = self._canonical_media_url(media.get("url"))
         if media is None:
             media = self._resolve_share_media(content)
         from stanza_im.ui.share_dialog import ShareDialog
@@ -12149,11 +12187,23 @@ class MainWindow(QtWidgets.QMainWindow):
         url = match.group(0).rstrip(").,;!?")
         if media_kind(url) is None:
             return None
+        effective = self._canonical_media_url(url)
         media = self._chat_window.media_for_url(url)
+        if media is None and effective != url:
+            media = self._chat_window.media_for_url(effective)
         if media:
-            return media
-        cached = self._media_cache.info(url) if self._media_cache else {}
-        out: dict = {"url": url, "name": filename_from_url(url)}
+            out = dict(media)
+            out["url"] = effective or url
+            out.pop("fallback_urls", None)
+            out.pop("resolved_url", None)
+            out.pop("resolvedUrl", None)
+            return out
+        cached = {}
+        if self._media_cache:
+            cached = self._media_cache.info(url) or {}
+            if not cached and effective != url:
+                cached = self._media_cache.info(effective) or {}
+        out: dict = {"url": effective or url, "name": filename_from_url(url)}
         if cached.get("mime"):
             out["media_type"] = cached["mime"]
         if cached.get("size"):

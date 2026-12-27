@@ -82,6 +82,8 @@ class MediaPreviewService(QtCore.QObject):
         self._fallbacks: dict[str, list[str]] = {}
         self._fallback_order: list[str] = []
         self._MAX_FALLBACKS = 500
+        self._resolved: dict[str, str] = {}
+        self._legacy_resolution_tried: set[str] = set()
         self._preview_sem = None
         self._preview_loop = None
         self._original_ready.connect(self._deliver_original_ready)
@@ -333,13 +335,15 @@ class MediaPreviewService(QtCore.QObject):
         try:
             async with self._preview_semaphore():
                 try:
-                    raw = await asyncio.to_thread(self._download, url)
+                    raw, resolved = await asyncio.to_thread(
+                        self._download_with_url, url)
                 except Exception as exc:  # noqa: BLE001
                     self._remember_failure(url)
                     logger.debug("media preview download failed for %s: %s",
                                  url, exc)
                     self.failed.emit(url)
                     return
+                self._note_resolved(url, resolved)
                 try:
                     thumb = await asyncio.to_thread(self._make_thumb, raw)
                 except Exception as exc:  # noqa: BLE001
@@ -351,7 +355,7 @@ class MediaPreviewService(QtCore.QObject):
                 if not valid_image_bytes(thumb):
                     raise RuntimeError("invalid generated thumbnail")
                 self._cache.store(url, original_bytes=raw, thumb_bytes=thumb,
-                                  kind="image")
+                                  kind="image", resolved_url=resolved)
             uri = self._data_uri(thumb)
             self._remember_thumb(url, uri)
             self.thumbnail_ready.emit(url, uri)
@@ -365,7 +369,7 @@ class MediaPreviewService(QtCore.QObject):
     def _fetch_thread(self, url: str) -> None:
         try:
             try:
-                raw = self._download(url)
+                raw, resolved = self._download_with_url(url)
             except Exception as exc:  # noqa: BLE001
                 self._remember_failure(url)
                 logger.debug("media preview download failed for %s: %s",
@@ -373,6 +377,7 @@ class MediaPreviewService(QtCore.QObject):
                 QtCore.QTimer.singleShot(
                     0, lambda: self.failed.emit(url))
                 return
+            self._note_resolved(url, resolved)
             try:
                 thumb = self._make_thumb(raw)
             except Exception as exc:  # noqa: BLE001
@@ -385,7 +390,7 @@ class MediaPreviewService(QtCore.QObject):
             if not valid_image_bytes(thumb):
                 raise RuntimeError("invalid generated thumbnail")
             self._cache.store(url, original_bytes=raw, thumb_bytes=thumb,
-                              kind="image")
+                              kind="image", resolved_url=resolved)
             uri = self._data_uri(thumb)
             self._remember_thumb(url, uri)
             QtCore.QTimer.singleShot(
@@ -446,6 +451,7 @@ class MediaPreviewService(QtCore.QObject):
         while len(self._fallback_order) > self._MAX_FALLBACKS:
             old = self._fallback_order.pop(0)
             self._fallbacks.pop(old, None)
+        self._maybe_revalidate_legacy(primary, media)
 
     def _candidate_urls(self, url: str) -> list[str]:
         candidates = [url]
@@ -454,6 +460,52 @@ class MediaPreviewService(QtCore.QObject):
             if candidate and candidate not in candidates:
                 candidates.append(candidate)
         return candidates
+
+    def resolved_url(self, url: str) -> str:
+        """Return the candidate URL that last downloaded *url*, if known."""
+        url = str(url or "")
+        if not url:
+            return ""
+        value = self._resolved.get(url)
+        if value:
+            return value
+        try:
+            value = self._cache.resolved_url(url) or ""
+        except Exception:  # noqa: BLE001 - best effort lookup
+            value = ""
+        if value:
+            self._resolved[url] = value
+        return value
+
+    def _note_resolved(self, url: str, candidate: str) -> None:
+        if url and candidate:
+            self._resolved[str(url)] = str(candidate)
+
+    def _maybe_revalidate_legacy(self, url: str, media: dict) -> None:
+        """Re-resolve old fallback cache entries that lack ``resolved_url``."""
+        url = str(url or "")
+        if not url or url in self._legacy_resolution_tried:
+            return
+        if self.resolved_url(url):
+            return
+        fallbacks = [str(value) for value in (media.get("fallback_urls") or [])
+                     if str(value)]
+        if not fallbacks:
+            return
+        if media_mod.media_kind(url, media.get("media_type")) != "image":
+            return
+        if not mode_allows(self._mode, "image"):
+            return
+        try:
+            cached = bool(self._cache.has_thumb(url)
+                          or self._cache.original_path(url))
+        except Exception:  # noqa: BLE001
+            cached = False
+        if not cached:
+            return
+        self._legacy_resolution_tried.add(url)
+        logger.debug("media legacy cache without resolved URL: %s", url)
+        self.request(url, force=True)
 
     def _verify(self, url: str, raw: bytes) -> bool:
         """Verify announced hashes; return False when a mismatch was found."""
@@ -509,7 +561,7 @@ class MediaPreviewService(QtCore.QObject):
             raw = b"".join(chunks)
         return raw, self._verify(url, raw)
 
-    def _download(self, url: str) -> bytes:
+    def _download_with_url(self, url: str) -> tuple[bytes, str]:
         last_exc = None
         for candidate in self._candidate_urls(url):
             try:
@@ -522,7 +574,8 @@ class MediaPreviewService(QtCore.QObject):
                 if candidate != url:
                     logger.debug("media fallback used for %s: %s",
                                  url, candidate)
-                return raw
+                self._note_resolved(url, candidate)
+                return raw, candidate
             except Exception as exc:  # noqa: BLE001 - try the next candidate
                 last_exc = exc
                 if candidate != url:
@@ -531,6 +584,10 @@ class MediaPreviewService(QtCore.QObject):
         if last_exc is not None:
             raise last_exc
         raise RuntimeError("media download failed")
+
+    def _download(self, url: str) -> bytes:
+        raw, _resolved = self._download_with_url(url)
+        return raw
 
     def _download_aesgcm(self, url: str) -> bytes:
         """Download an XEP-0454 ``aesgcm://`` file and decrypt it."""
@@ -626,8 +683,10 @@ class MediaPreviewService(QtCore.QObject):
         path = self._cache.original_path(url)
         if path:
             return path
-        raw = await asyncio.to_thread(self._download, url)
-        return self._cache.store(url, original_bytes=raw)
+        raw, resolved = await asyncio.to_thread(self._download_with_url, url)
+        self._note_resolved(url, resolved)
+        return self._cache.store(url, original_bytes=raw,
+                                 resolved_url=resolved)
 
     @QtCore.pyqtSlot(object, str)
     def _deliver_original_ready(self, callback, path: str) -> None:
@@ -664,11 +723,13 @@ class MediaPreviewService(QtCore.QObject):
 
         def _work():
             try:
-                raw = self._download(url)
-                resolved = self._cache.store(url, original_bytes=raw)
-                if not resolved:
+                raw, resolved_url = self._download_with_url(url)
+                self._note_resolved(url, resolved_url)
+                resolved_path = self._cache.store(
+                    url, original_bytes=raw, resolved_url=resolved_url)
+                if not resolved_path:
                     raise RuntimeError("could not cache media file")
-                self._original_ready.emit(on_ready, resolved)
+                self._original_ready.emit(on_ready, resolved_path)
             except Exception as exc:  # noqa: BLE001
                 if on_error is not None:
                     self._original_failed.emit(on_error, exc)

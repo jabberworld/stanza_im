@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
@@ -84,6 +85,51 @@ def media_kind(url: str, media_type: str | None = None) -> str | None:
     if ext in VIDEO_EXTS:
         return "video"
     return None
+
+
+def media_candidate_urls(media: dict | None) -> list[str]:
+    """All URLs that may represent *media*: primary, resolved and fallbacks."""
+    media = media or {}
+    found: list[str] = []
+    for key in ("url", "resolved_url", "resolvedUrl"):
+        value = str(media.get(key) or "").strip()
+        if value and value not in found:
+            found.append(value)
+    for value in media.get("fallback_urls") or []:
+        value = str(value or "").strip()
+        if value and value not in found:
+            found.append(value)
+    return found
+
+
+def media_effective_url(media: dict | None) -> str:
+    """The user-facing media URL: the resolved candidate when known."""
+    media = media or {}
+    return str(media.get("resolved_url") or media.get("resolvedUrl")
+               or media.get("url") or "")
+
+
+def strip_media_urls(text: str, media: dict | None,
+                     keep: tuple[str, ...] | list[str] = ()) -> str:
+    """Remove media candidate URLs from visible body text.
+
+    Used when a preview card replaces the raw link.  Other text, captions and
+    unrelated links stay intact; the returned text has runs of spaces
+    collapsed only when something was removed.
+    """
+    out = str(text or "")
+    kept = {str(url) for url in (keep or ()) if url}
+    candidates = [url for url in media_candidate_urls(media)
+                  if url not in kept]
+    candidates.sort(key=len, reverse=True)
+    changed = False
+    for url in candidates:
+        if url and url in out:
+            out = out.replace(url, "")
+            changed = True
+    if changed:
+        out = re.sub(r"[ \t]{2,}", " ", out).strip()
+    return out
 
 
 def verify_hash_details(raw: bytes, expected: dict | None) -> list[dict]:
@@ -333,7 +379,7 @@ class MediaCache:
         return path
 
     def info(self, url: str) -> dict:
-        """Return the cached ``{mime, size, kind}`` for *url* (empty if none)."""
+        """Return cached ``{mime, size, kind, duration, resolved_url}``."""
         entry = self._index.get(url_key(url))
         if not entry:
             return {}
@@ -346,7 +392,16 @@ class MediaCache:
             out["kind"] = str(entry["kind"])
         if entry.get("duration"):
             out["duration"] = float(entry["duration"])
+        if entry.get("resolved_url"):
+            out["resolved_url"] = str(entry["resolved_url"])
         return out
+
+    def resolved_url(self, url: str) -> str:
+        """Return the candidate URL that last downloaded *url*, if known."""
+        entry = self._index.get(url_key(str(url or "")))
+        if not entry:
+            return ""
+        return str(entry.get("resolved_url") or "")
 
     def _touch(self, key: str) -> None:
         entry = self._index.get(key)
@@ -361,7 +416,8 @@ class MediaCache:
 
     def store(self, url: str, original_bytes: bytes | None = None,
               thumb_bytes: bytes | None = None, mime: str = "",
-              kind: str = "", duration: float = 0.0) -> str | None:
+              kind: str = "", duration: float = 0.0,
+              resolved_url: str = "") -> str | None:
         """Persist originals/thumbnails for *url*; returns the written path."""
         try:
             os.makedirs(self._dir, exist_ok=True)
@@ -377,6 +433,8 @@ class MediaCache:
             entry["mime"] = mime
         if duration:
             entry["duration"] = float(duration)
+        if resolved_url:
+            entry["resolved_url"] = str(resolved_url)
         written = None
         if original_bytes is not None:
             path = self._original_path(key)

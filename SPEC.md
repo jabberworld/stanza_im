@@ -3518,10 +3518,20 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   fallback body range.
   It is passed as `media=` through the message events and stored in the
   history `media` JSON column. A differing OOB/body media URL is kept in
-  `fallback_urls`; `MediaPreviewService` retries it only after the SIMS URL
-  fails and rejects a fallback whose announced hash/size does not match, so a
-  broken bridge source does not change normal SIMS behaviour. The viewer uses
-  the same fallback resolver, and old history rows derive it from their body.
+  `fallback_urls`; `MediaPreviewService._download_with_url` retries it only
+  after the SIMS URL fails and rejects a fallback whose announced hash/size
+  does not match, so a broken bridge source does not change normal SIMS
+  behaviour. The successful candidate is persisted as `resolved_url` in the
+  media-cache index and exposed by `resolved_url()`; legacy cached fallback
+  entries without it are revalidated once. The primary remains the
+  download/cache key, while copy/share/open-in-browser/display actions use the
+  resolved URL (`MainWindow._canonical_media_url`/`_canonicalize_media_content`,
+  `MediaViewer._display_url`, QML `resolvedUrl`, `media_for_url` matching all
+  candidates). When a preview replaces the body link, QML
+  `_body_without_media_url` and WebEngine `_media_body` strip every candidate
+  (`media_candidate_urls`) via `strip_media_urls`, keeping captions and
+  unrelated links. The viewer uses the same fallback resolver, and old history
+  rows derive it from their body.
 - Rendering (`ChatThemeFactory.render_message(media=…)`): the fallback body
   range is stripped and a file card (name, size) plus the preview (classified
   by the announced media-type when the URL has no useful extension) is shown.

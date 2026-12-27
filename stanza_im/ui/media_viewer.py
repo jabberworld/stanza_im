@@ -161,6 +161,18 @@ class MediaViewer(QtWidgets.QMainWindow):
         if self._fullscreen_hint:
             QtCore.QTimer.singleShot(0, self.showFullScreen)
 
+    def _display_url(self) -> str:
+        """The working candidate URL for copy/share (primary stays for cache)."""
+        resolver = getattr(self._service, "resolved_url", None)
+        if callable(resolver):
+            try:
+                resolved = resolver(self._url)
+            except Exception:  # noqa: BLE001 - fall back to the primary URL
+                resolved = ""
+            if resolved:
+                return str(resolved)
+        return str(self._url or "")
+
     # ── Floating action overlay ───────────────────────────────────
 
     def _build_image_overlay(self) -> None:
@@ -173,21 +185,25 @@ class MediaViewer(QtWidgets.QMainWindow):
         row = QtWidgets.QHBoxLayout(overlay)
         row.setContentsMargins(4, 4, 4, 4)
         row.setSpacing(2)
-        actions = [("arrow-down.svg", tr("media_save"), self.save_requested)]
+        actions = [("arrow-down.svg", tr("media_save"),
+                    self.save_requested, False)]
         if not self._local_source:
             # A local file (e.g. a vCard photo) has no shareable URL.
             actions.extend([
-                ("copy.svg", tr("media_copy_link"), self.copy_requested),
-                ("send-arrow.svg", tr("ctx_share"), self.share_requested),
+                ("copy.svg", tr("media_copy_link"),
+                 self.copy_requested, True),
+                ("send-arrow.svg", tr("ctx_share"),
+                 self.share_requested, True),
             ])
-        for icon_name, label, signal in actions:
+        for icon_name, label, signal, use_display in actions:
             btn = QtWidgets.QToolButton(overlay)
             btn.setIcon(QtGui.QIcon(find_icon(icon_name)))
             btn.setIconSize(QtCore.QSize(16, 16))
             btn.setAutoRaise(True)
             btn.setToolTip(label)
             btn.clicked.connect(
-                lambda _checked=False, sig=signal: sig.emit(self._url))
+                lambda _checked=False, sig=signal, use_resolved=use_display:
+                sig.emit(self._display_url() if use_resolved else self._url))
             row.addWidget(btn)
         self._overlay = overlay
         self._place_overlay()
@@ -533,7 +549,7 @@ class MediaViewer(QtWidgets.QMainWindow):
                   if self._service is not None
                   and hasattr(self._service, "cache") else None)
         target = (QtCore.QUrl.fromLocalFile(cached) if cached
-                  else QtCore.QUrl(self._url))
+                  else QtCore.QUrl(self._display_url()))
         QtGui.QDesktopServices.openUrl(target)
 
     def _render_multimedia_video(self, path: str) -> None:
@@ -560,16 +576,17 @@ class MediaViewer(QtWidgets.QMainWindow):
         row.addWidget(slider, 1)
         time_label = QtWidgets.QLabel("0:00 / 0:00", page)
         row.addWidget(time_label)
-        for icon_name, label, signal in (
-                ("arrow-down.svg", tr("media_save"), self.save_requested),
-                ("copy.svg", tr("media_copy_link"), self.copy_requested),
-                ("send-arrow.svg", tr("ctx_share"), self.share_requested)):
+        for icon_name, label, signal, use_display in (
+                ("arrow-down.svg", tr("media_save"), self.save_requested, False),
+                ("copy.svg", tr("media_copy_link"), self.copy_requested, True),
+                ("send-arrow.svg", tr("ctx_share"), self.share_requested, True)):
             button = QtWidgets.QToolButton(page)
             button.setIcon(QtGui.QIcon(find_icon(icon_name)))
             button.setToolTip(label)
             button.setAutoRaise(True)
             button.clicked.connect(
-                lambda _checked=False, sig=signal: sig.emit(self._url))
+                lambda _checked=False, sig=signal, use_resolved=use_display:
+                sig.emit(self._display_url() if use_resolved else self._url))
             row.addWidget(button)
         layout.addLayout(row)
 
@@ -718,9 +735,9 @@ class MediaViewer(QtWidgets.QMainWindow):
         bridge.save_requested.connect(
             lambda: self.save_requested.emit(self._url))
         bridge.copy_requested.connect(
-            lambda: self.copy_requested.emit(self._url))
+            lambda: self.copy_requested.emit(self._display_url()))
         bridge.share_requested.connect(
-            lambda: self.share_requested.emit(self._url))
+            lambda: self.share_requested.emit(self._display_url()))
         channel = QtWebChannel.QWebChannel(self)
         channel.registerObject("bridge", bridge)
         view.page().setWebChannel(channel)
@@ -827,16 +844,17 @@ class MediaViewer(QtWidgets.QMainWindow):
         self._audio_time = QtWidgets.QLabel("0:00 / 0:00", page)
         row.addWidget(self._audio_time)
         row.addStretch(1)
-        for icon_name, label, signal in (
-                ("arrow-down.svg", tr("media_save"), self.save_requested),
-                ("copy.svg", tr("media_copy_link"), self.copy_requested),
-                ("send-arrow.svg", tr("ctx_share"), self.share_requested)):
+        for icon_name, label, signal, use_display in (
+                ("arrow-down.svg", tr("media_save"), self.save_requested, False),
+                ("copy.svg", tr("media_copy_link"), self.copy_requested, True),
+                ("send-arrow.svg", tr("ctx_share"), self.share_requested, True)):
             button = QtWidgets.QToolButton(page)
             button.setIcon(QtGui.QIcon(find_icon(icon_name)))
             button.setToolTip(label)
             button.setAutoRaise(True)
             button.clicked.connect(
-                lambda _checked=False, sig=signal: sig.emit(self._url))
+                lambda _checked=False, sig=signal, use_resolved=use_display:
+                sig.emit(self._display_url() if use_resolved else self._url))
             row.addWidget(button)
         layout.addLayout(row)
         layout.addStretch(1)

@@ -2690,10 +2690,21 @@ session with many images cannot grow the thumbnail cache without limit.
 A SIMS message keeps its source URL as the primary `media["url"]`, but
 `message_media` also records `fallback_urls` from a differing OOB/body media URL;
 `MediaPreviewService.register_media` remembers the metadata/hashes for both
-primary and alternates and `_download` retries the alternates only when the
-primary fails, rejecting a fallback whose announced SHA-256/size does not
-match. The viewer uses the same resolver, and old history rows derive the body
-fallback in `_entry_view_kwargs`/`_view_messages`. **Hash-mismatch diagnostics**:
+primary and alternates and `_download_with_url` retries the alternates only
+when the primary fails, rejecting a fallback whose announced SHA-256/size does
+not match. The candidate that actually succeeded is remembered (`resolved_url`
+in `MediaPreviewService`, persisted in the `MediaCache` index and exposed by
+`resolved_url()`); legacy cached fallback images without that field are
+revalidated once. The primary stays the download/cache key, while user-facing
+copy/share/open-in-browser and the viewer's displayed link use the resolved
+URL (`MainWindow._canonical_media_url`/`_canonicalize_media_content`,
+`MediaViewer._display_url`, QML `resolvedUrl`); `ChatWidget.media_for_url`
+matches primary, resolved and fallback URLs. When a preview card replaces the
+body link, all `media_candidate_urls` (primary + resolved + fallback) are
+stripped from visible text by `strip_media_urls` in QML
+`_body_without_media_url` and WebEngine `_media_body`, preserving captions and
+unrelated links. The viewer uses the same resolver, and old history rows derive
+the body fallback in `_entry_view_kwargs`/`_view_messages`. **Hash-mismatch diagnostics**:
 `include/media.verify_hash_details` returns per-algorithm expected/actual
 base64 and hex digests; `MediaPreviewService._verify` logs URL, file name,
 media type, declared size, actual byte count and both digest forms, and the

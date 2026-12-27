@@ -21,7 +21,9 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from stanza_im.i18n import load as i18n_load
 from stanza_im.include import media as media_mod
 from stanza_im.include import images as images_mod
-from stanza_im.include.media import MediaCache, media_kind, quote_http_url
+from stanza_im.include.media import (MediaCache, media_candidate_urls,
+                                      media_effective_url, media_kind,
+                                      quote_http_url, strip_media_urls)
 from stanza_im.include.utils import tokenize_urls, restore_url_tokens
 from stanza_im.ui import chat_themes
 from stanza_im.ui.chat_themes import ChatThemeFactory
@@ -95,7 +97,7 @@ _orig_cache = MediaCache(
     directory=os.path.join(_SCRATCH, "mediacache-original-error"),
     ttl_days=30, max_bytes=10 * 1024 * 1024)
 _orig_svc = MediaPreviewService(_orig_cache)
-_orig_svc._download = lambda _url: (_ for _ in ()).throw(
+_orig_svc._download_with_url = lambda _url: (_ for _ in ()).throw(
     RuntimeError("original download failed"))
 _orig_svc.ensure_original_async(
     "https://h/v/broken.webm", lambda _path: None,
@@ -203,7 +205,7 @@ async def _concurrency_probe():
             done.append(url)
         return b"raw"
 
-    svc._download = _slow_download
+    svc._download_with_url = lambda url: (_slow_download(url), url)
     svc._make_thumb = lambda _raw: _png_bytes()
     for index in range(8):
         svc.request("https://h/p/concurrency-%d.png" % index)
@@ -310,6 +312,52 @@ fallback_service._download_one = _fallback_download
 check("a broken primary URL retries the OOB/body fallback",
       bool(fallback_service._download(_primary))
       and fallback_calls == [_primary, _fallback])
+check("the working fallback URL is remembered as resolved",
+      fallback_service.resolved_url(_primary) == _fallback
+      and media_effective_url(
+          {"url": _primary, "resolved_url": _fallback}) == _fallback)
+
+_resolved_cache = MediaCache(
+    directory=os.path.join(_SCRATCH, "mediacache-resolved"),
+    ttl_days=30, max_bytes=10 * 1024 * 1024)
+_resolved_cache.store(_primary, original_bytes=b"WEBP", thumb_bytes=_png_bytes(),
+                      kind="image", resolved_url=_fallback)
+_resolved_loaded = MediaCache(
+    directory=os.path.join(_SCRATCH, "mediacache-resolved"),
+    ttl_days=30, max_bytes=10 * 1024 * 1024)
+check("the resolved URL persists in the media cache index",
+      _resolved_loaded.info(_primary).get("resolved_url") == _fallback
+      and MediaPreviewService(_resolved_loaded).resolved_url(_primary)
+      == _fallback)
+check("media candidate URLs list primary, resolved and fallback once",
+      media_candidate_urls({
+          "url": _primary, "resolved_url": _fallback,
+          "fallback_urls": [_fallback, "https://h/p/third.jpg"]})
+      == [_primary, _fallback, "https://h/p/third.jpg"])
+_stripped_media_body = strip_media_urls(
+    "подпись %s и %s хвост" % (_primary, _fallback),
+    {"url": _primary, "fallback_urls": [_fallback]})
+check("strip_media_urls removes all media candidates and keeps captions",
+      _primary not in _stripped_media_body
+      and _fallback not in _stripped_media_body
+      and "подпись" in _stripped_media_body
+      and "хвост" in _stripped_media_body)
+
+_legacy_cache = MediaCache(
+    directory=os.path.join(_SCRATCH, "mediacache-legacy"),
+    ttl_days=30, max_bytes=10 * 1024 * 1024)
+_legacy_cache.store(_primary, original_bytes=b"OLD", thumb_bytes=_png_bytes(),
+                    kind="image")
+_legacy_service = MediaPreviewService(_legacy_cache)
+_legacy_requests = []
+_legacy_service.request = (
+    lambda url, force=False: _legacy_requests.append((url, force)))
+_legacy_media = {"url": _primary, "fallback_urls": [_fallback],
+                 "media_type": "image/jpeg"}
+_legacy_service.register_media(_legacy_media)
+_legacy_service.register_media(_legacy_media)
+check("a legacy cached fallback entry is revalidated once",
+      _legacy_requests == [(_primary, True)])
 
 fallback_calls.clear()
 fallback_service.register_media({
@@ -362,6 +410,21 @@ _sims_media = message_media(_SimsMsg(_sims_xml)) or {}
 check("SIMS keeps its source URL and records the OOB/body fallback",
       _sims_media.get("url") == _primary
       and _sims_media.get("fallback_urls") == [_fallback])
+_media_factory = ChatThemeFactory()
+_media_body_text, _primary_visible = _media_factory._media_body(
+    "подпись %s" % _fallback,
+    {"url": _primary, "fallback_urls": [_fallback]})
+check("WebEngine media body hides the fallback URL behind the card",
+      _primary_visible is False
+      and _fallback not in _media_body_text
+      and "подпись" in _media_body_text)
+_both_body, _both_primary = _media_factory._media_body(
+    "%s и %s" % (_primary, _fallback),
+    {"url": _primary, "fallback_urls": [_fallback]})
+check("WebEngine keeps one preview URL when both candidates are in the body",
+      _both_primary is True
+      and _primary in _both_body
+      and _fallback not in _both_body)
 
 # Inline-video click handling: the class is on the wrapper, so the JS branch
 # must look the video up from .stanza-media-video (regression: it used
@@ -708,6 +771,42 @@ check("chat media view requests focus restoration",
       "restore_chat_focus=True" in _mw_src
       and "self._restore_chat_input_focus" in _mw_src
       and "_on_media_viewer_closed(v)" in _mw_src)
+
+# Copy/share canonicalize the primary URL to the candidate that worked.
+class _ResolvedServiceStub:
+    def resolved_url(self, url):
+        return _fallback if url == _primary else ""
+
+
+class _ShareWindowStub:
+    def media_for_url(self, url):
+        if url in (_primary, _fallback):
+            return {"url": _primary, "fallback_urls": [_fallback],
+                    "name": "sticker.webp", "media_type": "image/webp"}
+        return None
+
+
+_copy_win = MainWindow.__new__(MainWindow)
+_copy_win._media_service = _ResolvedServiceStub()
+_copy_win._media_cache = None
+_copy_win._chat_window = _ShareWindowStub()
+QtWidgets.QApplication.clipboard().clear()
+MainWindow._on_media_copy_requested(_copy_win, _primary)
+check("copying a media link uses the resolved URL",
+      QtWidgets.QApplication.clipboard().text() == _fallback)
+check("shared media content uses the resolved URL",
+      MainWindow._canonicalize_media_content(
+          _copy_win, "look: %s" % _primary)
+      == "look: %s" % _fallback)
+_share_media = MainWindow._resolve_share_media(_copy_win, _fallback)
+check("shared media metadata carries the working URL",
+      bool(_share_media) and _share_media.get("url") == _fallback
+      and "fallback_urls" not in _share_media)
+_share_viewer = MediaViewer.__new__(MediaViewer)
+_share_viewer._url = _primary
+_share_viewer._service = _ResolvedServiceStub()
+check("MediaViewer displays/copies the resolved URL",
+      _share_viewer._display_url() == _fallback)
 
 # 13b. Esc closes the media viewer -------------------------------------------
 v4 = MediaViewer("https://h/p/photo.png", "image", _StubService())

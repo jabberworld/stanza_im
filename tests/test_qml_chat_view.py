@@ -838,6 +838,36 @@ check("a thumbnail update keeps the cached file without the data URI",
       bool(updated_media.get("thumbnailFile"))
       and not updated_media.get("thumbnail"))
 
+_resolved_primary = "https://example.com/resolved-primary.jpg"
+_resolved_fallback = "https://example.com/resolved-fallback.jpg"
+cache.store(_resolved_primary,
+            original_bytes=b"resolved-original",
+            thumb_bytes=base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAA7E"
+                "AAAOxAGVKw4bAAAAFklEQVQImWP8z8DAwMDAxMDAwMDAAAANHQEDDMfniQ"
+                "AAAABJRU5ErkJggg=="),
+            kind="image", resolved_url=_resolved_fallback)
+resolved_view = QmlChatView(media_theme)
+resolved_view.add_message(
+    sender="Bob", body="подпись %s" % _resolved_fallback,
+    timestamp="12:04", direction="incoming", message_id="resolved1",
+    raw_timestamp="2026-11-22T12:04:00Z",
+    media={"url": _resolved_primary,
+           "fallback_urls": [_resolved_fallback],
+           "kind": "image", "media_type": "image/jpeg",
+           "name": "sticker.jpg"})
+resolved_row = resolved_view._model.row(0)
+resolved_media = resolved_row["media"]
+check("QML media carries the resolved candidate URL",
+      resolved_media.get("resolvedUrl") == _resolved_fallback
+      and resolved_media.get("url") == _resolved_primary)
+check("QML hides both primary and fallback media URLs behind the preview",
+      _resolved_primary not in resolved_row["bodyHtml"]
+      and _resolved_fallback not in resolved_row["bodyHtml"]
+      and "подпись" in resolved_row["bodyHtml"])
+resolved_view.deleteLater()
+app.processEvents()
+
 # A media preview must sit where the hidden URL was (the empty body collapses)
 # and before reactions / quick responses, matching the WebEngine order.
 _chat_qml_for_order = open(os.path.join(

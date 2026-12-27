@@ -2684,9 +2684,10 @@ class ChatWidget(QtWidgets.QWidget):
         """Whether a loaded message references the media *url*."""
         if not url:
             return False
+        from stanza_im.include.media import media_candidate_urls
         for entry in list(self._history) + list(self._messages):
             media = entry.get("media")
-            if media and str(media.get("url") or "") == url:
+            if media and url in media_candidate_urls(media):
                 return True
             if url in str(entry.get("body") or ""):
                 return True
@@ -2696,10 +2697,21 @@ class ChatWidget(QtWidgets.QWidget):
         """The stored XEP-0385 media dict referencing *url* (or ``None``)."""
         if not url:
             return None
+        from stanza_im.include.media import media_candidate_urls
+        service = getattr(self.__dict__.get("_theme"), "_media", None)
+        resolve = getattr(service, "resolved_url", None)
         for entry in list(self._messages) + list(self._history):
             media = entry.get("media")
-            if media and str(media.get("url") or "") == url:
-                return dict(media)
+            if media and url in media_candidate_urls(media):
+                out = dict(media)
+                if callable(resolve):
+                    try:
+                        resolved = resolve(str(media.get("url") or ""))
+                    except Exception:  # noqa: BLE001
+                        resolved = ""
+                    if resolved:
+                        out["resolved_url"] = resolved
+                return out
         return None
 
     def show_voice_prompt(self) -> None:
@@ -2770,6 +2782,14 @@ class ChatWidget(QtWidgets.QWidget):
         register = getattr(service, "register_media", None)
         if callable(register):
             register(media)
+        resolve = getattr(service, "resolved_url", None)
+        if callable(resolve):
+            try:
+                resolved = resolve(primary)
+            except Exception:  # noqa: BLE001
+                resolved = ""
+            if resolved:
+                media["resolved_url"] = resolved
         return media
 
     def _entry_view_kwargs(self, entry: dict,
