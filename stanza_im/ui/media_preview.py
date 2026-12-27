@@ -69,6 +69,9 @@ class MediaPreviewService(QtCore.QObject):
         self._thumb_uris: dict[str, str] = {}
         self._thumb_bytes = 0
         self._hashes: dict[str, dict[str, str]] = {}
+        self._media_info: dict[str, dict] = {}
+        self._media_info_order: list[str] = []
+        self._MAX_MEDIA_INFO = 1000
         self._reported_mismatch: set[tuple[str, str]] = set()
         # Primary media URL -> alternate OOB/body URLs.  A bridge may publish
         # a broken SIMS source while the OOB/body URL still points at the same
@@ -359,22 +362,47 @@ class MediaPreviewService(QtCore.QObject):
         finally:
             self._pending.discard(url)
 
+    def _remember_media_info(self, url: str, media: dict) -> None:
+        """Keep small file metadata for hash-mismatch diagnostic logs."""
+        if not url:
+            return
+        info = self._media_info.get(url)
+        if info is None:
+            if len(self._media_info_order) >= self._MAX_MEDIA_INFO:
+                old = self._media_info_order.pop(0)
+                self._media_info.pop(old, None)
+            info = {}
+            self._media_info[url] = info
+            self._media_info_order.append(url)
+        for key in ("name", "size", "media_type"):
+            value = media.get(key)
+            if value not in (None, ""):
+                info[key] = value
+
     def register_hashes(self, url: str, hashes: dict | None) -> None:
         """Remember the announced XEP-0300 hashes of *url* for verification."""
         if url and hashes:
             self._hashes[url] = dict(hashes)
 
     def register_media(self, media: dict | None) -> None:
-        """Remember alternate OOB/body URLs for a SIMS primary URL."""
+        """Remember file metadata, hashes and fallback URLs for *media*."""
         media = media or {}
         primary = str(media.get("url") or "")
         if not primary:
             return
+        self._remember_media_info(primary, media)
+        hashes = media.get("hashes")
+        if hashes:
+            self._hashes[primary] = dict(hashes)
         fallbacks = []
         for value in media.get("fallback_urls") or []:
             url = str(value or "").strip()
             if url and url != primary and url not in fallbacks:
                 fallbacks.append(url)
+        for url in fallbacks:
+            self._remember_media_info(url, media)
+            if hashes:
+                self._hashes.setdefault(url, dict(hashes))
         if not fallbacks:
             return
         if primary not in self._fallbacks:
@@ -383,10 +411,6 @@ class MediaPreviewService(QtCore.QObject):
         while len(self._fallback_order) > self._MAX_FALLBACKS:
             old = self._fallback_order.pop(0)
             self._fallbacks.pop(old, None)
-        hashes = media.get("hashes")
-        if hashes:
-            for url in fallbacks:
-                self._hashes.setdefault(url, dict(hashes))
 
     def _candidate_urls(self, url: str) -> list[str]:
         candidates = [url]
@@ -401,13 +425,23 @@ class MediaPreviewService(QtCore.QObject):
         expected = self._hashes.get(url)
         if not expected:
             return True
-        mismatches = list(media_mod.verify_hashes(raw, expected))
-        for algo in mismatches:
+        mismatches = media_mod.verify_hash_details(raw, expected)
+        info = self._media_info.get(url, {})
+        for detail in mismatches:
+            algo = detail["algo"]
             key = (url, algo)
             if key in self._reported_mismatch:
                 continue
             self._reported_mismatch.add(key)
-            logger.warning("media hash mismatch for %s (%s)", url, algo)
+            logger.warning(
+                "media hash mismatch url=%s file=%r media_type=%s "
+                "declared_size=%s bytes=%d algo=%s "
+                "expected_b64=%s actual_b64=%s "
+                "expected_hex=%s actual_hex=%s",
+                url, info.get("name") or media_mod.filename_from_url(url),
+                info.get("media_type", ""), info.get("size", ""), len(raw),
+                algo, detail["expected_b64"], detail["actual_b64"],
+                detail["expected_hex"], detail["actual_hex"])
             self.hash_mismatch.emit(url, algo)
         return not mismatches
 

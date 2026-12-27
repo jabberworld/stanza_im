@@ -1583,7 +1583,18 @@ class JingleFileTransferManager:
         except OSError:
             return
         from stanza_im.include import media as media_mod
-        for algo in media_mod.verify_hashes(raw, expected):
+        for detail in media_mod.verify_hash_details(raw, expected):
+            algo = detail["algo"]
+            logger.warning(
+                "file hash mismatch peer=%s path=%r file=%r bytes=%d "
+                "declared_size=%s algo=%s "
+                "expected_b64=%s actual_b64=%s "
+                "expected_hex=%s actual_hex=%s",
+                session.peer_bare, session.path,
+                getattr(meta, "name", "") or os.path.basename(session.path),
+                len(raw), getattr(meta, "size", ""), algo,
+                detail["expected_b64"], detail["actual_b64"],
+                detail["expected_hex"], detail["actual_hex"])
             self._emit("hash_mismatch", session.peer_bare, session.path, algo)
 
     @staticmethod

@@ -86,14 +86,14 @@ def media_kind(url: str, media_type: str | None = None) -> str | None:
     return None
 
 
-def verify_hashes(raw: bytes, expected: dict | None) -> list[str]:
-    """Return the XEP-0300 algorithms of *expected* whose base64 hash differs.
+def verify_hash_details(raw: bytes, expected: dict | None) -> list[dict]:
+    """Return structured XEP-0300 mismatches for diagnostic logging.
 
-    Algorithms that Python's ``hashlib`` does not know are skipped, and an
-    empty *expected* yields an empty list (nothing to verify).
+    Each entry carries the algorithm plus expected/actual base64 and hex
+    digests, so a mismatch can be compared directly with the server's file.
     """
     import base64
-    bad: list[str] = []
+    bad: list[dict] = []
     for algo, value in (expected or {}).items():
         if not algo or not value:
             continue
@@ -102,10 +102,31 @@ def verify_hashes(raw: bytes, expected: dict | None) -> list[str]:
         except ValueError:
             continue
         hasher.update(raw)
-        actual = base64.b64encode(hasher.digest()).decode("ascii")
-        if actual != value:
-            bad.append(str(algo))
+        actual_b64 = base64.b64encode(hasher.digest()).decode("ascii")
+        if actual_b64 == value:
+            continue
+        expected_b64 = str(value)
+        try:
+            expected_hex = base64.b64decode(expected_b64, validate=True).hex()
+        except Exception:
+            expected_hex = ""
+        bad.append({
+            "algo": str(algo),
+            "expected_b64": expected_b64,
+            "actual_b64": actual_b64,
+            "expected_hex": expected_hex,
+            "actual_hex": hasher.hexdigest(),
+        })
     return bad
+
+
+def verify_hashes(raw: bytes, expected: dict | None) -> list[str]:
+    """Return the XEP-0300 algorithms of *expected* whose base64 hash differs.
+
+    Algorithms that Python's ``hashlib`` does not know are skipped, and an
+    empty *expected* yields an empty list (nothing to verify).
+    """
+    return [item["algo"] for item in verify_hash_details(raw, expected)]
 
 
 def human_size(size) -> str:

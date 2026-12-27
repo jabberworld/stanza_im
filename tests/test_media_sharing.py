@@ -7,9 +7,11 @@ Run with:
     LD_LIBRARY_PATH=$HOME/.local/qtlibs/usr/lib/x86_64-linux-gnu \
     QT_QPA_PLATFORM=offscreen python3 tests/test_media_sharing.py
 """
+import logging
 import os
 import sys
 import tempfile
+from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
 _SCRATCH = tempfile.mkdtemp(prefix="stanza_sims_")
@@ -180,6 +182,97 @@ check("no announced hash means nothing to verify",
       and _media_mod.verify_hashes(b"hello", None) == [])
 check("an unknown algorithm is skipped",
       _media_mod.verify_hashes(b"hello", {"not-a-real-algo": "x"}) == [])
+_details = _media_mod.verify_hash_details(b"other", _hashes)
+check("hash mismatch details include expected/actual base64 and hex",
+      len(_details) == 2
+      and all(item["algo"] in ("sha-1", "sha-256")
+              and item["expected_b64"] and item["actual_b64"]
+              and item["expected_hex"] and item["actual_hex"]
+              and item["expected_b64"] != item["actual_b64"]
+              for item in _details))
+
+# Logging the full mismatch context for future server-side comparison.
+from PyQt6 import QtWidgets as _QtWidgets  # noqa: E402
+from stanza_im.ui.media_preview import MediaPreviewService as _MPS  # noqa: E402
+
+_app = _QtWidgets.QApplication.instance() or _QtWidgets.QApplication(
+    ["test"])
+_log_dir = os.path.join(_SCRATCH, "media-log-test")
+_service = _MPS(_media_mod.MediaCache(directory=_log_dir))
+
+
+class _Capture(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+_media_handler = _Capture()
+_media_logger = logging.getLogger("stanza_im.ui.media_preview")
+_old_media_level = _media_logger.level
+_media_logger.setLevel(logging.WARNING)
+_media_logger.addHandler(_media_handler)
+try:
+    _url = "https://example.test/57398.jpg"
+    _service.register_media({
+        "url": _url, "name": "57398.jpg", "size": 139432,
+        "media_type": "image/jpeg", "hashes": _hashes})
+    _mismatch_events = []
+    _service.hash_mismatch.connect(
+        lambda url, algo: _mismatch_events.append((url, algo)))
+    _verified = _service._verify(_url, b"other")
+finally:
+    _media_logger.removeHandler(_media_handler)
+    _media_logger.setLevel(_old_media_level)
+check("media preview rejects a hash mismatch",
+      _verified is False
+      and _mismatch_events == [(_url, "sha-256"), (_url, "sha-1")])
+check("media mismatch log names file, URL and both digest forms",
+      len(_media_handler.lines) == 2
+      and all("media hash mismatch" in line
+              and _url in line and "57398.jpg" in line
+              and "bytes=5" in line and "declared_size=139432" in line
+              and "expected_b64=" in line and "actual_b64=" in line
+              and "expected_hex=" in line and "actual_hex=" in line
+              for line in _media_handler.lines)
+      and "algo=sha-256" in _media_handler.lines[0]
+      and "algo=sha-1" in _media_handler.lines[1])
+
+# The Jingle receive verifier logs the same details.
+_jingle_handler = _Capture()
+_jingle_logger = logging.getLogger("stanza_im.xmpp.jingle")
+_old_jingle_level = _jingle_logger.level
+_jingle_logger.setLevel(logging.WARNING)
+_jingle_logger.addHandler(_jingle_handler)
+_jingle_events = []
+_fd, _jpath = _tf.mkstemp()
+try:
+    os.write(_fd, b"other")
+    os.close(_fd)
+    from stanza_im.xmpp import jingle as _jingle_mod  # noqa: E402
+    _fake = SimpleNamespace(_emit=lambda *a: _jingle_events.append(a))
+    _session = SimpleNamespace(
+        peer_bare="alice@example.com", path=_jpath,
+        meta=_jingle_mod.FileMeta(name="broken.bin", size=5,
+                                  hashes=_hashes))
+    _jingle_mod.JingleFileTransferManager._verify_received(_fake, _session)
+finally:
+    _jingle_logger.removeHandler(_jingle_handler)
+    _jingle_logger.setLevel(_old_jingle_level)
+    os.unlink(_jpath)
+check("Jingle hash mismatch emits and logs full details",
+      [item[0] for item in _jingle_events]
+      == ["hash_mismatch", "hash_mismatch"]
+      and len(_jingle_handler.lines) == 2
+      and all("file hash mismatch" in line
+              and "alice@example.com" in line and "broken.bin" in line
+              and "bytes=5" in line and "declared_size=5" in line
+              and "expected_b64=" in line and "actual_b64=" in line
+              and "expected_hex=" in line and "actual_hex=" in line
+              for line in _jingle_handler.lines))
 check("the hash verification setting defaults to on",
       __import__("stanza_im.core.storage",
                  fromlist=["Config"]).Config().files.verify_hashes is True)

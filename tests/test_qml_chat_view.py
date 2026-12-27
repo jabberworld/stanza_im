@@ -3562,6 +3562,50 @@ _status_view.shutdown()
 _status_view.deleteLater()
 app.processEvents()
 
+# Service/status lines must survive a QML re-render or tab resume.
+_status_tabs = ChatWindow(ChatThemeFactory())
+_status_tabs.set_chat_options({"renderer": "qml"})
+_status_chat = _status_tabs.open_chat(
+    "status-render@example.com", "Status Render")
+_status_chat.set_history([{
+    "sender": "Alice", "body": "hello", "timestamp": "12:00:00",
+    "direction": "incoming", "sender_jid": "alice@example.com",
+    "message_id": "status-render-1",
+}], 50, True)
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_status_chat.add_status("hash warning sha-256", "12:01:02")
+_status_chat.add_status("hash warning sha-1", "12:01:03")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_status_host = _status_tabs._qml_host
+
+
+def _qml_status_rows():
+    return [row.get("body") for row in _status_host._model.rows()
+            if row.get("kind") == "status"]
+
+
+check("QML live status rows are visible",
+      _qml_status_rows() == ["hash warning sha-256", "hash warning sha-1"])
+_status_chat._render_all("resume")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("a QML re-render keeps saved status rows",
+      _qml_status_rows() == ["hash warning sha-256", "hash warning sha-1"])
+_status_chat._render_all("resume")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("repeated QML re-renders do not duplicate status rows",
+      _qml_status_rows() == ["hash warning sha-256", "hash warning sha-1"])
+_status_tabs.close_all()
+_status_tabs.close()
+app.processEvents()
+
 # Control links are clicked from inside a QML delegate.  Their delivery must
 # wait for the click event to unwind; mutating the model synchronously inside
 # MouseArea.onClicked can destroy the clicked delegate and crash Qt Quick.

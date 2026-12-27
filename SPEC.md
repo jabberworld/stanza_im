@@ -3561,9 +3561,14 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   also terminates a plain offer with `security-error`. Sizes and hashes
   describe the plaintext file.
 - Verification (`files.verify_hashes`): the downloaded original is checked
-  against the announced hashes (`include/media.verify_hashes`); a mismatch
-  adds a service line to the chat (`media_hash_mismatch`). It never fires when
-  no hash was announced.
+  against the announced hashes (`include/media.verify_hash_details`); a
+  mismatch adds a service line to the chat (`media_hash_mismatch`) and logs a
+  warning with URL, file name/type, declared vs actual size, algorithm and
+  expected/actual digests in both base64 and hex (media previews and the Jingle
+  receiver). It never fires when no hash was announced. Service/status lines
+  are kept across a QML re-render/resume: after replacing the QML source
+  `ChatWidget._render_all` re-appends `_status_lines`, without duplicating
+  them; WebEngine/fallback already include them.
 - XEP-0333: outgoing chat/groupchat messages carry `<markable/>`; an incoming
   bodyless `<displayed id='…'/>` (own `MatchXPath` handler) marks the message
   read with a session-only eye (XEP-0184 delivery keeps the separate `✓`).

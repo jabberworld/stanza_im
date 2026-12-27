@@ -3208,6 +3208,14 @@ class ChatWidget(QtWidgets.QWidget):
                     bulk_messages.append(self._entry_view_kwargs(
                         entry, index == marker_index))
                 self._view.replace_messages(bulk_messages)
+            # The QML source is replaced with history/messages only; re-append
+            # the in-memory service/status lines so a resume or re-render does
+            # not silently drop them (WebEngine/fallback add them above).
+            if self._status_lines:
+                add_status = getattr(self._view, "add_status", None)
+                if callable(add_status):
+                    for text, timestamp in self._status_lines:
+                        add_status(text, timestamp)
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug(
                     "RENDER[replace] id=%d reason=%s jid=%s source=%d "
