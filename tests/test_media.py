@@ -20,6 +20,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from stanza_im.i18n import load as i18n_load
 from stanza_im.include import media as media_mod
+from stanza_im.include import images as images_mod
 from stanza_im.include.media import MediaCache, media_kind, quote_http_url
 from stanza_im.include.utils import tokenize_urls, restore_url_tokens
 from stanza_im.ui import chat_themes
@@ -74,11 +75,37 @@ def _png_size(width, height):
     return bytes(buf.data())
 
 
+def _webp_size(width, height):
+    image = QtGui.QImage(width, height, QtGui.QImage.Format.Format_ARGB32)
+    image.fill(QtGui.QColor("#336699"))
+    buf = QtCore.QBuffer()
+    buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buf, "WEBP")
+    return bytes(buf.data())
+
+
 def _image_size(raw):
     image = QtGui.QImage()
     image.loadFromData(raw)
     return image.width(), image.height()
 
+
+_original_errors = []
+_orig_cache = MediaCache(
+    directory=os.path.join(_SCRATCH, "mediacache-original-error"),
+    ttl_days=30, max_bytes=10 * 1024 * 1024)
+_orig_svc = MediaPreviewService(_orig_cache)
+_orig_svc._download = lambda _url: (_ for _ in ()).throw(
+    RuntimeError("original download failed"))
+_orig_svc.ensure_original_async(
+    "https://h/v/broken.webm", lambda _path: None,
+    lambda exc: _original_errors.append(str(exc)))
+_orig_deadline = time.time() + 5
+while not _original_errors and time.time() < _orig_deadline:
+    app.processEvents()
+    time.sleep(0.01)
+check("ensure_original_async delivers the real download error",
+      _original_errors == ["original download failed"])
 
 # 1. kind detection -----------------------------------------------------------
 check("default image limits are 5 MB chats / 2 MB conferences",
@@ -227,6 +254,24 @@ check("landscape thumbnails keep their aspect ratio",
       _image_size(service._make_thumb(_png_size(600, 300))) == (180, 90))
 check("portrait thumbnails keep their aspect ratio",
       _image_size(service._make_thumb(_png_size(300, 600))) == (90, 180))
+_webp_raw = _webp_size(240, 120)
+check("WebP bytes are valid images",
+      images_mod.is_webp_bytes(_webp_raw)
+      and images_mod.valid_image_bytes(_webp_raw))
+check("WebP thumbnails are generated as PNG",
+      _image_size(service._make_thumb(_webp_raw)) == (180, 90))
+_webp_image = images_mod.decode_image_bytes(_webp_raw)
+check("decode_image_bytes handles WebP", not _webp_image.isNull()
+      and (_webp_image.width(), _webp_image.height()) == (240, 120))
+try:
+    import av as _av_check  # noqa: F401 - optional calls extra
+except ImportError:
+    _av_check = None
+if _av_check is not None:
+    _webp_fallback = images_mod._decode_webp_pyav(_webp_raw)
+    check("PyAV decodes WebP when the Qt plugin is unavailable",
+          _webp_fallback is not None and not _webp_fallback.isNull()
+          and (_webp_fallback.width(), _webp_fallback.height()) == (240, 120))
 audio_html = service.markup("https://h/a/song.mp3")
 check("audio markup", audio_html and "<audio" in audio_html
       and 'data-media-url="https://h/a/song.mp3"' in audio_html)

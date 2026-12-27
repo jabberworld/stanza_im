@@ -1480,6 +1480,7 @@ STRINGS = {
     "prefs_theme_default": "Default",
     "prefs_history_limit": "History messages to load:",
     "prefs_chat_renderer": "Chat renderer",
+    "prefs_chat_renderer_tip": "Applies after a restart. QML disables the built-in browser (WebEngine) everywhere, including video viewing.",
     "prefs_chat_renderer_webengine": "WebEngine (current)",
     "prefs_chat_renderer_qml": "QML (experimental)",
     "prefs_tab_title_length": "Tab title length:",

@@ -128,6 +128,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         self._snapshot_restores = 0
         self._pending_anchor_ref = ""
         self._pending_anchor_ts = ""
+        self._media_prepare_pending: set[str] = set()
         self._anchor_watchdog_token = 0
         self._last_seen_sig: tuple[str, str, str] = ("", "", "")
         self._last_scroll_fraction = 1.0
@@ -387,6 +388,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         b.preserveSettled.connect(self._on_preserve_settled)
         b.zoomRequested.connect(self._on_zoom_step)
         b.inlineAudioStateChanged.connect(self._emit_inline_audio_state)
+        b.mediaPrepareRequested.connect(self._prepare_inline_media)
 
     def _emit_inline_audio_state(self, owner: str, active: bool,
                                  playing: bool, url: str) -> None:
@@ -712,10 +714,24 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             media["kind"] = media_mod.media_kind(
                 str(media.get("url") or ""),
                 str(media.get("media_type") or "") or None) or "file"
+        if media.get("url"):
+            media.setdefault("playbackFile", "")
+            media.setdefault("playbackPending", False)
+            media.setdefault("playbackError", "")
         service = getattr(self._theme, "_media", None)
         thumb_path = ""
         if service is not None and media.get("url"):
             url = str(media.get("url") or "")
+            if media.get("kind") == "video":
+                try:
+                    original = service.cache.original_path(url) or ""
+                except Exception:
+                    original = ""
+                media["playbackFile"] = (
+                    QtCore.QUrl.fromLocalFile(original).toString()
+                    if original else "")
+                media["playbackPending"] = False
+                media["playbackError"] = ""
             if media.get("kind") == "image":
                 try:
                     path = service.cache.thumb_path(url)
@@ -1530,6 +1546,86 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def refresh_avatars(self) -> None:
         return
+
+    def _update_media_fields(self, url: str, values: dict) -> None:
+        url = str(url or "")
+        if not url:
+            return
+        for row in self._source_rows:
+            if row is None:
+                continue
+            media = row.get("media") or {}
+            if str(media.get("url") or "") != url:
+                continue
+            merged = dict(media)
+            merged.update(values or {})
+            row["media"] = merged
+        self._model.update_media(url, values)
+
+    def _prepare_media_failed(self, url: str, message: str) -> None:
+        logger.debug("MEDIA[prepare-failed] url=%s error=%s", url, message)
+        self._update_media_fields(url, {
+            "playbackFile": "",
+            "playbackPending": False,
+            "playbackError": str(message or "Media playback failed"),
+        })
+
+    def _prepare_inline_media(self, url: str) -> None:
+        """Resolve a QML inline video to a cached local file before playing."""
+        url = str(url or "")
+        if not url or self._shutting_down:
+            return
+        service = getattr(self._theme, "_media", None)
+        if service is None:
+            self._prepare_media_failed(url, "Media playback failed")
+            return
+        try:
+            local = service.cache.original_path(url) or ""
+        except Exception:
+            local = ""
+        if local:
+            self._update_media_fields(url, {
+                "playbackFile": QtCore.QUrl.fromLocalFile(local).toString(),
+                "playbackPending": False,
+                "playbackError": "",
+            })
+            return
+        if url in self._media_prepare_pending:
+            return
+        self._media_prepare_pending.add(url)
+        self._update_media_fields(url, {
+            "playbackPending": True,
+            "playbackError": "",
+        })
+
+        def _ready(path: str) -> None:
+            self._media_prepare_pending.discard(url)
+            if self._shutting_down:
+                return
+            if not path:
+                self._prepare_media_failed(url, "Media playback failed")
+                return
+            self._update_media_fields(url, {
+                "playbackFile": QtCore.QUrl.fromLocalFile(path).toString(),
+                "playbackPending": False,
+                "playbackError": "",
+            })
+
+        def _error(exc) -> None:
+            self._media_prepare_pending.discard(url)
+            if self._shutting_down:
+                return
+            if isinstance(exc, FileNotFoundError):
+                message = tr("history_media_missing")
+            else:
+                message = str(exc or "").strip() or "Media playback failed"
+            self._prepare_media_failed(url, message)
+
+        try:
+            service.ensure_original_async(url, _ready, _error)
+        except Exception as exc:  # noqa: BLE001 - reported on the card
+            self._media_prepare_pending.discard(url)
+            self._prepare_media_failed(url, str(exc))
 
     def set_media_thumbnail(self, url: str, data_uri: str) -> None:
         values = {"thumbnail": data_uri}

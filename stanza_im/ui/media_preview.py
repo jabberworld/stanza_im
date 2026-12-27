@@ -20,7 +20,8 @@ from PyQt6 import QtCore, QtGui
 
 from stanza_im.i18n import tr
 from stanza_im.include import media as media_mod
-from stanza_im.include.images import valid_image_bytes, valid_image_file
+from stanza_im.include.images import (decode_image_bytes, is_webp_bytes,
+                                      valid_image_bytes, valid_image_file)
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,8 @@ class MediaPreviewService(QtCore.QObject):
     failed = QtCore.pyqtSignal(str)                # url
     image_gated = QtCore.pyqtSignal(str, int, int) # url, width, height
     hash_mismatch = QtCore.pyqtSignal(str, str)    # url, algo
+    _original_ready = QtCore.pyqtSignal(object, str)
+    _original_failed = QtCore.pyqtSignal(object, object)
 
     MAX_DOWNLOAD = 64 * 1024 * 1024
     _UA = "StanzaIM/1.0 (media preview)"
@@ -81,6 +84,8 @@ class MediaPreviewService(QtCore.QObject):
         self._MAX_FALLBACKS = 500
         self._preview_sem = None
         self._preview_loop = None
+        self._original_ready.connect(self._deliver_original_ready)
+        self._original_failed.connect(self._deliver_original_failed)
 
     # ── Policy ────────────────────────────────────────────────────
 
@@ -327,8 +332,22 @@ class MediaPreviewService(QtCore.QObject):
     async def _fetch(self, url: str) -> None:
         try:
             async with self._preview_semaphore():
-                raw = await asyncio.to_thread(self._download, url)
-                thumb = await asyncio.to_thread(self._make_thumb, raw)
+                try:
+                    raw = await asyncio.to_thread(self._download, url)
+                except Exception as exc:  # noqa: BLE001
+                    self._remember_failure(url)
+                    logger.debug("media preview download failed for %s: %s",
+                                 url, exc)
+                    self.failed.emit(url)
+                    return
+                try:
+                    thumb = await asyncio.to_thread(self._make_thumb, raw)
+                except Exception as exc:  # noqa: BLE001
+                    self._remember_failure(url)
+                    logger.debug("media preview decode failed for %s: %s",
+                                 url, exc)
+                    self.failed.emit(url)
+                    return
                 if not valid_image_bytes(thumb):
                     raise RuntimeError("invalid generated thumbnail")
                 self._cache.store(url, original_bytes=raw, thumb_bytes=thumb,
@@ -345,8 +364,24 @@ class MediaPreviewService(QtCore.QObject):
 
     def _fetch_thread(self, url: str) -> None:
         try:
-            raw = self._download(url)
-            thumb = self._make_thumb(raw)
+            try:
+                raw = self._download(url)
+            except Exception as exc:  # noqa: BLE001
+                self._remember_failure(url)
+                logger.debug("media preview download failed for %s: %s",
+                             url, exc)
+                QtCore.QTimer.singleShot(
+                    0, lambda: self.failed.emit(url))
+                return
+            try:
+                thumb = self._make_thumb(raw)
+            except Exception as exc:  # noqa: BLE001
+                self._remember_failure(url)
+                logger.debug("media preview decode failed for %s: %s",
+                             url, exc)
+                QtCore.QTimer.singleShot(
+                    0, lambda: self.failed.emit(url))
+                return
             if not valid_image_bytes(thumb):
                 raise RuntimeError("invalid generated thumbnail")
             self._cache.store(url, original_bytes=raw, thumb_bytes=thumb,
@@ -538,9 +573,14 @@ class MediaPreviewService(QtCore.QObject):
         image = reader.read()
         if image.isNull():
             # Some readers/formats cannot scale during decode; fall back to a
-            # guarded full decode (still rejecting huge sources above).
-            image = QtGui.QImage()
-            if not image.loadFromData(raw):
+            # guarded full decode.  WebP also has a PyAV fallback when the Qt
+            # imageformat plugin is unavailable.
+            image = decode_image_bytes(
+                raw, max_pixels=_MAX_PREVIEW_PIXELS)
+            if image.isNull():
+                if is_webp_bytes(raw):
+                    raise RuntimeError(
+                        "unsupported image data (WebP decoder unavailable)")
                 raise RuntimeError("unsupported image data")
             if image.width() * image.height() > _MAX_PREVIEW_PIXELS:
                 raise RuntimeError("image too large")
@@ -589,6 +629,24 @@ class MediaPreviewService(QtCore.QObject):
         raw = await asyncio.to_thread(self._download, url)
         return self._cache.store(url, original_bytes=raw)
 
+    @QtCore.pyqtSlot(object, str)
+    def _deliver_original_ready(self, callback, path: str) -> None:
+        if callable(callback):
+            try:
+                callback(path)
+            except Exception:  # noqa: BLE001 - a UI callback must not crash
+                logger.debug("media original ready callback failed",
+                             exc_info=True)
+
+    @QtCore.pyqtSlot(object, object)
+    def _deliver_original_failed(self, callback, error) -> None:
+        if callable(callback):
+            try:
+                callback(error)
+            except Exception:  # noqa: BLE001
+                logger.debug("media original error callback failed",
+                             exc_info=True)
+
     def ensure_original_async(self, url: str, on_ready, on_error=None) -> None:
         """Resolve the cached original without blocking the UI thread."""
         local, path = self._local_file(url)
@@ -608,10 +666,12 @@ class MediaPreviewService(QtCore.QObject):
             try:
                 raw = self._download(url)
                 resolved = self._cache.store(url, original_bytes=raw)
-                QtCore.QTimer.singleShot(0, lambda: on_ready(resolved))
+                if not resolved:
+                    raise RuntimeError("could not cache media file")
+                self._original_ready.emit(on_ready, resolved)
             except Exception as exc:  # noqa: BLE001
                 if on_error is not None:
-                    QtCore.QTimer.singleShot(0, lambda: on_error(exc))
+                    self._original_failed.emit(on_error, exc)
 
         import threading
         threading.Thread(target=_work, daemon=True).start()

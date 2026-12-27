@@ -888,7 +888,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._view = _NullView()
 
     def _make_view(self, theme: ChatThemeFactory):
-        """Build the selected message renderer, keeping WebEngine as fallback."""
+        """Build the selected message renderer (QML falls back to text)."""
         if self._renderer == "qml":
             try:
                 from stanza_im.ui.chat_view_qml import (
@@ -898,7 +898,7 @@ class ChatWidget(QtWidgets.QWidget):
                 return view
             except Exception:
                 logger.exception("Could not create the QML chat view; "
-                                 "falling back to WebEngine")
+                                 "falling back to the text view")
         from stanza_im.ui.chat_view import ChatView
         return ChatView(theme)
 

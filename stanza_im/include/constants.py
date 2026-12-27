@@ -251,8 +251,21 @@ def history_dir() -> str:
 _WEBENGINE_ENABLED = True
 
 
+def resolve_webengine_enabled(webengine_mode: str = "full",
+                              renderer: str = "webengine") -> bool:
+    """Whether WebEngine may be used for the startup settings.
+
+    The QML chat renderer is a WebEngine-free mode everywhere (chat, media
+    viewer and previews); the ``off`` web-engine mode also disables it for
+    the WebEngine renderer.  Both are applied only after a restart.
+    """
+    mode = str(webengine_mode or "full").strip().lower()
+    chosen = str(renderer or "webengine").strip().lower()
+    return chosen != "qml" and mode != "off"
+
+
 def set_webengine_enabled(enabled: bool) -> None:
-    """Allow/disallow QtWebEngine (the settings "web engine" mode)."""
+    """Allow/disallow QtWebEngine (the startup web-engine mode)."""
     global _WEBENGINE_ENABLED
     _WEBENGINE_ENABLED = bool(enabled)
 

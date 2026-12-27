@@ -16,8 +16,9 @@ from collections import OrderedDict
 from PyQt6 import QtCore, QtGui
 
 from stanza_im.include.constants import AVATARS_DIR
-from stanza_im.include.images import (clear_invalid, forget_invalid,
-                                      valid_image_bytes, valid_image_file)
+from stanza_im.include.images import (clear_invalid, decode_image_bytes,
+                                      forget_invalid, valid_image_bytes,
+                                      valid_image_file)
 
 logger = logging.getLogger(__name__)
 
@@ -284,6 +285,14 @@ def load_avatar_pixmap(path: str) -> QtGui.QPixmap:
     path = usable_avatar(path)
     if path:
         pix = QtGui.QPixmap(path)
+        if pix.isNull():
+            try:
+                with open(path, "rb") as fh:
+                    image = decode_image_bytes(fh.read())
+                if not image.isNull():
+                    pix = QtGui.QPixmap.fromImage(image)
+            except OSError:
+                pass
         if not pix.isNull():
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug("AVATAR[src] pixmap=%s", path)
@@ -395,8 +404,8 @@ def image_size(raw: bytes) -> tuple[int, int]:
     if not raw:
         return (0, 0)
     try:
-        image = QtGui.QImage()
-        if image.loadFromData(raw):
+        image = decode_image_bytes(raw)
+        if not image.isNull():
             return (image.width(), image.height())
     except Exception:
         pass

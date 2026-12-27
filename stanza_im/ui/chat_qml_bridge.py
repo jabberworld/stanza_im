@@ -16,6 +16,7 @@ class ChatQmlBridge(QtCore.QObject):
     mediaSaveRequested = QtCore.pyqtSignal(str)
     mediaCopyRequested = QtCore.pyqtSignal(str)
     mediaOpenRequested = QtCore.pyqtSignal(str, str)
+    mediaPrepareRequested = QtCore.pyqtSignal(str)
     shareRequested = QtCore.pyqtSignal(str)
     bookmarkRequested = QtCore.pyqtSignal(str)
     addContactRequested = QtCore.pyqtSignal(str)
@@ -75,6 +76,19 @@ class ChatQmlBridge(QtCore.QObject):
     @QtCore.pyqtSlot(str, str)
     def openMedia(self, url: str, kind: str) -> None:
         self.mediaOpenRequested.emit(str(url or ""), str(kind or ""))
+
+    @QtCore.pyqtSlot(str)
+    def prepareMedia(self, url: str) -> None:
+        """Resolve a QML inline video to a local cache file asynchronously."""
+        value = str(url or "")
+
+        def deliver() -> None:
+            try:
+                self.mediaPrepareRequested.emit(value)
+            except RuntimeError:
+                pass
+
+        QtCore.QTimer.singleShot(0, deliver)
 
     @QtCore.pyqtSlot(str)
     def shareText(self, content: str) -> None:

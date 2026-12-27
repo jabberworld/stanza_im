@@ -30,11 +30,12 @@ _VideoPage = None
 def _ensure_webengine():
     """Import WebEngine and create the lazy video page class on first video."""
     global _WEBENGINE_MODULES
+    # Check availability before the cache: a live QML/off switch must stop
+    # handing out the modules even if an earlier video already loaded them.
+    if not webengine_available():
+        return False
     if _WEBENGINE_MODULES is not None:
         return _WEBENGINE_MODULES
-    if not webengine_available():
-        _WEBENGINE_MODULES = False
-        return False
     try:
         from PyQt6 import QtWebChannel
         from PyQt6 import QtWebEngineCore
@@ -230,7 +231,17 @@ class MediaViewer(QtWidgets.QMainWindow):
 
     def _load_image(self) -> None:
         def _ready(path):
-            self._pixmap = QtGui.QPixmap(path)
+            pix = QtGui.QPixmap(path)
+            if pix.isNull():
+                try:
+                    from stanza_im.include.images import decode_image_bytes
+                    with open(path, "rb") as fh:
+                        image = decode_image_bytes(fh.read())
+                    if not image.isNull():
+                        pix = QtGui.QPixmap.fromImage(image)
+                except OSError:
+                    pass
+            self._pixmap = pix
             # The window is usually not laid out yet when a cached original is
             # returned synchronously; defer the fit until after the event loop
             # has processed the show/layout (otherwise the viewport is degenerate

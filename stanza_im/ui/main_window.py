@@ -356,6 +356,11 @@ class MainWindow(QtWidgets.QMainWindow):
         # ── Initialise subsystems ─────────────────────────────────
         load_i18n()
         self._config = Config()
+        # The chat renderer is a startup setting (changing it requires a
+        # restart; QML disables WebEngine everywhere before Qt starts).
+        self._active_chat_renderer = str(
+            getattr(self._config.chat, "renderer", "webengine")
+            or "webengine").strip().lower()
         # Select the active profile's data directory before anything reads the
         # per-account stores (unread counters are loaded just below).
         profiles.set_active(self._config.jid)
@@ -749,7 +754,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._on_muc_participant_width)
         self._chat_window.set_tab_title_length(
             self._config.chat.tab_title_length)
-        self._chat_window.set_chat_options(self._config.chat)
+        self._chat_window.set_chat_options(self._chat_options())
         self._chat_window.message_to_send.connect(self._on_message_send)
         self._chat_window.quick_response_to_send.connect(
             self._on_quick_response_send)
@@ -3942,12 +3947,33 @@ class MainWindow(QtWidgets.QMainWindow):
         for room in list(self._muc_self_nicks):
             self._apply_muc_name(room)
 
-    def _media_preview_mode(self) -> str:
-        """The effective media-preview mode (web-engine settings aware).
+    def _chat_options(self) -> dict:
+        """Chat options with the renderer chosen at application startup.
 
-        ``webengine_mode`` = ``off`` (no WebEngine) or ``no_preview`` disables
-        previews entirely; ``full`` follows ``chat.media_preview``.
+        ``chat.renderer`` changes are saved for the next restart, so a live
+        Python/WebEngine mode change can never be mixed into open tabs.
         """
+        options = dict(self._config.chat)
+        options["renderer"] = getattr(
+            self, "_active_chat_renderer",
+            str(getattr(self._config.chat, "renderer", "webengine")
+                or "webengine"))
+        return options
+
+    def _media_preview_mode(self) -> str:
+        """The effective media-preview mode (renderer/web-engine aware).
+
+        QML renders previews itself, so it follows ``chat.media_preview``
+        even when WebEngine is disabled.  For the WebEngine renderer,
+        ``webengine_mode`` = ``off``/``no_preview`` disables previews and
+        ``full`` follows ``chat.media_preview``.
+        """
+        renderer = (getattr(self, "_active_chat_renderer", "")
+                    or str(getattr(self._config.chat, "renderer",
+                                   "webengine") or "webengine"))
+        if str(renderer).strip().lower() == "qml":
+            return str(getattr(self._config.chat, "media_preview", "images")
+                       or "images")
         if not webengine_available():
             return "none"
         mode = str(getattr(self._config.performance, "webengine_mode",
@@ -4663,7 +4689,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._media_cache.set_limits(
             self._config.appearance.media_cache_days,
             int(self._config.appearance.media_cache_mb) * 1024 * 1024)
-        self._chat_window.set_chat_options(self._config.chat)
+        self._chat_window.set_chat_options(self._chat_options())
         spell_state = (
             bool(getattr(self._config.chat, "spellcheck_enabled", True)),
             tuple(getattr(self._config.chat, "spellcheck_languages", []) or []))
@@ -8010,6 +8036,7 @@ class MainWindow(QtWidgets.QMainWindow):
         chat_window = getattr(self, "_chat_window", None)
         options = getattr(chat_window, "_chat_options", {}) if chat_window else {}
         renderer = ((options or {}).get("renderer")
+                    or getattr(self, "_active_chat_renderer", "")
                     or getattr(getattr(self, "_config", None), "chat", None)
                     and getattr(self._config.chat, "renderer", "")
                     or "webengine")

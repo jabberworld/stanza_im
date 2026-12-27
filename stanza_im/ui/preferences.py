@@ -1695,10 +1695,13 @@ class PreferencesDialog(QtWidgets.QDialog):
                             self._spin("history_limit_chat", 10, 1000))
         general_form.addRow(
             tr("prefs_chat_renderer"),
-            self._combo("renderer", [
-                ("prefs_chat_renderer_webengine", "webengine"),
-                ("prefs_chat_renderer_qml", "qml"),
-            ]))
+            self._row(
+                self._combo("renderer", [
+                    ("prefs_chat_renderer_webengine", "webengine"),
+                    ("prefs_chat_renderer_qml", "qml"),
+                ]),
+                self._info_label(tr("prefs_chat_renderer_tip")),
+                trailing_stretch=True))
 
         chat, chat_form = self._page()
         chat_form.addRow(self._check("show_status", tr("prefs_show_status")))

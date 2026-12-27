@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 
 Item {
     id: root
@@ -14,6 +15,9 @@ Item {
     property int maxHeight: 260
     property bool playerRequested: false
     property bool playerFailed: false
+    property bool preparing: false
+    property string playbackFile: ""
+    property string playbackError: ""
     property string errorText: ""
     readonly property bool audioActive: root.mediaKind === "audio"
         && !!root.playbackController
@@ -37,12 +41,27 @@ Item {
     onMediaUrlChanged: {
         playerRequested = false
         playerFailed = false
+        preparing = false
         errorText = ""
     }
     onMediaKindChanged: {
         playerRequested = false
         playerFailed = false
+        preparing = false
         errorText = ""
+    }
+    onPlaybackFileChanged: {
+        if (root.playbackFile.length > 0 && root.preparing) {
+            root.preparing = false
+            root.playerRequested = true
+        }
+    }
+    onPlaybackErrorChanged: {
+        if (root.playbackError.length > 0 && root.preparing) {
+            root.preparing = false
+            root.playerFailed = true
+            root.errorText = String(root.playbackError)
+        }
     }
 
     function _requestPlayer() {
@@ -51,7 +70,23 @@ Item {
                 root.mediaUrl, root.mediaName, root.mediaRef)
             return
         }
-        root.playerRequested = true
+        if (root.preparing)
+            return
+        if (root.playbackFile.length > 0) {
+            root.playerRequested = true
+            return
+        }
+        root.preparing = true
+        root.playerFailed = false
+        root.errorText = ""
+        if (typeof chatBridge !== "undefined" && chatBridge
+                && chatBridge.prepareMedia) {
+            chatBridge.prepareMedia(root.mediaUrl || "")
+        } else {
+            root.preparing = false
+            root.playerFailed = true
+            root.errorText = "Media playback failed"
+        }
     }
 
     function pause() {
@@ -61,6 +96,7 @@ Item {
         }
         playerRequested = false
         playerFailed = false
+        preparing = false
     }
 
     function _openViewer() {
@@ -150,6 +186,7 @@ Item {
         radius: 21
         color: "#aa000000"
         visible: root.mediaKind === "video" && !root.playerShown
+            && !root.preparing
         Text {
             anchors.centerIn: parent
             text: "▶"
@@ -160,6 +197,15 @@ Item {
             anchors.fill: parent
             onClicked: root._requestPlayer()
         }
+    }
+
+    BusyIndicator {
+        anchors.centerIn: parent
+        width: 38
+        height: 38
+        running: root.preparing
+        visible: root.preparing && root.mediaKind === "video"
+        z: 2
     }
 
     Row {
@@ -198,7 +244,9 @@ Item {
         source: "InlineMediaPlayer.qml"
         visible: status === Loader.Ready
         onLoaded: {
-            item.mediaUrl = root.mediaUrl
+            item.mediaUrl = (root.mediaKind === "video"
+                && root.playbackFile.length > 0)
+                ? root.playbackFile : root.mediaUrl
             item.mediaKind = root.mediaKind
             item.mediaName = root.mediaName
             item.debugImages = root.debugImages

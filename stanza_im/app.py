@@ -430,16 +430,24 @@ def run() -> int:
     # Read the [performance] tuning before Qt/WebEngine initialise (the flags
     # must be in the environment before the first QWebEngineProfile is used).
     from stanza_im.core.storage import Config
-    perf = Config().performance
+    startup_cfg = Config()
+    perf = startup_cfg.performance
     apply_memory_flags()
-    apply_chromium_flags(getattr(perf, "webengine_memory_mode", "moderate"))
     apply_media_flags(bool(getattr(perf, "qtmm_hw_decode", False)))
     defer_build = bool(getattr(perf, "defer_ui_build", True))
     omemo_mode = str(getattr(perf, "omemo_load_mode", "lazy") or "lazy")
     # Turn the heavy subsystems off entirely before anything imports them.
+    # The QML chat renderer disables WebEngine everywhere, not only in chat.
     webengine_mode = str(getattr(perf, "webengine_mode", "full") or "full")
+    renderer = str(getattr(startup_cfg.chat, "renderer", "webengine")
+                   or "webengine")
     from stanza_im.include import constants
-    constants.set_webengine_enabled(webengine_mode != "off")
+    use_webengine = constants.resolve_webengine_enabled(
+        webengine_mode, renderer)
+    if use_webengine:
+        apply_chromium_flags(getattr(perf, "webengine_memory_mode",
+                                     "moderate"))
+    constants.set_webengine_enabled(use_webengine)
     if omemo_mode == "off":
         from stanza_im.xmpp.omemo import availability
         availability.set_disabled(True)

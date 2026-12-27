@@ -1487,6 +1487,83 @@ check("QML failed image previews draw a placeholder card",
       'objectName: "mediaFallback"' in chat_qml
       and "root.mediaPlaceholder" in chat_qml
       and 'model.media.name || "image"' in chat_qml)
+check("the QML video card prepares a local file before playing",
+      "chatBridge.prepareMedia" in inline_src
+      and "playbackFile" in inline_src
+      and "root.playbackFile" in inline_src)
+check("the QML video card shows a loading indicator while preparing",
+      "BusyIndicator" in inline_src and "preparing" in inline_src
+      and "onPlaybackErrorChanged" in inline_src)
+check("the QML inline loader binds the local playback file",
+      'property: "playbackFile"' in chat_qml
+      and 'property: "playbackError"' in chat_qml)
+
+_webm_path = os.path.join(_SCRATCH, "clip.webm")
+with open(_webm_path, "wb") as _fh:
+    _fh.write(b"webm-placeholder")
+_webm_url = "https://example.com/clip.webm"
+_webm_theme = ChatThemeFactory()
+_webm_service = MediaPreviewService(cache)
+_webm_theme.set_media_preview(_webm_service, "all", 200)
+_webm_view = QmlChatView(_webm_theme)
+_webm_view.resize(360, 240)
+_webm_view.show()
+_webm_view.replace_messages([{
+    "sender": "Bob", "body": _webm_url, "timestamp": "12:05",
+    "direction": "incoming", "message_id": "webm1",
+    "raw_timestamp": "2026-11-22T12:05:00Z",
+    "media": {"url": _webm_url, "name": "clip.webm", "kind": "video",
+              "media_type": "video/webm"},
+}])
+_webm_service.ensure_original_async = (
+    lambda url, on_ready, on_error=None: on_ready(_webm_path))
+_webm_view._prepare_inline_media(_webm_url)
+_webm_media = _webm_view._model.row(0)["media"]
+check("QML inline video resolves its local cached original",
+      _webm_media.get("playbackFile")
+      == QtCore.QUrl.fromLocalFile(_webm_path).toString()
+      and not _webm_media.get("playbackPending")
+      and not _webm_media.get("playbackError"))
+_cached_webm_url = "https://example.com/clip-cached.webm"
+cache.store(_cached_webm_url, original_bytes=b"cached-webm", kind="video")
+_webm_view.replace_messages([{
+    "sender": "Bob", "body": _cached_webm_url, "timestamp": "12:06",
+    "direction": "incoming", "message_id": "webm2",
+    "raw_timestamp": "2026-11-22T12:06:00Z",
+    "media": {"url": _cached_webm_url, "name": "clip-cached.webm",
+              "kind": "video", "media_type": "video/webm"},
+}])
+_cached_media = _webm_view._model.row(0)["media"]
+check("QML re-render reuses a cached video original",
+      _cached_media.get("playbackFile")
+      == QtCore.QUrl.fromLocalFile(
+          cache.original_path(_cached_webm_url)).toString())
+_failed_webm_url = "https://example.com/clip-failed.webm"
+_webm_view.replace_messages([{
+    "sender": "Bob", "body": _failed_webm_url, "timestamp": "12:07",
+    "direction": "incoming", "message_id": "webm3",
+    "raw_timestamp": "2026-11-22T12:07:00Z",
+    "media": {"url": _failed_webm_url, "name": "clip-failed.webm",
+              "kind": "video", "media_type": "video/webm"},
+}])
+_webm_service.ensure_original_async = (
+    lambda url, on_ready, on_error=None: on_error(RuntimeError("404")))
+_webm_view._prepare_inline_media(_failed_webm_url)
+_failed_media = _webm_view._model.row(0)["media"]
+check("a failed QML video preparation reports the error on the card",
+      _failed_media.get("playbackError") == "404"
+      and not _failed_media.get("playbackPending")
+      and not _failed_media.get("playbackFile"))
+_media_bridge = ChatQmlBridge()
+_media_prepare = []
+_media_bridge.mediaPrepareRequested.connect(_media_prepare.append)
+_media_bridge.prepareMedia("https://example.com/deferred.webm")
+check("QML media preparation is delivered after the click event",
+      _media_prepare == [])
+app.processEvents()
+check("the deferred QML media preparation reaches the view",
+      _media_prepare == ["https://example.com/deferred.webm"])
+_webm_view.deleteLater()
 media_view.deleteLater()
 app.processEvents()
 

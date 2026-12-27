@@ -1475,6 +1475,7 @@ STRINGS = {
     "prefs_theme_default": "За замовчуванням",
     "prefs_history_limit": "Скільки повідомлень історії завантажувати:",
     "prefs_chat_renderer": "Рендерер чату",
+    "prefs_chat_renderer_tip": "Набуде чинності після перезапуску. QML повністю вимикає вбудований браузер (WebEngine), зокрема перегляд відео.",
     "prefs_chat_renderer_webengine": "WebEngine (поточний)",
     "prefs_chat_renderer_qml": "QML (експериментальний)",
     "prefs_tab_title_length": "Довжина заголовка вкладки:",

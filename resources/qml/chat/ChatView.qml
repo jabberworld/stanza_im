@@ -3092,6 +3092,8 @@ Rectangle {
                                     model.replyAbleId || model.ref
                                     || model.messageId || "")
                                 item.playbackController = root
+                                item.playbackFile = model.media.playbackFile || ""
+                                item.playbackError = model.media.playbackError || ""
                                 item.poster = root._mediaThumb(model.media)
                                 item.debugImages = root.debugImages
                                 item.maxWidth = Math.min(
@@ -3107,6 +3109,20 @@ Rectangle {
                             target: inlineMedia.item
                             property: "poster"
                             value: root._mediaThumb(model.media)
+                            when: inlineMedia.status === Loader.Ready
+                        }
+                        Binding {
+                            target: inlineMedia.item
+                            property: "playbackFile"
+                            value: model.media && model.media.playbackFile
+                                ? model.media.playbackFile : ""
+                            when: inlineMedia.status === Loader.Ready
+                        }
+                        Binding {
+                            target: inlineMedia.item
+                            property: "playbackError"
+                            value: model.media && model.media.playbackError
+                                ? model.media.playbackError : ""
                             when: inlineMedia.status === Loader.Ready
                         }
 

@@ -104,6 +104,74 @@ def _png_valid(raw: bytes) -> bool:
     return True
 
 
+def is_webp_bytes(raw: bytes) -> bool:
+    """Return True for a RIFF/WEBP image container."""
+    raw = bytes(raw or b"")
+    return raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+
+
+def _decode_webp_pyav(raw: bytes, max_pixels: int = 0):
+    """Decode a WebP image (first frame) through PyAV when Qt cannot."""
+    try:
+        import io
+        import av
+    except Exception:  # noqa: BLE001 - optional calls extra
+        return None
+    container = None
+    try:
+        container = av.open(io.BytesIO(raw))
+        stream = next((item for item in container.streams
+                       if item.type == "video"), None)
+        if stream is None:
+            return None
+        width = int(getattr(stream, "width", 0) or 0)
+        height = int(getattr(stream, "height", 0) or 0)
+        if (max_pixels and width > 0 and height > 0
+                and width * height > int(max_pixels)):
+            return None
+        frame = next(container.decode(stream), None)
+        if frame is None:
+            return None
+        rgb = frame.to_rgb()
+        plane = rgb.planes[0]
+        pixels = bytes(plane)
+        image = QtGui.QImage(
+            pixels, rgb.width, rgb.height, plane.line_size,
+            QtGui.QImage.Format.Format_RGB888).copy()
+        if image.isNull():
+            return None
+        logger.debug("IMAGE[webp-fallback] PyAV decoded %dx%d bytes=%d",
+                     image.width(), image.height(), len(raw))
+        return image
+    except Exception as exc:  # noqa: BLE001 - fallback is best effort
+        logger.debug("IMAGE[webp-fallback] PyAV failed: %s", exc)
+        return None
+    finally:
+        if container is not None:
+            try:
+                container.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def decode_image_bytes(raw: bytes, max_pixels: int = 0):
+    """Decode image bytes with Qt, falling back to PyAV for WebP."""
+    raw = bytes(raw or b"")
+    if not raw:
+        return QtGui.QImage()
+    try:
+        image = QtGui.QImage()
+        if image.loadFromData(raw) and not image.isNull():
+            return image
+    except Exception:  # noqa: BLE001 - corrupt image data
+        pass
+    if is_webp_bytes(raw):
+        decoded = _decode_webp_pyav(raw, max_pixels=max_pixels)
+        if decoded is not None:
+            return decoded
+    return QtGui.QImage()
+
+
 def valid_image_bytes(raw: bytes, max_bytes: int = MAX_IMAGE_BYTES) -> bool:
     """Return True when *raw* is a complete, decodable image."""
     raw = bytes(raw or b"")
@@ -112,8 +180,8 @@ def valid_image_bytes(raw: bytes, max_bytes: int = MAX_IMAGE_BYTES) -> bool:
     if raw.startswith(_PNG_SIGNATURE) and not _png_valid(raw):
         return False
     try:
-        image = QtGui.QImage()
-        return bool(image.loadFromData(raw)) and not image.isNull()
+        image = decode_image_bytes(raw)
+        return not image.isNull()
     except Exception:
         return False
 
@@ -143,6 +211,17 @@ def image_file_size(path: str) -> tuple[int, int]:
         size = reader.size()
         if size.isValid() and size.width() > 0 and size.height() > 0:
             return (int(size.width()), int(size.height()))
+    except Exception:  # noqa: BLE001 - dimensions are optional metadata
+        pass
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(12)
+            if is_webp_bytes(head):
+                raw = head + fh.read(MAX_IMAGE_BYTES - len(head) + 1)
+                if len(raw) <= MAX_IMAGE_BYTES:
+                    image = decode_image_bytes(raw)
+                    if not image.isNull():
+                        return (int(image.width()), int(image.height()))
     except Exception:  # noqa: BLE001 - dimensions are optional metadata
         pass
     return (0, 0)

@@ -1533,11 +1533,16 @@ Messages are rendered as HTML/CSS using Adium-compatible chat skins from
 `resources/chatskins/`. An experimental QML backend
 (`ui/chat_view_qml.py`, `ui/chat_message_model.py`, `ui/chat_qml_bridge.py`,
 `resources/qml/chat/`) implements the same ChatView surface with a virtualized
-`ListView`; `chat.renderer = webengine|qml` selects it for new tabs
-(Preferences → Chat → «Общие»). The QML backend is opt-in until feature parity
-is complete and keeps WebEngine as a fallback. Test it with
-`QT_QUICK_BACKEND=software QSG_RHI_BACKEND=software python3 tests/test_qml_chat_view.py`;
-switch the selector and reopen a tab (the setting is applied at tab creation).
+`ListView`; `chat.renderer = webengine|qml` is a startup setting
+(Preferences → Chat → «Общие», applied after a restart like `webengine_mode`).
+Choosing `qml` disables WebEngine **everywhere** before Qt starts (chat,
+`MediaViewer` video, previews), not only in the chat tab; the active renderer
+is snapshotted by `MainWindow._chat_options` so a live Preferences change
+affects neither open nor new tabs until the next start. The QML backend is
+opt-in until feature parity is complete and a QML-view creation failure falls
+back to the plain text view (never WebEngine when QML is selected). Test it
+with `QT_QUICK_BACKEND=software QSG_RHI_BACKEND=software python3
+tests/test_qml_chat_view.py`; switch the selector and restart.
 It mirrors the WebEngine typography (16 px body, 11 px sender, 9 px time),
 renders normal rows with a lightweight `Text` body and only swaps in a
 `TextEdit` overlay while a selection is active, so selection, Forward and
@@ -1547,7 +1552,14 @@ vertical `ScrollBar`, and reports `visibleRefs`/`last_seen` so the jump button,
 partial-read state and anchor restore work. Media URLs stay plain links in the
 rich-text body: the QML renderer draws the media card itself, so
 `_transform_body(..., allow_media=False)` avoids a second huge data-URI `<img>`
-decode by the rich-text widget. Video/audio cards are lazy: `InlineMedia.qml`
+decode by the rich-text widget. A QML inline video first resolves its original
+through `ChatQmlBridge.prepareMedia` → `QmlChatView._prepare_inline_media`
+(`MediaCache.original_path` / `MediaPreviewService.ensure_original_async`,
+with `playbackFile`/`playbackPending`/`playbackError` model fields and
+in-flight deduplication); `InlineMedia.qml` shows a `BusyIndicator` while
+preparing and only then loads `InlineMediaPlayer.qml` with the local
+`file://` URL (Qt Multimedia), so a remote WebM that plays in the viewer also
+plays in the chat without WebEngine. Video/audio cards are lazy: `InlineMedia.qml`
 is a static poster/play card without Qt Multimedia; `InlineMediaPlayer.qml`
 (video's local player) and `InlineAudioEngine.qml` (the persistent audio
 engine) import QtMultimedia and load only after the user presses Play, so
@@ -2665,7 +2677,14 @@ tracking). A cached thumbnail is validated with `include/images.py` before it
 is handed to a view, and a corrupt PNG is removed instead of being decoded
 again. Thumbnails are evicted by `appearance.media_cache_days` (TTL) and
 `appearance.media_cache_mb` (LRU) on a 30-min timer plus one deferred pass
-after startup (never blocking startup). The ready PNG data-URIs are held in a bounded
+after startup (never blocking startup). WebP thumbnails decode through Qt first
+and fall back to a PyAV first-frame decode when the Qt WebP imageformat plugin
+is unavailable (`include/images.py::decode_image_bytes`, also covering animated
+WebP); the same fallback is used by image viewers and avatar pixmaps. Preview
+logs distinguish download failures (`media preview download failed`) from
+decode failures (`media preview decode failed`), and `ensure_original_async`
+delivers worker results through queued `MediaPreviewService` signals rather
+than thread-local timers. The ready PNG data-URIs are held in a bounded
 in-memory LRU (`MediaPreviewService._thumb_uris`, 16 MB budget), so a long
 session with many images cannot grow the thumbnail cache without limit.
 A SIMS message keeps its source URL as the primary `media["url"]`, but
@@ -2710,7 +2729,10 @@ create the default profile — WebEngine is loaded lazily by `_ensure_webengine`
 when a video viewer actually needs the `<video>` page; video in a WebEngine
 `<video>` window with native `controls`,
 falling back to a downloaded local file played by Qt Multimedia
-`QMediaPlayer`/`QVideoWidget` when WebEngine rejects the codec (the viewer also
+`QMediaPlayer`/`QVideoWidget` when WebEngine rejects the codec; with WebEngine
+disabled (QML renderer or `webengine_mode=off`) the video viewer skips
+WebEngine entirely and goes straight to that cached local Qt Multimedia path
+(the viewer also
 treats `loadedmetadata` with `videoWidth === 0`/`videoHeight === 0` as an
 unsupported codec — HEVC/H.265 may play audio without an `error` event — and
 queues a failure that arrived before the QWebChannel bridge was ready; a
@@ -2749,8 +2771,9 @@ message's stored media dict (name/size/media-type/width/height/hashes) looked up
 by URL via `ChatWindow.media_for_url` (`ChatWidget.media_for_url`), else the
 media cache (`MediaCache.info`), else a URL-only descriptor (name/media-type
 from the extension); `_send_share` passes it as `media=` to
-`send_message`/`send_muc_message`. Previews are
-off when QtWebEngine is unavailable. Settings changes re-render open chats via
+`send_message`/`send_muc_message`. Previews are off for the WebEngine renderer
+when QtWebEngine is unavailable; QML previews follow `chat.media_preview`
+even with WebEngine disabled. Settings changes re-render open chats via
 `ChatWindow.rerender_messages()`. The `MediaViewer` window pauses every inline chat/video/audio player
 (`ChatWindow.pause_media`) before it opens; a viewer opened from the chat
 restores the active composer focus when it closes (a History Manager viewer
@@ -5237,13 +5260,18 @@ tunable via Preferences → «Stanza IM» → «Производительнос
   Preferences «Устройства» page also honours it: with `off` it shows a notice
   instead of importing `xmpp.media`/`device_test` (and calling
   `enumerate_devices`), so opening Preferences never pulls aiortc/av.
-- `webengine_mode` (`full`/`no_preview`/`off`): `app.py` calls
-  `constants.set_webengine_enabled(mode != "off")` before the window;
-  `constants.webengine_available()` gates on it. `off` makes `ui/chat_view.py`
-  skip the WebEngine import entirely (all chats use the `QTextBrowser`
-  fallback — no Chromium stack, the biggest memory consumer). `no_preview` keeps
+- `webengine_mode` (`full`/`no_preview`/`off`) and `chat.renderer`:
+  `app.py` calls `constants.set_webengine_enabled(
+  constants.resolve_webengine_enabled(mode, renderer))` before the window and
+  skips Chromium flags when disabled; `constants.webengine_available()` gates
+  on it. `chat.renderer=qml` disables WebEngine in every mode (chat, video
+  viewer, previews) and both settings apply after a restart.
+  `webengine_mode=off` does the same for the WebEngine renderer
+  (`ui/chat_view.py` becomes the `QTextBrowser` fallback — no Chromium stack,
+  the biggest memory consumer). For the WebEngine renderer, `no_preview` keeps
   WebEngine but forces media previews off (`MainWindow._media_preview_mode`);
-  `full` follows `chat.media_preview`.
+  `full` follows `chat.media_preview`. QML previews ignore `webengine_mode` and
+  follow `chat.media_preview`.
 - `webengine_memory_mode` (`off`/`moderate`/`aggressive`): `app.apply_chromium_flags`
   sets `QTWEBENGINE_CHROMIUM_FLAGS` before `QApplication` (moderate =
   `--renderer-process-limit=1`, `--js-flags=--max-old-space-size=128` and the
@@ -5258,9 +5286,11 @@ tunable via Preferences → «Stanza IM» → «Производительнос
   backend list), so Qt Multimedia plays HEVC/H.265 with the software FFmpeg
   decoder. This avoids the `AVHWFramesContext` seek segfault; enabling the
   option restores hardware decoding but needs a restart.
-Prepared-chat warmup is skipped when `chat.renderer=qml`: the prepared cache is
-WebEngine-only and importing `chat_render_prepare`/`chat_view` would pull
-Chromium into a QML-only process. The OMEMO startup probe runs in a background
+Prepared-chat warmup is skipped when `chat.renderer=qml` (the active startup
+renderer): the prepared cache is WebEngine-only and importing
+`chat_render_prepare`/`chat_view` would pull Chromium into a QML-only process.
+`tests/test_qml_no_webengine.py` guards the startup resolver, restart snapshot,
+MediaViewer bypass and preview-mode independence. The OMEMO startup probe runs in a background
 thread started only **after** the window is shown (`app.py`, ~200 ms), so it
 never starves the login window; the
 `plugins.attention` manifest does not import `core.client` (so plugin discovery
