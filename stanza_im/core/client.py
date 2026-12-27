@@ -197,6 +197,7 @@ _RETRACT_NAMESPACES = (NS_RETRACT, NS_RETRACT_LEGACY)
 # are still an occupant; the check runs on this interval.
 _MUC_SELF_PING_IDLE = 900.0
 _MUC_SELF_PING_INTERVAL = 60.0
+_MUC_OUTBOX_LIMIT = 50
 NS_PING = "urn:xmpp:ping"
 
 
@@ -1689,6 +1690,10 @@ class JabberClient:
         self._muc_last_activity: dict[str, float] = {}
         self._muc_self_ping_task: asyncio.Task | None = None
         self._muc_self_ping_busy: set[str] = set()
+        # Rooms joined on the previous stream (restored on a new session).
+        self._muc_rejoin_rooms: list[tuple[str, str, str]] = []
+        # Outgoing groupchat messages waiting for a (re)join.
+        self._muc_pending_messages: dict[str, list[dict]] = {}
         # ids of sent XEP-0045 §7.13 voice requests awaiting a server reply
         self._voice_requests: set[str] = set()
         self._upload_results: dict[tuple[str, str], tuple] = {}
@@ -3510,6 +3515,10 @@ class JabberClient:
         gi.nick = nick
         gi.password = password or ""
         gi.joined = False
+        gi.users.clear()
+        gi.pending_history.clear()
+        self._muc_last_activity.pop(room, None)
+        self._muc_self_ping_busy.discard(room)
         loop = asyncio.get_event_loop()
         if save_bookmark:
             loop.create_task(self.save_bookmark(room, nick, password,
@@ -3628,6 +3637,7 @@ class JabberClient:
         subjects = self._muc_subjects.get(
             room, [("", subject or gi.subject)])
         self.emit("muc_subject_changed", room, list(subjects), "", False)
+        self._flush_muc_outbox(room)
 
     def get_muc_info(self, room: str, force: bool = False) -> None:
         """Publish a cached room name/features, refreshing only when stale.
@@ -4993,6 +5003,12 @@ class JabberClient:
             if task and not task.done():
                 task.cancel()
             self.groupchats.pop(room, None)
+            autojoin = getattr(self, "autojoin_rooms", None)
+            if isinstance(autojoin, set):
+                autojoin.discard(room)
+            pending = getattr(self, "_muc_pending_messages", None)
+            if isinstance(pending, dict):
+                pending.pop(room, None)
             self._muc_room_features.pop(room, None)
             self._muc_last_activity.pop(room, None)
             self._muc_self_ping_busy.discard(room)
@@ -5078,11 +5094,118 @@ class JabberClient:
         finally:
             self._muc_self_ping_busy.discard(room)
 
+    def _muc_out_payload(self, body: str, reply_to: str = "",
+                         reply_id: str = "", reply_ref_sender: str = "",
+                         reply_ref_body: str = "", replace_id: str = "",
+                         media: dict | None = None,
+                         lang: str = "") -> dict:
+        return {
+            "body": str(body), "reply_to": str(reply_to or ""),
+            "reply_id": str(reply_id or ""),
+            "reply_ref_sender": str(reply_ref_sender or ""),
+            "reply_ref_body": str(reply_ref_body or ""),
+            "replace_id": str(replace_id or ""),
+            "media": dict(media) if isinstance(media, dict) else None,
+            "lang": str(lang or ""),
+        }
+
+    def _queue_muc_message(self, room: str, gi, payload: dict) -> None:
+        outbox = self._muc_pending_messages.setdefault(room, [])
+        if len(outbox) >= _MUC_OUTBOX_LIMIT:
+            outbox.pop(0)
+            self.emit("muc_send_failed", room, "queue-overflow", 1)
+        outbox.append(payload)
+        connected = self._muc_connected()
+        logger.debug("MUC %s queued outgoing message (%d pending; "
+                     "joined=%s connected=%s)", room, len(outbox),
+                     bool(gi.joined), connected)
+        if not connected or gi.joined or self.muc_join_active(room):
+            return
+        nick = str(gi.nick or self.jid_str.split("@", 1)[0])
+        self.autojoin_rooms.add(room)
+        logger.info("MUC %s is not joined; rejoining to send %d queued "
+                    "message(s)", room, len(outbox))
+        try:
+            self.join_muc(room, nick, password=gi.password,
+                          save_bookmark=False)
+        except Exception:
+            logger.debug("Could not rejoin MUC %s for queued message",
+                         room, exc_info=True)
+
+    def _flush_muc_outbox(self, room: str) -> None:
+        """Send messages queued while *room* was not joined, in order."""
+        pending = self._muc_pending_messages.pop(room, None)
+        if not pending:
+            return
+        gi = self.groupchats.get(room)
+        if (gi is None or not gi.joined or not self._muc_connected()):
+            self._muc_pending_messages[room] = pending
+            return
+        logger.debug("MUC %s flushing %d queued message(s)",
+                     room, len(pending))
+        failed = 0
+        for index, item in enumerate(pending):
+            try:
+                msg, message_id = self._compose_message(
+                    room, item.get("body", ""), mtype="groupchat",
+                    mhtml=None, reply_to=item.get("reply_to", ""),
+                    reply_id=item.get("reply_id", ""),
+                    reply_ref_sender=item.get("reply_ref_sender", ""),
+                    reply_ref_body=item.get("reply_ref_body", ""),
+                    replace_id=item.get("replace_id", ""),
+                    media=item.get("media"), lang=item.get("lang", ""))
+                logger.debug("Sending queued groupchat message to %s "
+                             "(id=%s): %r", room, message_id,
+                             str(item.get("body", ""))[:200])
+                msg.send()
+            except Exception:
+                logger.warning("Flushing queued MUC message to %s failed",
+                               room, exc_info=True)
+                failed = len(pending) - index
+                break
+        if failed:
+            self.emit("muc_send_failed", room, "unknown", failed)
+
+    def drop_muc_outbox(self, room: str, condition: str = "") -> int:
+        """Drop messages still waiting for a room join and report the loss."""
+        room = str(room or "").strip()
+        pending = self._muc_pending_messages.pop(room, None)
+        if not pending:
+            return 0
+        count = len(pending)
+        reason = str(condition or "not-joined")
+        logger.info("MUC %s dropped %d queued message(s) (%s)",
+                    room, count, reason)
+        self.emit("muc_send_failed", room, reason, count)
+        return count
+
     def send_muc_message(self, room: str, body: str, reply_to: str = "",
                          reply_id: str = "", reply_ref_sender: str = "",
                          reply_ref_body: str = "", replace_id: str = "",
                          media: dict | None = None, lang: str = "") -> None:
-        """Send a message to a MUC room, optionally replying or correcting."""
+        """Send a message to a MUC room, optionally replying or correcting.
+
+        A groupchat message is rendered only when the server echoes it to the
+        occupant.  Sending it while not joined (e.g. right after a reconnect)
+        therefore loses it in the UI even if the archive accepts it.  Queue
+        the stanza until the room is rejoined in that case.
+        """
+        room = str(room or "").strip()
+        if not room:
+            return
+        gi = self.groupchats.get(room)
+        if gi is None:
+            logger.warning("MUC %s is not tracked; message not sent", room)
+            self.emit("muc_send_failed", room, "not-joined", 1)
+            return
+        if not gi.joined or not self._muc_connected():
+            self._queue_muc_message(
+                room, gi, self._muc_out_payload(
+                    body, reply_to=reply_to, reply_id=reply_id,
+                    reply_ref_sender=reply_ref_sender,
+                    reply_ref_body=reply_ref_body, replace_id=replace_id,
+                    media=media, lang=lang))
+            return
         self.send_message(room, body, mtype="groupchat",
                           reply_to=reply_to, reply_id=reply_id,
                           reply_ref_sender=reply_ref_sender,
@@ -6173,11 +6296,87 @@ class JabberClient:
 
     # ── Internal event handlers ───────────────────────────────────
 
+    def muc_join_active(self, room: str) -> bool:
+        """Whether a MUC join task for *room* is still running."""
+        task = getattr(self, "_muc_join_tasks", {}).get(str(room or ""))
+        return task is not None and not task.done()
+
+    def _muc_connected(self) -> bool:
+        try:
+            return bool(self.xmpp.is_connected())
+        except Exception:
+            return True
+
+    def _reset_muc_session_state(self) -> None:
+        """Forget stream-bound MUC memberships before a fresh session.
+
+        Called only from ``_on_session_start``, never on an XEP-0198 stream
+        resume: a new bind means the server has no live occupant state for us.
+        Preserve nick/password so every previously joined room can be restored
+        immediately, and clear occupants/outbox-independent state so stale
+        participants cannot survive the reconnect.
+        """
+        rooms = list(self.groupchats)
+        rejoin: list[tuple[str, str, str]] = []
+        pending = getattr(self, "_muc_pending_messages", {})
+        for room, gi in self.groupchats.items():
+            if gi.joined or pending.get(room):
+                rejoin.append((room, gi.nick, gi.password))
+        for gi in self.groupchats.values():
+            gi.joined = False
+            gi.users.clear()
+            gi.pending_history.clear()
+        self._muc_rejoin_rooms = rejoin
+        autojoin = getattr(self, "autojoin_rooms", None)
+        if isinstance(autojoin, set):
+            autojoin.clear()
+        self._muc_last_activity.clear()
+        self._muc_self_ping_busy.clear()
+        for task in list(self._muc_join_tasks.values()):
+            if task is not None and not task.done():
+                try:
+                    task.cancel()
+                except Exception:
+                    pass
+        self._muc_join_tasks.clear()
+        self._stop_muc_self_ping()
+        try:
+            muc = self.xmpp.plugin["xep_0045"]
+            for attr in ("rooms", "our_nicks"):
+                store = getattr(muc, attr, None)
+                if store is not None and hasattr(store, "clear"):
+                    store.clear()
+        except Exception:
+            logger.debug("Could not clear xep_0045 room registry",
+                         exc_info=True)
+        if rooms:
+            self.emit("muc_session_reset", rooms)
+
+    def _restore_previous_muc_rooms(self) -> None:
+        """Rejoin every room that was joined before the previous stream died."""
+        rooms, self._muc_rejoin_rooms = getattr(
+            self, "_muc_rejoin_rooms", []), []
+        for room, nick, password in rooms:
+            gi = self.groupchats.get(room)
+            if gi is None or gi.joined or self.muc_join_active(room):
+                continue
+            nick = str(nick or gi.nick or self.jid_str.split("@", 1)[0])
+            password = str(password or gi.password or "")
+            logger.info("Restoring MUC room %s", room)
+            self.autojoin_rooms.add(room)
+            try:
+                self.join_muc(room, nick, password=password,
+                              save_bookmark=False)
+            except Exception:
+                logger.debug("Could not restore MUC room %s", room,
+                             exc_info=True)
+
     async def _on_session_start(self, event) -> None:
         logger.info("Session started, requesting roster...")
         self._startup_settled = False
         self._cert_blocked = False
         self._cert_error_sent = False
+        self._reset_muc_session_state()
         # Re-register our disco features under the freshly bound JID (see
         # _register_disco) and recompute caps before the first presence so the
         # advertised verification string reflects our real features.
@@ -6195,6 +6394,9 @@ class JabberClient:
         # 10-15 seconds on a large roster.
         self.send_presence()
         self.request_roster()
+        # Restore rooms occupied before a reconnect immediately; the bookmark
+        # fetch below still adds freshly bookmarked auto-join rooms.
+        self._restore_previous_muc_rooms()
         # The bookmark fetch and MUC joins are useful, but must never hold up
         # the presence or the incoming contact statuses.
         loop = asyncio.get_event_loop()
@@ -6338,9 +6540,11 @@ class JabberClient:
             except Exception:
                 continue
             gi = self.groupchats.get(room)
-            # Skip only rooms that actually joined: a stale GroupChatInfo from
-            # a failed attempt must not block the retry.
-            if not autojoin or not room or (gi is not None and gi.joined):
+            # Skip only rooms that actually joined or have a join in flight:
+            # a stale GroupChatInfo from a failed attempt must not block a retry.
+            if (not autojoin or not room
+                    or (gi is not None and gi.joined)
+                    or self.muc_join_active(room)):
                 continue
             logger.info("Auto-joining bookmarked room %s", room)
             self.autojoin_rooms.add(room)
@@ -8525,6 +8729,12 @@ class JabberClient:
             if room not in self._destroyed_rooms:
                 self._destroyed_rooms.add(room)
                 self.groupchats.pop(room, None)
+                autojoin = getattr(self, "autojoin_rooms", None)
+                if isinstance(autojoin, set):
+                    autojoin.discard(room)
+                pending = getattr(self, "_muc_pending_messages", None)
+                if isinstance(pending, dict):
+                    pending.pop(room, None)
                 self._known_rooms.discard(room)
                 try:
                     self.whiteboard.drop_room(room)

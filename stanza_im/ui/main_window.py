@@ -3353,6 +3353,54 @@ class MainWindow(QtWidgets.QMainWindow):
             return False
         return room in getattr(client, "autojoin_rooms", set())
 
+    def _on_muc_session_reset(self, rooms):
+        """A new XMPP session invalidated every old MUC membership.
+
+        Clear the stale occupant lists immediately; the restored joins
+        repopulate only the occupants the server reports now.
+        """
+        for room in list(rooms or []):
+            self._muc_users.pop(room, None)
+            self._muc_joined.discard(room)
+            self._muc_join_grace.pop(room, None)
+            self._muc_join_tries.pop(room, None)
+            self._muc_autojoin_tries.pop(room, None)
+            self._muc_user_nick_change_from.pop(room, None)
+            self._muc_moderation.pop(room, None)
+            self._muc_moderation_pending.discard(room)
+            chat = self._chat_window.get_chat(room)
+            if chat is not None:
+                nick = self._muc_self_nicks.get(room, "")
+                chat.update_muc_users([], self_nick=nick)
+                self._apply_muc_admin(room)
+        if rooms:
+            logger.debug("MUC[reset] cleared %d restored room(s)",
+                         len(list(rooms)))
+
+    def _on_muc_send_failed(self, room: str, condition: str = "",
+                            count: int = 1):
+        try:
+            count = max(1, int(count or 1))
+        except (TypeError, ValueError):
+            count = 1
+        chat = self._chat_window.get_chat(room)
+        if chat is None:
+            return
+        from stanza_im.include.utils import format_time
+        chat.add_status(tr("muc_send_failed", count=count,
+                           reason=str(condition or "not-joined")),
+                        format_time())
+
+    def _drop_queued_muc_messages(self, room: str, condition: str = "") -> None:
+        client = self._client
+        drop = getattr(client, "drop_muc_outbox", None)
+        if callable(drop):
+            try:
+                drop(room, condition)
+            except Exception:
+                logger.debug("Could not drop MUC outbox for %s", room,
+                             exc_info=True)
+
     def _on_muc_joined(self, room: str, subject: str, occupants,
                        created: bool = False):
         self._muc_join_tries.pop(room, None)
@@ -3401,7 +3449,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._apply_muji_support(room)
         self._apply_muc_admin(room)
         self._apply_omemo_support(room)
-        users = self._muc_users.setdefault(room, {})
+        # A join always starts a fresh occupant list.  Never merge it into a
+        # pre-reconnect/rejoin dictionary: old participants would stay forever
+        # because the server sends no unavailable presences for them.
+        users: dict[str, dict] = {}
+        self._muc_users[room] = users
         for occ in occupants or []:
             if isinstance(occ, str):
                 nick = occ
@@ -3620,6 +3672,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if client is None or room not in getattr(client, "autojoin_rooms", set()):
             return
         gi = client.groupchats.get(room)
+        if gi is not None:
+            active = getattr(client, "muc_join_active", None)
+            if gi.joined or (callable(active) and active(room)):
+                return
         nick = (self._muc_self_nicks.get(room)
                 or (gi.nick if gi else "")
                 or client.jid_str.split("@", 1)[0])
@@ -3636,6 +3692,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if condition == "conflict" and self._config.chat.muc_auto_nick:
             if self._schedule_muc_nick_retry(room):
                 return
+            self._drop_queued_muc_messages(room, condition)
             self._muc_join_tries.pop(room, None)
             self._muc_base_nicks.pop(room, None)
             chat = self._chat_window.get_chat(room)
@@ -3645,10 +3702,12 @@ class MainWindow(QtWidgets.QMainWindow):
                                 format_time())
             return
         if condition in _MUC_AUTH_JOIN_ERRORS:
+            self._drop_queued_muc_messages(room, condition)
             self._abort_muc_join(room, condition)
             return
         if self._schedule_autojoin_retry(room, condition):
             return
+        self._drop_queued_muc_messages(room, condition)
         client = self._client
         if (client is not None
                 and room in getattr(client, "autojoin_rooms", set())
@@ -3669,6 +3728,7 @@ class MainWindow(QtWidgets.QMainWindow):
                             actor: str = "") -> None:
         """The server refused entry because we are banned from the room."""
         from stanza_im.include.utils import escape_html, format_time
+        self._drop_queued_muc_messages(room, "banned")
         client = self._client
         if client is not None:
             task = getattr(client, "_muc_join_tasks", {}).get(room)
@@ -3781,6 +3841,7 @@ class MainWindow(QtWidgets.QMainWindow):
         optimistic tab and pseudo-occupant are removed instead of looking like
         a joined empty room; the user has to be added to rejoin.
         """
+        self._drop_queued_muc_messages(room, condition)
         # Stop the pending join wait so it neither blocks nor reports a late
         # timeout after we have already aborted.
         if self._client is not None:
@@ -5186,7 +5247,9 @@ class MainWindow(QtWidgets.QMainWindow):
         c.on("chatstate_received", self._on_chatstate_received)
         c.on("receipt_delivered", self._on_receipt_delivered)
         c.on("chat_marker_displayed", self._on_chat_marker_displayed)
+        c.on("muc_session_reset", self._on_muc_session_reset)
         c.on("muc_joined", self._on_muc_joined)
+        c.on("muc_send_failed", self._on_muc_send_failed)
         c.on("muc_subject_changed", self._on_muc_subject_changed)
         c.on("muc_subject_failed", self._on_muc_subject_failed)
         c.on("muc_info_received", self._on_muc_info_received)

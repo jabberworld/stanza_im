@@ -49,7 +49,7 @@ check("Ukrainian dictionary has every English key",
 check("Ukrainian dictionary has every Russian key",
       set(uk.STRINGS) == set(ru.STRINGS))
 check("Ukrainian dictionary is complete",
-      len(uk.STRINGS) == 1826)
+      len(uk.STRINGS) == 1827)
 check("only the gateway default string is empty",
       [key for key, value in uk.STRINGS.items() if value == ""]
       == ["add_contact_gateway_default"])

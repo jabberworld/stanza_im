@@ -663,7 +663,35 @@ background and joins the auto-join rooms from it; a room removed on another
 client is never joined. A successful empty answer is not an error; only a
 failed fetch is retried (1/2 s) in the background. The fetched list is handed
 to the Bookmarks tab once (`bookmarks_snapshot()`), so it needs no second
-request. PEP subscriptions are gated by the contact's advertised caps, paced by
+request. **New-session MUC restoration**: `_on_session_start` (never an
+XEP-0198 `session_resumed`) calls `_reset_muc_session_state()` before the
+initial presence: it snapshots every room with `joined=True` (plus rooms with
+queued outgoing messages) together with its nick/password, clears `joined`,
+`users`, `pending_history`, `_muc_last_activity`, `_muc_self_ping_busy`, the
+`autojoin_rooms` set, pending join tasks and the xep_0045 room/nicks registry,
+and emits `muc_session_reset`. After the initial presence,
+`_restore_previous_muc_rooms()` immediately rejoins **all** previously joined
+rooms (not only bookmark auto-join rooms), preserving credentials and adding
+them to the retry set; `_autojoin_bookmarks` then only adds newly bookmarked
+rooms and skips rooms already joined or with a join in flight. A stream resume
+keeps the live memberships. `join_muc` clears the client's previous occupant
+map and `MainWindow._on_muc_joined` replaces `_muc_users[room]` with the fresh
+occupant dump instead of merging (the server sends no unavailable presences
+for people who vanished while offline), so stale pre-reboot participants
+disappear immediately (`muc_session_reset` also clears the open tabs'
+participant sidebars, join/grace/retry/moderator state).
+**MUC outbox**: `client.send_muc_message` checks `GroupChatInfo.joined` and
+the transport: when the room is not joined (or we are disconnected) a
+groupchat message is not sent into the void — MUC outgoing rows appear only
+from the server echo. It queues a bounded 50-message payload (`body`,
+reply/edit/media/lang fields) and, when connected, starts a rejoin using the
+saved nick/password; `_emit_muc_joined` flushes the queue in order after the
+join. `drop_muc_outbox` clears it on a terminal join failure (auth/banned/
+retries exhausted), explicit leave or destroy and emits
+`muc_send_failed(room, condition, count)`, shown by `MainWindow` as a
+timestamped status line; queued messages survive transient retries and
+disconnect/reconnect until delivered. [`tests/test_muc_reconnect.py`]
+PEP subscriptions are gated by the contact's advertised caps, paced by
 a small semaphore, and unknown/non-PEP peers (RSS/transports) are not sent the
 five-node burst. vCard/version/PEP work is **held back** until the presence,
 autojoin and unread/MDS phases have settled (`_deferred_startup_work`): a large
@@ -674,8 +702,8 @@ Auto-joined rooms are retried on transient
 `muc_join_error` conditions (`timeout`/`unknown`/`remote-server-timeout`/
 `internal-server-error`/`service-unavailable`) with a 5/15/45 s backoff, and
 `client._autojoin_bookmarks` re-fetches the bookmarks and skips only rooms that
-actually joined (a stale `GroupChatInfo` no longer blocks a retry; `join_muc`
-cancels a pending join task). A bookmarked room that is also a normal roster
+actually joined or have a join in flight (a stale `GroupChatInfo` no longer
+blocks a retry; `join_muc` cancels a pending join task). A bookmarked room that is also a normal roster
 contact is moved to the conferences group before joining
 (`_classify_bookmarked_conferences`) — only when it is actually joined or its
 bookmark asks for auto-join; a plain (non-autojoin, unjoined) bookmark is not

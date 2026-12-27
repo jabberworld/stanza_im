@@ -2191,17 +2191,40 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   requests the roster and fetches the bookmark list / joins auto-join rooms in
   the background (a room removed on another client is never joined); a
   successful empty answer is not an error, and only a failed fetch is retried
-  (1/2 s) in the background. The fetched list is handed to the Bookmarks tab
+  (1/2 s) in the background. On a **new session** (never an XEP-0198
+  `session_resumed`) it first resets stream-bound MUC state
+  (`_reset_muc_session_state`): snapshots every previously joined room and any
+  queued outgoing-message target with its nick/password, clears `joined`,
+  `users`, `pending_history`, ping activity/join tasks and the xep_0045
+  room/nicks registry, and emits `muc_session_reset`; after the initial
+  presence `_restore_previous_muc_rooms` immediately rejoins **all**
+  previously joined rooms (also non-bookmark/manual rooms), while bookmark
+  auto-join only adds newly bookmarked rooms and skips a join already in
+  flight. `MainWindow._on_muc_session_reset` clears stale `_muc_users`,
+  `_muc_joined`, grace/retry/moderator state and every open room's sidebar;
+  `join_muc` clears the client occupant map and `_on_muc_joined` replaces the
+  UI occupant map with the fresh dump instead of merging it. Stream resume
+  keeps memberships unchanged. The fetched list is handed to the Bookmarks tab
   once (`bookmarks_snapshot()`). PEP subscriptions are gated by the contact's
   advertised caps and paced by a semaphore, so RSS/transport peers do not get a
   five-node IQ burst. `_autojoin_bookmarks` skips only rooms that actually
-  joined (`GroupChatInfo.joined`), so a stale entry from a failed attempt does
-  not block the retry; `client.join_muc` cancels a pending join task before
-  starting a new one. `client.leave_muc` catches slixmpp's missing-room
+  joined or have a join in flight (`GroupChatInfo.joined` plus
+  `muc_join_active`), so a stale entry from a failed attempt does not block the
+  retry; `client.join_muc` cancels a pending join task before starting a new
+  one. `client.leave_muc` catches slixmpp's missing-room
   `KeyError`, optionally sends a directed unavailable presence and always clears
   the local room state. A new MUC tab defers its local history until
   `muc_joined` and appends the buffered history in one DOM turn, avoiding a
   first-render race on the WebEngine page.
+- **MUC outgoing guard**: `client.send_muc_message` queues instead of sending
+  when the room is not joined or the transport is offline (a groupchat row is
+  rendered only from the server echo). The bounded 50-message outbox stores
+  body/reply/edit/media/lang fields, triggers a rejoin with the saved
+  nick/password, and flushes in order from `_emit_muc_joined`; queued
+  messages survive transient retries and reconnect. Terminal join failure,
+  leave or room destroy drops the outbox and emits
+  `muc_send_failed(room, condition, count)`, which `MainWindow` shows as a
+  timestamped status line. [`tests/test_muc_reconnect.py`]
 - `MainWindow._classify_bookmarked_conferences` (run after bookmarks load and on
   roster additions) moves a bookmarked room that is also a plain roster contact
   into the conferences group only when the room is actually joined or its

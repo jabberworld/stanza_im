@@ -991,6 +991,7 @@ STRINGS = {
     "muc_join_failed": "Could not join the room: {reason}",
     "muc_join_cannot_join": "You cannot join this conference ({room}). You may need to be added to the member list first.",
     "muc_join_waiting": "Waiting for the room to accept the join request...",
+    "muc_send_failed": "Message not sent ({count}): could not join the room ({reason}).",
     "muc_invite": "Invite to room",
     "muc_nick_retrying": "Nickname is busy — trying again as {nick}",
     "muc_nick_conflict_give_up": "Could not join the conference: the nickname is still busy after 3 attempts.",
