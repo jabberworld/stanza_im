@@ -1571,10 +1571,12 @@ class MainWindow(QtWidgets.QMainWindow):
         # Only the *placeholder* row may be cleared: a real event is also a
         # single plain (widget-less) item, so it must be told apart by its
         # marker, not by "no item widget".
-        if self._events_list.count() == 1:
-            item = self._events_list.item(0)
-            if item.data(QtCore.Qt.ItemDataRole.UserRole) == "__placeholder__":
-                self._events_list.clear()
+        for i in range(self._events_list.count() - 1, -1, -1):
+            item = self._events_list.item(i)
+            if (item is not None
+                    and item.data(QtCore.Qt.ItemDataRole.UserRole)
+                    == "__placeholder__"):
+                self._events_list.takeItem(i)
 
     def _ensure_events_placeholder(self) -> None:
         if self._events_list.count() == 0:
@@ -1582,14 +1584,19 @@ class MainWindow(QtWidgets.QMainWindow):
             item.setData(QtCore.Qt.ItemDataRole.UserRole, "__placeholder__")
             self._events_list.addItem(item)
 
+    def _insert_event_item(self, item: QtWidgets.QListWidgetItem):
+        """Put a new event at the top (newest first), dropping placeholder."""
+        self._clear_events_placeholder()
+        self._events_list.insertItem(0, item)
+        return item
+
     def _push_system_event(self, title: str, detail: str = "") -> None:
-        """Append an informational system event and blink the tab icon."""
+        """Prepend an informational system event and blink the tab icon."""
         if not title:
             self._ensure_events_placeholder()
             return
-        self._clear_events_placeholder()
-        self._events_list.addItem(
-            "%s  %s" % (time.strftime("%H:%M"), title))
+        self._insert_event_item(QtWidgets.QListWidgetItem(
+            "%s  %s" % (time.strftime("%H:%M"), title)))
         self._bump_event_unread()
 
     def _on_subscription_request(self, jid: str, nick: str = "",
@@ -1598,8 +1605,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         Surfaced in the Events tab with Approve/Reject buttons.
         """
-        self._clear_events_placeholder()
-        item = QtWidgets.QListWidgetItem(self._events_list)
+        item = self._insert_event_item(QtWidgets.QListWidgetItem())
         widget = _SubscriptionRequestRow(
             jid, nick=nick, name=name, groups=groups, parent=self._events_list)
         widget.approved.connect(self._on_subscription_approved)
@@ -1618,8 +1624,7 @@ class MainWindow(QtWidgets.QMainWindow):
         target = jid if (isinstance(jid, str) and jid) else ""
         nick = nick or (target.split("/", 1)[1] if "/" in target else "")
         target = target or (f"{room}/{nick}" if nick else room)
-        self._clear_events_placeholder()
-        item = QtWidgets.QListWidgetItem(self._events_list)
+        item = self._insert_event_item(QtWidgets.QListWidgetItem())
         widget = _VoiceRequestRow(room, nick, target, parent=self._events_list)
         widget.granted.connect(self._on_voice_grant)
         widget.refused.connect(self._on_voice_refuse)
@@ -14082,8 +14087,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _push_transport_invite(self, inviter: str, room: str,
                                password: str, reason: str) -> None:
-        self._clear_events_placeholder()
-        item = QtWidgets.QListWidgetItem(self._events_list)
+        item = self._insert_event_item(QtWidgets.QListWidgetItem())
         nick = self._client.jid_str.split("@", 1)[0] if self._client else ""
         widget = _TransportInviteRow(
             room, inviter, reason, password, nick, self._events_list)

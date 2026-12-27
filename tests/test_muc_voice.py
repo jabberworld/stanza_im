@@ -293,7 +293,7 @@ check("a non-moderator does not see the request",
 w._muc_users[room]["me"] = {"nick": "me", "role": "moderator",
                             "affiliation": "owner"}
 w._on_muc_voice_request(room, "guest@x", "guest")
-row = w._events_list.itemWidget(w._events_list.item(w._events_list.count() - 1))
+row = w._events_list.itemWidget(w._events_list.item(0))
 check("a moderator gets a voice-request row",
       isinstance(row, _VoiceRequestRow) and row.jid == "guest@x"
       and row.nick == "guest")
@@ -321,8 +321,7 @@ w._osd.show = _orig_osd_show
 w._osd_click = _orig_osd_click
 # The Events row must name a bare-room form's nickname, not the room JID.
 w._on_muc_voice_request(room, "formguest@x/phone", "ФормаГость")
-row_form = w._events_list.itemWidget(
-    w._events_list.item(w._events_list.count() - 1))
+row_form = w._events_list.itemWidget(w._events_list.item(0))
 labels = [label.text() for label in row_form.findChildren(QtWidgets.QLabel)]
 check("a form voice request row uses the room nickname",
       isinstance(row_form, _VoiceRequestRow)
@@ -341,7 +340,7 @@ check("the row is marked granted after grant",
 # Refuse only marks the row (no stanza).
 row2 = None
 w._on_muc_voice_request(room, "other@x", "other")
-row2 = w._events_list.itemWidget(w._events_list.item(w._events_list.count() - 1))
+row2 = w._events_list.itemWidget(w._events_list.item(0))
 row2.refused.emit(room, "other", "other@x")
 check("refuse does not send anything to the server",
       stub.granted == [(room, "guest", "guest@x")]

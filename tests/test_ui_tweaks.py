@@ -77,8 +77,11 @@ labels = [lb.text() for lb in row.findChildren(QtWidgets.QLabel)]
 check("subscription event shows a time label",
       any(len(t) == 5 and t[2] == ":" for t in labels))
 w._push_system_event("disconnected")
-_last = w._events_list.item(w._events_list.count() - 1).text()
-check("system event is prefixed with the time", _last[:5].count(":") == 1)
+_newest = w._events_list.item(0).text()
+check("a system event is prepended and prefixed with the time",
+      _newest[:5].count(":") == 1
+      and "disconnected" in _newest
+      and w._events_list.itemWidget(w._events_list.item(1)) is row)
 
 # 2b. Login splash stages ----------------------------------------------------
 w._set_splash("stage", 40)

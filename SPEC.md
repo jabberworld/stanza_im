@@ -190,8 +190,10 @@ removal always confirms; replaces the
 old menu; Ctrl+wheel font zoom and click-on-empty clears the selection) and
 **Events** (icon `event`; a search field and a list of system/subscription
 events fed by `MainWindow._push_system_event`, plus a smooth tab-icon blink;
-new entries accumulate — the `events_empty` placeholder carries a `UserRole`
-marker so only it is removed on the first real event) and **Transports**
+new entries accumulate newest first — `_insert_event_item` clears the
+placeholder and inserts each system event, subscription/voice request and
+transport invite at index 0, shifting older rows down; the `events_empty`
+placeholder carries a `UserRole` marker and is removed by scanning for it) and **Transports**
 (icon `transports.png`; only transports the user explicitly added and that a
 `disco#info` probe identified as gateways, cached per profile in
 `transports.json` and loaded before the roster so a gateway never flashes in the
@@ -1313,9 +1315,10 @@ avatar, name, status icon, status message, unread badge.
 - An incoming `unsubscribe` is auto-answered with `unsubscribed` and surfaced as
   an event; an incoming `unsubscribed` emits `subscription_cancelled(jid)`.
   Handlers log `SUB[...]`.
-- The Events list is kept in memory (lost on restart) and a decision does **not**
-  remove the row: `_mark_event_for_jid` hides the buttons and shows
-  «Разрешено»/«Отклонено» so the search box stays useful.
+- The Events list is kept in memory (lost on restart), newest first (new rows
+  are inserted at index 0), and a decision does **not** remove the row:
+  `_mark_event_for_jid` hides the buttons and shows «Разрешено»/«Отклонено» so
+  the search box stays useful.
 - The contact context menu carries a subscription submenu
   (`_build_subscription_menu`) built from the current subscription and the
   roster `ask`: Request subscription (`subscribe`, `arrow-up.svg`), Send

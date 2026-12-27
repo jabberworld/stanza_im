@@ -183,29 +183,35 @@ check("the approved row shows the result and hides the buttons",
 
 win._on_subscription_request("spam@example")
 app.processEvents()
-row = win._events_list.itemWidget(win._events_list.item(1))
-reject = next(b for b in row.findChildren(QtWidgets.QPushButton)
+row_spam = win._events_list.itemWidget(win._events_list.item(0))
+check("a newer subscription request is prepended above the older one",
+      win._events_list.count() == 2
+      and row_spam is not row
+      and row_spam.jid == "spam@example"
+      and win._events_list.itemWidget(win._events_list.item(1)) is row)
+reject = next(b for b in row_spam.findChildren(QtWidgets.QPushButton)
               if b.text() == "Reject")
 reject.click()
 app.processEvents()
 check("Reject calls the client",
       win._client.rejected == ["spam@example"])
 check("the rejected row shows the result",
-      row._result.text() == "Rejected")
+      row_spam._result.text() == "Rejected")
 
 win._on_subscription_cancelled("bob@example")
 app.processEvents()
-_last = win._events_list.item(win._events_list.count() - 1)
-check("unsubscribed shows an info event",
-      "bob@example" in _last.text())
+_newest = win._events_list.item(0)
+check("unsubscribed shows an info event at the top",
+      "bob@example" in _newest.text()
+      and win._events_list.itemWidget(win._events_list.item(1)) is row_spam)
 
 # 5b. a request the server auto-satisfied (pre-approval) is resolved ---------
 win._client.subscription = lambda jid: "both"
 win._on_subscription_request("auto@example")
 app.processEvents()
-_auto = win._events_list.itemWidget(
-    win._events_list.item(win._events_list.count() - 1))
-check("a new request row starts pending", not _auto.resolved())
+_auto = win._events_list.itemWidget(win._events_list.item(0))
+check("a new request row starts pending at the top", not _auto.resolved()
+      and _auto.jid == "auto@example")
 win._resolve_pending_subscriptions()
 check("a to/both subscription resolves the pending request",
       _auto.resolved() and _auto._result.text() == "Approved")

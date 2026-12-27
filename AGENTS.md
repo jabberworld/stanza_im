@@ -255,10 +255,12 @@ events and notes lists) gives Ctrl+wheel font zoom and clears
 the selection on a click over empty space. The Events tab
 (icon `event`) — a search field and a list of system/subscription events; each
 entry carries its time (`_push_system_event` prefixes `HH:MM`,
-`_SubscriptionRequestRow` shows a timestamp label); new events **accumulate**
-(the "events_empty" placeholder is marked with a `UserRole` flag so it — and
-only it — is removed on the first real entry; an earlier check keyed on "a
-single widget-less item" wrongly wiped the first event on the second push).
+`_SubscriptionRequestRow` shows a timestamp label); new events **accumulate
+newest first** — `_insert_event_item` clears the placeholder and inserts every
+system event, subscription/voice request and transport invite at index 0, so
+older rows move down (the "events_empty" placeholder is marked with a
+`UserRole` flag and removed by scanning for that marker, never by "a single
+widget-less item", which used to wipe the first event on the second push).
 A smooth tab-icon blink
 (`_start_event_blink`/`_event_blink_step`, the same cosine fade as the tray)
 stops and clears when the tab is shown. The **Transports** tab (icon
@@ -3013,10 +3015,10 @@ and, when `to` is still missing, a `subscribe` too (so a transport gets `both`);
 `reject_subscription` sends `unsubscribed`. An incoming `unsubscribe` is
 auto-answered with `unsubscribed` and surfaced as an event, and an incoming
 `unsubscribed` emits `subscription_cancelled(jid)` (an informational event).
-The Events list is kept **in memory** (lost on restart): a decision does not
-remove the row — `_mark_event_for_jid` calls `_SubscriptionRequestRow.mark`,
-which hides the buttons and shows «Разрешено»/«Отклонено», so the search box
-stays useful. A server with subscription **pre-approval**
+The Events list is kept **in memory** (lost on restart) and ordered newest
+first (new rows are inserted at the top): a decision does not remove the row —
+`_mark_event_for_jid` calls `_SubscriptionRequestRow.mark`, which hides the
+buttons and shows «Разрешено»/«Отклонено», so the search box stays useful. A server with subscription **pre-approval**
 (`urn:xmpp:features:pre-approval`, e.g. ejabberd) may grant a mutual
 subscription without the user confirming, so `MainWindow.
 _resolve_pending_subscriptions` (called on every roster update) marks a still
