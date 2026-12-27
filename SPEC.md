@@ -1663,9 +1663,13 @@ card controls.  Closing the owner tab or releasing the shared scene calls
 the media viewer opens.  `ChatQmlBridge.inlineAudioStateChanged` ->
 `QmlChatView.inline_audio_state_changed` reports `(owner_jid, active, playing,
 url)` to `ChatWindow._tab_audio_state`/`tab_audio_state()` (keyed by the
-original tab), the hook for a future speaker badge in `_apply_tab_icon` (not
-drawn yet).  QtMultimedia remains lazily imported (never from `ChatView.qml`
-or `InlineMedia.qml`).
+original tab).  `_apply_tab_icon` draws the status icon and, while `playing`
+is true, a `speaker.svg` badge immediately after it in the left-side
+`_TabStatusIcons` tab-button widget (the only slot for two icons on QTabBar;
+the text shifts right, paused/stopped hides the speaker, and an absent status
+shows only the speaker); tab moves and closes keep the widget with its tab.
+QtMultimedia remains lazily imported (never from `ChatView.qml` or
+`InlineMedia.qml`).
 
 ### 10.1.2 QML Lazy Window Materialization
 

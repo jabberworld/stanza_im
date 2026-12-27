@@ -37,13 +37,22 @@ theme = ChatThemeFactory()
 icons = init_icons()
 
 
-def _tab_icon(cw, jid):
+def _tab_status_widget(cw, jid):
     idx = cw._tab_widget.indexOf(cw._tabs[jid])
-    return cw._tab_widget.tabIcon(idx) if idx >= 0 else None
+    if idx < 0:
+        return None
+    return cw._tab_widget.tabBar().tabButton(
+        idx, QtWidgets.QTabBar.ButtonPosition.LeftSide)
 
 
-def _icon_non_empty(icon):
-    return icon is not None and not icon.isNull()
+def _tab_has_status(cw, jid):
+    widget = _tab_status_widget(cw, jid)
+    return bool(widget is not None and widget.has_status())
+
+
+def _tab_has_audio(cw, jid):
+    widget = _tab_status_widget(cw, jid)
+    return bool(widget is not None and widget.has_audio_indicator())
 
 
 # ── 1:1 chat tab status icons ──────────────────────────────────────
@@ -55,48 +64,108 @@ cw.open_chat("bob@example.com", "Bob")
 # ── 1. each show key → non-empty icon
 for show in ("online", "chat", "away", "xa", "dnd", "offline"):
     cw.set_contact_status("alice@example.com", show)
-    icon = _tab_icon(cw, "alice@example.com")
-    check(f"1:1 tab icon non-empty [{show}]", _icon_non_empty(icon))
+    check(f"1:1 tab icon non-empty [{show}]",
+          _tab_has_status(cw, "alice@example.com"))
 
 # ── 2. None → icon cleared
 cw.set_contact_status("alice@example.com", None)
-icon = _tab_icon(cw, "alice@example.com")
-check("1:1 tab icon cleared for None", not _icon_non_empty(icon))
+check("1:1 tab icon cleared for None",
+      not _tab_has_status(cw, "alice@example.com"))
 
 # ── 3. status set before open_chat is applied on open
 cw2 = ChatWindow(theme, icons=icons)
 cw2.set_contact_status("charlie@example.com", "away")
 cw2.open_chat("charlie@example.com", "Charlie")
-icon = _tab_icon(cw2, "charlie@example.com")
-check("pre-seeded status applied on open", _icon_non_empty(icon))
+check("pre-seeded status applied on open",
+      _tab_has_status(cw2, "charlie@example.com"))
 
 # ── 4. set_contact_status on unknown JID → no crash, stored until opened
 cw3 = ChatWindow(theme, icons=icons)
 cw3.set_contact_status("dave@example.com", "dnd")
 cw3.open_chat("dave@example.com", "Dave")
-icon = _tab_icon(cw3, "dave@example.com")
-check("unknown JID status stored and applied on open", _icon_non_empty(icon))
+check("unknown JID status stored and applied on open",
+      _tab_has_status(cw3, "dave@example.com"))
 
 # ── 5. MUC tab gets a status icon
 cw4 = ChatWindow(theme, muc_theme_factory=theme, icons=icons)
 cw4.open_groupchat("room@example.com", "admin", "Room")
 cw4.set_contact_status("room@example.com", "online")
-icon = _tab_icon(cw4, "room@example.com")
-check("MUC tab icon set", _icon_non_empty(icon))
+check("MUC tab icon set", _tab_has_status(cw4, "room@example.com"))
 
 # ── 6. MUC status set before open works
 cw5 = ChatWindow(theme, muc_theme_factory=theme, icons=icons)
 cw5.set_contact_status("room2@example.com", "chat")
 cw5.open_groupchat("room2@example.com", "admin", "Room2")
-icon = _tab_icon(cw5, "room2@example.com")
-check("MUC pre-seeded status applied on open", _icon_non_empty(icon))
+check("MUC pre-seeded status applied on open",
+      _tab_has_status(cw5, "room2@example.com"))
 
 # ── 7. no icons param → no crash, icon empty (fallback)
 cw_no_icons = ChatWindow(theme)
 cw_no_icons.open_chat("eve@example.com", "Eve")
 cw_no_icons.set_contact_status("eve@example.com", "online")
-icon = _tab_icon(cw_no_icons, "eve@example.com")
-check("no icons param: icon empty (fallback)", not _icon_non_empty(icon))
+check("no icons param: icon empty (fallback)",
+      not _tab_has_status(cw_no_icons, "eve@example.com"))
+
+# ── 8. speaker indicator while inline audio is playing ───────────────
+cw.set_contact_status("alice@example.com", "online")
+cw.set_contact_status("bob@example.com", "away")
+check("status tabs start without an audio indicator",
+      _tab_has_status(cw, "alice@example.com")
+      and not _tab_has_audio(cw, "alice@example.com")
+      and _tab_has_status(cw, "bob@example.com")
+      and not _tab_has_audio(cw, "bob@example.com"))
+cw._set_tab_audio_state("alice@example.com", True, True)
+_alice_button = _tab_status_widget(cw, "alice@example.com")
+check("playing audio adds the speaker immediately after status",
+      _alice_button.has_status() and _alice_button.has_audio_indicator()
+      and _alice_button.width() == 34
+      and _alice_button.speaker_pixmap().width() > 0)
+check("the speaker does not appear on the other tab",
+      not _tab_has_audio(cw, "bob@example.com"))
+cw._set_tab_audio_state("alice@example.com", True, False)
+_alice_paused = _tab_status_widget(cw, "alice@example.com")
+check("pausing hides the speaker but keeps the status icon",
+      _alice_paused is not None and _alice_paused.has_status()
+      and not _alice_paused.has_audio_indicator()
+      and _alice_paused.width() == 16)
+cw._set_tab_audio_state("alice@example.com", True, True)
+check("resuming shows the speaker again",
+      _tab_has_status(cw, "alice@example.com")
+      and _tab_has_audio(cw, "alice@example.com"))
+cw._set_tab_audio_state("bob@example.com", True, True)
+check("a new audio owner moves the speaker badge",
+      not _tab_has_audio(cw, "alice@example.com")
+      and _tab_has_status(cw, "alice@example.com")
+      and _tab_has_audio(cw, "bob@example.com"))
+cw._set_tab_audio_state("bob@example.com", False, False)
+check("stopping audio removes the speaker",
+      not _tab_has_audio(cw, "bob@example.com")
+      and _tab_has_status(cw, "bob@example.com"))
+cw.set_contact_status("alice@example.com", None)
+cw._set_tab_audio_state("alice@example.com", True, True)
+check("audio without a status icon shows only the speaker",
+      not _tab_has_status(cw, "alice@example.com")
+      and _tab_has_audio(cw, "alice@example.com")
+      and _tab_status_widget(cw, "alice@example.com").width() == 16)
+cw._set_tab_audio_state("alice@example.com", False, False)
+check("clearing audio with no status leaves no tab button",
+      _tab_status_widget(cw, "alice@example.com") is None)
+cw.set_contact_status("alice@example.com", "online")
+cw._set_tab_audio_state("alice@example.com", True, True)
+_moving_button = _tab_status_widget(cw, "alice@example.com")
+_tab_bar = cw._tab_widget.tabBar()
+_first = cw._tab_widget.indexOf(cw._tabs["alice@example.com"])
+_tab_bar.moveTab(_first, 1 if _first == 0 else 0)
+_new = cw._tab_widget.indexOf(cw._tabs["alice@example.com"])
+_moved = _tab_bar.tabButton(
+    _new, QtWidgets.QTabBar.ButtonPosition.LeftSide)
+check("the status/audio widget follows a reordered tab",
+      _moved is not None and _moved is _moving_button
+      and _moved.has_status() and _moved.has_audio_indicator())
+cw.close_chat("alice@example.com")
+check("closing the tab drops its status/audio widget",
+      "alice@example.com" not in cw._tabs
+      and "alice@example.com" not in cw._tab_status_icons)
 
 # ── MainWindow Esc hides to tray ───────────────────────────────────
 

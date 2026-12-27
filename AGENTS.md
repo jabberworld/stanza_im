@@ -1586,8 +1586,13 @@ playing, and returning to the owner tab re-binds the card controls;
 `pauseMedia()` pauses it. `ChatQmlBridge.inlineAudioStateChanged` reports
 `(owner_jid, active, playing, url)` through `QmlChatView.
 inline_audio_state_changed` to `ChatWindow._tab_audio_state`/`tab_audio_state`
-(keyed by the original owner tab), the hook for a future speaker badge in
-`_apply_tab_icon`; the badge is not drawn yet. A
+(keyed by the original owner tab). `_apply_tab_icon` draws the tab's status
+icon and, while `playing` is true, a `speaker.svg` badge immediately after it
+in the left-side `_TabStatusIcons` tab-button widget (QTabBar has only one
+`tabIcon`, so the widget reserves width and shifts the text right; paused or
+stopped audio hides the speaker, no status shows only the speaker, and tab
+move/close cleanup keeps the widget with its tab). A
+shared QML selection controller tracks an anchor/focus
 shared QML selection controller tracks an anchor/focus
 `(row, segment, character)` triple: sender, timestamp, reply quote and body are
 separate selectable segments, each with a lazy `TextEdit` activated only while

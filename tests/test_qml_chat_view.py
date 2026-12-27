@@ -3920,6 +3920,44 @@ check("shared QML audio stays on the original tab while switching",
       audio_window.tab_audio_state("tone-a@example.com") == (True, True)
       and audio_window.tab_audio_state("tone-b@example.com") == (False, False)
       and audio_window._tab_audio_owner == "tone-a@example.com")
+
+
+def _audio_tab_button(window, jid):
+    index = window._tab_widget.indexOf(window._tabs[jid])
+    if index < 0:
+        return None
+    return window._tab_widget.tabBar().tabButton(
+        index, QtWidgets.QTabBar.ButtonPosition.LeftSide)
+
+
+_audio_owner_button = _audio_tab_button(
+    audio_window, "tone-a@example.com")
+_audio_other_button = _audio_tab_button(audio_window, "tone-b@example.com")
+check("playing QML audio draws a speaker on the owner tab",
+      _audio_owner_button is not None
+      and _audio_owner_button.has_audio_indicator()
+      and (_audio_other_button is None
+           or not _audio_other_button.has_audio_indicator()))
+audio_host._call("pauseInlineAudio")
+for _ in range(12):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_paused_button = _audio_tab_button(audio_window, "tone-a@example.com")
+check("pausing QML audio hides the tab speaker",
+      audio_window.tab_audio_state("tone-a@example.com") == (True, False)
+      and (_paused_button is None
+           or not _paused_button.has_audio_indicator()))
+audio_host._call("startInlineAudio", audio_url, "tone.wav", "window-ref")
+for _ in range(20):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+    if audio_window.tab_audio_state("tone-a@example.com") == (True, True):
+        break
+_resumed_button = _audio_tab_button(audio_window, "tone-a@example.com")
+check("resuming QML audio restores the tab speaker",
+      audio_window.tab_audio_state("tone-a@example.com") == (True, True)
+      and _resumed_button is not None
+      and _resumed_button.has_audio_indicator())
 audio_window._focus_tab("tone-b@example.com")
 for _ in range(4):
     app.processEvents()

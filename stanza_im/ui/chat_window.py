@@ -10,13 +10,80 @@ import logging
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from stanza_im.include.constants import APP_NAME
+from stanza_im.include.constants import APP_NAME, find_icon_sized
 from stanza_im.include.enumerators import show_to_icon_key
 from stanza_im.i18n import tr
 from stanza_im.ui.chat_widget import ChatWidget
 from stanza_im.ui.chat_themes import ChatThemeFactory
 
 logger = logging.getLogger(__name__)
+
+
+class _TabStatusIcons(QtWidgets.QWidget):
+    """Left-side tab button painting status + optional inline-audio badge."""
+
+    ICON_SIZE = 16
+    GAP = 2
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(
+            QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed,
+                           QtWidgets.QSizePolicy.Policy.Fixed)
+        self._status = QtGui.QPixmap()
+        self._speaker = QtGui.QPixmap()
+        self._update_size()
+
+    def set_icons(self, status: QtGui.QPixmap,
+                  speaker: QtGui.QPixmap) -> None:
+        self._status = status if status is not None else QtGui.QPixmap()
+        self._speaker = speaker if speaker is not None else QtGui.QPixmap()
+        self._update_size()
+        self.update()
+
+    def status_pixmap(self) -> QtGui.QPixmap:
+        return self._status
+
+    def speaker_pixmap(self) -> QtGui.QPixmap:
+        return self._speaker
+
+    def has_status(self) -> bool:
+        return not self._status.isNull()
+
+    def has_audio_indicator(self) -> bool:
+        return not self._speaker.isNull()
+
+    def _update_size(self) -> None:
+        width = 0
+        if not self._status.isNull():
+            width += self.ICON_SIZE
+        if not self._speaker.isNull():
+            if width:
+                width += self.GAP
+            width += self.ICON_SIZE
+        self.setFixedWidth(width)
+        self.setFixedHeight(self.ICON_SIZE)
+        self.updateGeometry()
+
+    def sizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(self.width(), self.ICON_SIZE)
+
+    def paintEvent(self, _event) -> None:
+        painter = QtGui.QPainter(self)
+        x = 0
+        if not self._status.isNull():
+            painter.drawPixmap(
+                QtCore.QRect(x, 0, self.ICON_SIZE, self.ICON_SIZE),
+                self._status)
+            x += self.ICON_SIZE
+        if not self._speaker.isNull():
+            if x:
+                x += self.GAP
+            painter.drawPixmap(
+                QtCore.QRect(x, 0, self.ICON_SIZE, self.ICON_SIZE),
+                self._speaker)
+        painter.end()
 
 
 class _TabBar(QtWidgets.QTabBar):
@@ -76,9 +143,10 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._tab_status: dict[str, str] = {}   # jid -> latest show
         self._tab_unread: dict[str, tuple[int, int]] = {}  # jid -> (unread, mentions)
         # Shared-QML inline audio state per owner tab: (active, playing).
-        # This is the hook for a future speaker badge in the tab icon.
         self._tab_audio_state: dict[str, tuple[bool, bool]] = {}
         self._tab_audio_owner: str | None = None
+        self._tab_status_icons: dict[str, _TabStatusIcons] = {}
+        self._tab_speaker_pix = None
         self._last_title: str | None = None
         self._show_unread_in_tabs = True
         self._own_jid = ""
@@ -539,6 +607,9 @@ class ChatWindow(QtWidgets.QMainWindow):
                 widget.detach()
                 idx = self._tab_widget.indexOf(widget)
                 if idx >= 0:
+                    self._drop_tab_status_widget(
+                        self._tab_widget.tabBar(), idx, jid,
+                        self._tab_status_icons)
                     self._tab_widget.removeTab(idx)
                 # removeTab leaves the page widget parented to the tab widget's
                 # internal stack; without an explicit delete a closed
@@ -572,6 +643,7 @@ class ChatWindow(QtWidgets.QMainWindow):
             self._closing_tab_jid = None
             self._tab_audio_state.clear()
             self._tab_audio_owner = None
+            self._tab_status_icons.clear()
 
     def has_chat(self, jid: str) -> bool:
         return jid in self._tabs
@@ -939,6 +1011,46 @@ class ChatWindow(QtWidgets.QMainWindow):
             self._tab_status.pop(jid, None)
         self._apply_tab_icon(jid)
 
+    def _tab_speaker_pixmap(self) -> QtGui.QPixmap:
+        """The speaker glyph used for the inline-audio tab indicator."""
+        cached = self.__dict__.get("_tab_speaker_pix")
+        if cached is not None:
+            return cached
+        pixmap = QtGui.QPixmap()
+        if self._icons is not None:
+            try:
+                pixmap = self._icons.get_action_icon("speaker.svg", 16)
+            except Exception:  # noqa: BLE001 - presentation only
+                pixmap = QtGui.QPixmap()
+        if pixmap.isNull():
+            path = find_icon_sized("speaker.svg", 16, 1.0)
+            if path:
+                pixmap = QtGui.QIcon(path).pixmap(16, 16)
+        self._tab_speaker_pix = pixmap
+        return pixmap
+
+    @staticmethod
+    def _drop_tab_status_widget(tab_bar, index: int, jid: str,
+                                mapping: dict) -> None:
+        button = mapping.pop(jid, None)
+        if button is None:
+            try:
+                button = tab_bar.tabButton(
+                    index, QtWidgets.QTabBar.ButtonPosition.LeftSide)
+            except Exception:  # noqa: BLE001
+                button = None
+        if button is not None:
+            try:
+                tab_bar.setTabButton(
+                    index, QtWidgets.QTabBar.ButtonPosition.LeftSide, None)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                button.setParent(None)
+                button.deleteLater()
+            except RuntimeError:
+                pass
+
     def _apply_tab_icon(self, jid: str) -> None:
         widget = self._tabs.get(jid)
         if widget is None:
@@ -946,18 +1058,43 @@ class ChatWindow(QtWidgets.QMainWindow):
         index = self._tab_widget.indexOf(widget)
         if index < 0:
             return
+        tab_bar = self._tab_widget.tabBar()
         show = self._tab_status.get(jid)
+        status_pix = QtGui.QPixmap()
         if show and self._icons:
-            icon = QtGui.QIcon(self._icons.get_status_icon(
-                show_to_icon_key(show)))
-        else:
-            icon = QtGui.QIcon()
-        # Future audio-tab badge: self._tab_audio_state.get(jid) carries
-        # (active, playing) from the shared QML audio controller.
-        self._tab_widget.setTabIcon(index, icon)
+            try:
+                status_pix = self._icons.get_status_icon(
+                    show_to_icon_key(show))
+            except Exception:  # noqa: BLE001 - presentation only
+                status_pix = QtGui.QPixmap()
+        active, playing = self._tab_audio_state.get(jid, (False, False))
+        speaker_pix = self._tab_speaker_pixmap() if playing else QtGui.QPixmap()
+        if status_pix.isNull() and speaker_pix.isNull():
+            if (jid in self._tab_status_icons
+                    or tab_bar.tabButton(
+                        index, QtWidgets.QTabBar.ButtonPosition.LeftSide)
+                    is not None):
+                self._drop_tab_status_widget(
+                    tab_bar, index, jid, self._tab_status_icons)
+            return
+        button = tab_bar.tabButton(
+            index, QtWidgets.QTabBar.ButtonPosition.LeftSide)
+        if not isinstance(button, _TabStatusIcons):
+            if button is not None:
+                tab_bar.setTabButton(
+                    index, QtWidgets.QTabBar.ButtonPosition.LeftSide, None)
+                try:
+                    button.deleteLater()
+                except RuntimeError:
+                    pass
+            button = _TabStatusIcons(tab_bar)
+            tab_bar.setTabButton(
+                index, QtWidgets.QTabBar.ButtonPosition.LeftSide, button)
+        self._tab_status_icons[jid] = button
+        button.set_icons(status_pix, speaker_pix)
 
     def tab_audio_state(self, jid: str) -> tuple[bool, bool]:
-        """Return (active, playing) inline-audio state for a future badge."""
+        """Return (active, playing) inline-audio state for *jid*."""
         return self._tab_audio_state.get(str(jid or ""), (False, False))
 
     def _refresh_tab_audio(self, jid: str) -> None:

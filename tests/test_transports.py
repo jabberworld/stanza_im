@@ -208,9 +208,12 @@ check("the transport row provides the chat-tab presence",
 _chat = win._chat_window.open_chat(GW, "J2J")
 win._chat_window.set_contact_status(GW, win._contact_show(GW))
 _index = win._chat_window._tab_widget.indexOf(_chat)
+_status_button = (win._chat_window._tab_widget.tabBar().tabButton(
+    _index, QtWidgets.QTabBar.ButtonPosition.LeftSide)
+    if _index >= 0 else None)
 check("a transport chat tab gets its status icon",
-      _index >= 0
-      and not win._chat_window._tab_widget.tabIcon(_index).isNull())
+      _index >= 0 and _status_button is not None
+      and _status_button.has_status())
 win._chat_window.close_chat(GW)
 check("a classified transport is never re-added as a contact",
       win._add_roster_item({"jid": GW, "name": "J2J", "groups": []}) is None
