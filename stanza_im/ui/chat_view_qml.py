@@ -2273,6 +2273,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
     def release_bottom_lock(self) -> None:
         self._bottom_locked = False
         self._apply_view_options()
+        self._call("releaseBottomLock")
 
     def suspend_scroll_reports(self) -> None:
         self._scroll_suspended = True
@@ -2494,8 +2495,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     def _anchor_matches(self, values: list) -> bool:
         ref = str(self._pending_anchor_ref or "")
-        if ref and any(str(value) == ref for value in values):
-            return True
+        if ref:
+            return any(str(value) == ref for value in values)
         stamp = str(self._pending_anchor_ts or "")
         if not stamp:
             return False

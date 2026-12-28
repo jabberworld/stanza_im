@@ -2204,7 +2204,8 @@ for _ in range(80):
     app.processEvents()
 check("wheel scrolling reaches the actual last row",
       bool(scroll_root.property("lastItemReady"))
-      and bool(scroll_root.property("atBottom")))
+      and bool(scroll_root.property("atBottom"))
+      and scroll_root.property("scrolledUp") is False)
 check("the QML scrollbar is visible for a long chat",
       0.0 < float(scroll_root.property("scrollBarSize")) < 0.999)
 scroll_view.scroll_to_bottom()
@@ -2306,6 +2307,33 @@ check("an explicit bottom scroll reports after the anchor is released",
       anchor_bottom_hits and anchor_root.property("atBottom") is True)
 anchor_view.shutdown()
 anchor_view.deleteLater()
+app.processEvents()
+
+# A jump/anchor scroll requested immediately after a full model replace must
+# wait for the QML layout settle instead of being lost by _modelReplacing.
+_replace_view = QmlChatView(ChatThemeFactory())
+_replace_view.resize(500, 320)
+_replace_view.show()
+_replace_rows = [{
+    "sender": "Alice", "body": "replace %d " % index + "text " * 8,
+    "timestamp": "12:08", "direction": "incoming",
+    "message_id": "replace-%d" % index,
+    "raw_timestamp": "2026-11-22T12:08:%02dZ" % index,
+} for index in range(30)]
+_replace_anchors = []
+_replace_view.anchor_visible.connect(
+    lambda ref: _replace_anchors.append(ref))
+_replace_view.replace_messages(_replace_rows)
+_replace_view.scroll_to_message("replace-24", anchor_restore=True)
+for _ in range(15):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+check("a jump requested during a model replace applies after settle",
+      bool(_replace_anchors)
+      and "replace-24" in _replace_view.visible_refs()
+      and _replace_view.rootObject().property("atBottom") is False)
+_replace_view.shutdown()
+_replace_view.deleteLater()
 app.processEvents()
 
 body_texts = []

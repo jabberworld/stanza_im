@@ -1855,7 +1855,17 @@ bottom-follow, and `_render_all()` refuses `scroll_to_bottom()` until the user
 explicitly reaches the end. The QML `_bottomUserRequested` flag is set only by
 a wheel or scrollbar drag at the real last delegate, or an explicit bottom
 jump; the check uses `lastItemBottomPx`, not the estimated `contentHeight`.
-Releasing an anchor restore does not report the bottom by itself. This keeps
+Releasing an anchor restore does not report the bottom by itself. A `scrollToIndex`/anchor jump requested while the QML model is being
+replaced is queued in `_pendingJumpIndex` and applied after the model-replace
+settle; visible-ref reports are suppressed while that jump is in flight.
+`_rangeBottom()` trusts the ready last delegate both when growing and shrinking
+the range, the wheel refreshes scroll metrics before computing `_maxScrollY()`,
+and the explicit `atBottom` state is refreshed from the validated tail after
+metrics/settle/bottom updates, so the jump button hides at the real bottom and
+`releaseBottomLock()` cannot re-arm repeated bottom reports. When visible
+reconciliation leaves zero unread at the real bottom the unread boundary is
+cleared via `mark_read`, and repeated `_on_chat_reached_bottom`/
+`_mark_chat_read` calls are no-ops once counters/boundary are already clear. This keeps
 the unread block intact until the user actually scrolls to the last message. Hover actions sit before the timestamp in the
 header. A late live/MAM row
 whose timestamp is

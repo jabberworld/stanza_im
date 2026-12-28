@@ -9950,6 +9950,15 @@ class MainWindow(QtWidgets.QMainWindow):
                     "UNREAD[bottom] jid=%s ignored (anchor restore pending)",
                     jid)
                 return
+        entry = self._unread_chats.get(jid)
+        has_unread = bool(entry and any(
+            int(entry.get(field) or 0)
+            for field in ("unread", "mentions", "important")))
+        has_boundary = bool(chat is not None and (
+            getattr(chat, "_unread_boundary", None)
+            or getattr(chat, "_unread_marker_shown", False)))
+        if not has_unread and not has_boundary:
+            return
         started = time.monotonic()
         self._mark_chat_read(jid)
         logger.debug("BOTTOM[read] jid=%s elapsed=%.1fms", jid,
@@ -9970,6 +9979,15 @@ class MainWindow(QtWidgets.QMainWindow):
             self._clear_visible_reactions(jid)
         chat = (self._chat_window.get_chat(jid)
                 if self._chat_window is not None else None)
+        if not whole:
+            entry = self._unread_chats.get(jid) or {}
+            has_unread = any(int(entry.get(field) or 0)
+                             for field in ("unread", "mentions", "important"))
+            has_boundary = bool(chat is not None and (
+                getattr(chat, "_unread_boundary", None)
+                or getattr(chat, "_unread_marker_shown", False)))
+            if not has_unread and not has_boundary:
+                return
         anchor = None
         if chat is not None and not whole:
             anchor = chat.read_anchor()
@@ -10117,6 +10135,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     entry.get("seen_ts"))
                 entry["unread"] = remaining
                 entry["mentions"] = mentions
+                if (remaining == 0 and mentions == 0 and chat is not None
+                        and callable(getattr(chat, "at_bottom", None))
+                        and chat.at_bottom()):
+                    chat.mark_read()
                 self._recount_unread()
                 self._refresh_unread_badge(jid)
         # Keep the jump-to-bottom number equal to the roster badge as it ticks
@@ -10195,6 +10217,10 @@ class MainWindow(QtWidgets.QMainWindow):
         remaining = chat.mark_visible_unread(move_divider=False)
         mentions = (chat.mark_visible_mentions()
                     if int(entry.get("mentions") or 0) > 0 else 0)
+        if (remaining == 0 and mentions == 0
+                and callable(getattr(chat, "at_bottom", None))
+                and chat.at_bottom()):
+            chat.mark_read()
         MainWindow._queue_seen_progress_mds(self, jid, chat, entry, remaining)
         if remaining == entry.get("unread") and mentions == entry.get("mentions"):
             # The counters are unchanged, but ``_unread_total`` may still be

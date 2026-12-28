@@ -95,7 +95,7 @@ Rectangle {
     property real _bottomPad: 0
     property real scrollFraction: root._scrollFraction()
     property bool _stickBottom: false
-    property bool atBottom: root._atBottom()
+    property bool atBottom: false
     property bool scrolledUp: !atBottom
     property int firstVisibleIndex: list.indexAt(1, list.contentY)
     property int lastVisibleIndex: {
@@ -135,6 +135,9 @@ Rectangle {
     property real _pendingFraction: -1
     property int _pendingPreserveIndex: -1
     property real _pendingPreserveOffset: 0
+    property int _pendingJumpIndex: -1
+    property bool _pendingJumpCenter: true
+    property bool _jumpInFlight: false
     property int _preserveToken: 0
     property int _jumpToken: 0
     property int _bottomSettleToken: 0
@@ -209,8 +212,18 @@ Rectangle {
     }
 
     function _lastItemBottom() {
+        if (root._modelReplacing)
+            return 0
         var item = root._lastDelegate()
         return item ? Math.max(0, item.y + item.height) : 0
+    }
+
+    function _refreshAtBottom() {
+        if (!root)
+            return
+        var value = root._atBottom()
+        if (root.atBottom !== value)
+            root.atBottom = value
     }
 
     function _scrollFraction() {
@@ -276,6 +289,9 @@ Rectangle {
         root._pendingFraction = -1
         root._pendingPreserveIndex = -1
         root._pendingPreserveOffset = 0
+        root._pendingJumpIndex = -1
+        root._pendingJumpCenter = true
+        root._jumpInFlight = false
         root._scrollExtent = 0
         root._bottomPad = 0
         root.lastItemBottomPx = 0
@@ -340,12 +356,18 @@ Rectangle {
             var pendingFraction = root._pendingFraction
             var pendingPreserve = root._pendingPreserveIndex
             var pendingOffset = root._pendingPreserveOffset
+            var pendingJump = root._pendingJumpIndex
+            var pendingJumpCenter = root._pendingJumpCenter
             root._pendingBottom = false
             root._pendingFraction = -1
             root._pendingPreserveIndex = -1
             root._pendingPreserveOffset = 0
+            root._pendingJumpIndex = -1
+            root._pendingJumpCenter = true
             if (pendingBottom) {
                 root.scrollToBottom()
+            } else if (pendingJump >= 0) {
+                root.scrollToIndex(pendingJump, pendingJumpCenter)
             } else if (pendingFraction >= 0) {
                 root.scrollToFraction(pendingFraction)
             } else if (pendingPreserve >= 0) {
@@ -359,16 +381,11 @@ Rectangle {
     function _rangeBottom() {
         if (!list)
             return 0
+        if (root.lastItemReady && !root._modelReplacing
+                && root.lastItemBottomPx > 0)
+            return root.lastItemBottomPx + root.typingHeight
         var extent = root._scrollExtent > 0
             ? root._scrollExtent : list.contentHeight
-        // A stale footer pad or an inflated ListView estimate must never
-        // expose a blank strip below the real last delegate.  The typing
-        // indicator lives in the scrollable footer, so its height is part of
-        // the real tail.
-        var real = root.lastItemReady
-            ? root.lastItemBottomPx + root.typingHeight : 0
-        if (real > 0 && real < extent - 0.5)
-            return real
         return extent
     }
 
@@ -460,6 +477,11 @@ Rectangle {
         // range cap; _scrollExtent keeps the thumb stable while ListView
         // re-estimates not-yet-realised delegates during scrolling.
         root.lastItemBottomPx = bottom > 0 ? bottom : 0
+        if (root.lastItemReady && !root._modelReplacing && bottom > 0) {
+            var grown = bottom + Math.max(0, root.typingHeight)
+            if (grown > root._scrollExtent + 0.5)
+                root._scrollExtent = grown
+        }
         var rangeBottom = root._rangeBottom()
         var view = Math.max(1, list.height)
         if (rangeBottom > view) {
@@ -472,6 +494,7 @@ Rectangle {
             root.scrollBarSize = 1
             root.scrollBarPosition = 0
         }
+        root._refreshAtBottom()
     }
 
     function atRealBottom() {
@@ -510,6 +533,7 @@ Rectangle {
             return
         }
         root._stickBottom = true
+        root._refreshAtBottom()
         if (root._bottomHit)
             return
         root._bottomHit = true
@@ -678,6 +702,7 @@ Rectangle {
                 + " elapsed=" + Math.round(Date.now() - root._settleStarted)
                 + "ms trigger=" + root._settleTrigger)
         root.reportBottomIfAtEnd()
+        root._refreshAtBottom()
         if (root._followPending && root._stickBottom) {
             root._followPending = false
             root._schedulePin("follow")
@@ -924,19 +949,32 @@ Rectangle {
     }
 
     function scrollToIndex(index, center) {
+        var i = Number(index)
+        if (isNaN(i) || i < 0)
+            return
+        var centered = center === undefined ? true : !!center
         root._preserveToken += 1
         chatBridge.preserveDone()
         root._jumpToken += 1
         root._stickBottom = false
         root._bottomHit = false
-        var i = Number(index)
-        if (isNaN(i) || i < 0)
+        root._refreshAtBottom()
+        if (root._modelReplacing) {
+            root._pendingJumpIndex = i
+            root._pendingJumpCenter = centered
+            root._jumpInFlight = true
             return
+        }
+        root._pendingJumpIndex = -1
+        root._pendingJumpCenter = true
         if (i >= list.count) {
+            root._jumpInFlight = false
             root.scrollToBottom()
             return
         }
         var token = root._jumpToken
+        center = centered
+        root._jumpInFlight = true
         root._programmatic = true
         list.forceLayout()
         list.positionViewAtIndex(i, center ? ListView.Center : ListView.Beginning)
@@ -950,6 +988,7 @@ Rectangle {
             root._clampScrollY()
             root._updateScrollMetrics()
             root._programmatic = false
+            root._jumpInFlight = false
             root._lastContentY = list.contentY
             root.sendVisibleRefsNow()
         })
@@ -981,7 +1020,9 @@ Rectangle {
 
     function sendVisibleRefsNow() {
         visibleTimer.stop()
-        if (!root.visible || !root.viewActive)
+        if (!root.visible || !root.viewActive
+                || root._modelReplacing || root._pendingJumpIndex >= 0
+                || root._jumpInFlight)
             return
         var refs = _collectVisibleRefs()
         var encoded = JSON.stringify(refs)
@@ -1880,7 +1921,8 @@ Rectangle {
 
     function releaseBottomLock() {
         root.bottomLocked = false
-        root._bottomHit = false
+        if (!root._bottomUserRequested || !root.atRealBottom())
+            root._bottomHit = false
     }
 
     onAnchorRestorePendingChanged: {
@@ -1988,6 +2030,7 @@ Rectangle {
                     return
                 }
                 var delta = event.angleDelta.y * root.wheelScrollFactor
+                root._updateScrollMetrics()
                 var contentMaxY = root._maxScrollY()
                 var oldY = list.contentY
                 // One range for both directions, matching the custom
@@ -3625,6 +3668,7 @@ Rectangle {
                     }
                 }
             }
+            root._refreshAtBottom()
             chatBridge.scrollState(contentY, contentHeight, height)
             root.sendVisibleRefs()
         }
