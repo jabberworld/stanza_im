@@ -1114,6 +1114,30 @@ _lazy_view.shutdown()
 _lazy_view.deleteLater()
 app.processEvents()
 
+# A cached primary thumbnail must not suppress the other gallery items.
+_lazy_multi_service = MediaPreviewService(cache)
+_lazy_multi_requests = []
+_lazy_multi_service.request = (
+    lambda url, force=False: _lazy_multi_requests.append(url))
+_lazy_multi_theme = ChatThemeFactory()
+_lazy_multi_theme.set_media_preview(
+    _lazy_multi_service, "images", 200, 1)
+_lazy_multi_view = QmlChatView(_lazy_multi_theme)
+_lazy_multi_view.add_message(
+    sender="Bob", body="https://example.com/m1.png "
+    "https://example.com/m2.png https://example.com/m3.png",
+    timestamp="12:13", direction="incoming", message_id="lazy-multi",
+    raw_timestamp="2026-11-22T12:13:00Z",
+    media={"url": "https://example.com/m1.png", "kind": "image",
+           "thumbnail": "data:image/png;base64,AAAA"})
+_lazy_multi_view._on_visible_refs(json.dumps(["lazy-multi"]))
+check("cached primary does not suppress other gallery previews",
+      _lazy_multi_requests == ["https://example.com/m2.png",
+                               "https://example.com/m3.png"])
+_lazy_multi_view.shutdown()
+_lazy_multi_view.deleteLater()
+app.processEvents()
+
 all_theme = ChatThemeFactory()
 all_theme.set_media_preview(MediaPreviewService(cache), "all", 200)
 all_view = QmlChatView(all_theme)
@@ -1158,21 +1182,26 @@ _gallery_service.request = lambda url, force=False: None
 _gallery_theme = ChatThemeFactory()
 _gallery_theme.set_media_preview(_gallery_service, "images", 200)
 _gallery_view = QmlChatView(_gallery_theme)
+for _filler in range(3):
+    _gallery_view.add_message(
+        sender="Bob", body="filler %d" % _filler, timestamp="12:2%d" % _filler,
+        direction="incoming", message_id="filler-%d" % _filler,
+        raw_timestamp="2026-11-22T12:2%d:00Z" % _filler)
 _gallery_view.add_message(
     sender="Bob", body="one https://example.com/a.png two "
-    "https://example.com/b.jpg three", timestamp="12:30",
-    direction="incoming", message_id="gallery-1",
+    "https://example.com/b.jpg three https://example.com/c.png four",
+    timestamp="12:30", direction="incoming", message_id="gallery-1",
     raw_timestamp="2026-11-22T12:30:00Z")
 _gallery_view.add_message(
     sender="Bob", body="caption https://example.com/one.png",
     timestamp="12:31", direction="incoming", message_id="inline-1",
     raw_timestamp="2026-11-22T12:31:00Z")
-_gallery_row = _gallery_view._model.row(0)
-_inline_row = _gallery_view._model.row(1)
+_gallery_row = _gallery_view._model.row(3)
+_inline_row = _gallery_view._model.row(4)
 check("QML multiple images become inline chips plus a gallery",
-      _gallery_row["bodyHtml"].count("stanza:gallery:gallery-1/") == 2
+      _gallery_row["bodyHtml"].count("stanza:gallery:gallery-1/") == 3
       and "one " in _gallery_row["bodyHtml"]
-      and len(_gallery_row["mediaGallery"]) == 2
+      and len(_gallery_row["mediaGallery"]) == 3
       and _gallery_row["mediaInlineShown"] is True)
 check("QML single image in text is inline without a gallery block",
       _inline_row["mediaInlineShown"] is True
@@ -1184,9 +1213,13 @@ _gallery_view.show()
 for _ in range(8):
     app.processEvents()
     QtTest.QTest.qWait(25)
+_gallery_view.scroll_to_bottom()
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
 _gallery_root = _gallery_view.rootObject()
 _gallery_list = _find_class(_gallery_root, "QQuickListView")
-_gallery_item = (_gallery_list.itemAtIndex(0)
+_gallery_item = (_gallery_list.itemAtIndex(3)
                  if _gallery_list is not None else None)
 _gallery_loader = (_find_object_name(_gallery_item, "mediaGalleryLoader")
                    if _gallery_item is not None else None)
@@ -1195,7 +1228,25 @@ _gallery_cells = (_find_object_names(_gallery_item, "mediaGalleryCell")
 check("QML multi-image gallery materializes clickable cells",
       _gallery_loader is not None
       and _gallery_loader.property("active") is True
-      and len(_gallery_cells) == 2)
+      and len(_gallery_cells) == 3)
+_gallery_links = []
+_gallery_view.link_clicked.connect(_gallery_links.append)
+for _cell in _gallery_cells:
+    _cx, _cy = _item_map(
+        _cell, _gallery_root,
+        float(_cell.property("width")) / 2.0,
+        float(_cell.property("height")) / 2.0)
+    QtTest.QTest.mouseClick(
+        _gallery_view, QtCore.Qt.MouseButton.LeftButton,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.QPoint(round(_cx), round(_cy)))
+    for _ in range(3):
+        app.processEvents()
+        QtTest.QTest.qWait(15)
+check("QML gallery cells pass their own indexes, not the row index",
+      _gallery_links == ["stanza:gallery:gallery-1/0",
+                         "stanza:gallery:gallery-1/1",
+                         "stanza:gallery:gallery-1/2"])
 _gallery_thumb = ("data:image/png;base64,"
                   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
                   "AAAADUlEQVR42mP8z8BQDwAFgwJ/lK3V5QAAAABJRU5ErkJggg==")
@@ -1204,12 +1255,12 @@ _gallery_view.set_media_thumbnail(
 for _ in range(3):
     app.processEvents()
     QtTest.QTest.qWait(15)
-_gallery_after = _gallery_view._model.row(0)
+_gallery_after = _gallery_view._model.row(3)
 check("QML gallery updates a thumbnail in place",
-      len(_gallery_after.get("mediaGallery") or []) == 2
+      len(_gallery_after.get("mediaGallery") or []) == 3
       and _gallery_after["mediaGallery"][0].get("thumbnail")
       == _gallery_thumb
-      and len(_find_object_names(_gallery_item, "mediaGalleryCell")) == 2)
+      and len(_find_object_names(_gallery_item, "mediaGalleryCell")) == 3)
 _gallery_view.shutdown()
 _gallery_view.deleteLater()
 app.processEvents()

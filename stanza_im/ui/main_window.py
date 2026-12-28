@@ -7918,7 +7918,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ── vCard error ────────────────────────────────────────────────
 
-    def _on_vcard_error(self, jid: str):
+    def _on_vcard_error(self, jid: str, condition: str = ""):
         if jid not in self._pending_profile:
             return
         self._pending_profile.discard(jid)
@@ -7926,6 +7926,13 @@ class MainWindow(QtWidgets.QMainWindow):
         is_conf = (bare in self._conference_roster
                    or jid in self._muc_self_nicks
                    or bare in self._muc_self_nicks)
+        if (is_conf and condition == "item-not-found"
+                and self._can_edit_room_vcard(bare)):
+            # A room without a vCard answers item-not-found to the vCard
+            # query, while its disco still advertises vcard-temp.  Let the
+            # owner/admin open an empty room card and create it with Edit.
+            self._open_vcard_info(jid, {"jid": jid})
+            return
         # Non-blocking notice: a modal QMessageBox opened synchronously from the
         # client's vCard coroutine re-entered the event loop ("Cannot enter into
         # task").  A tray balloon is enough for an unavailable vCard.

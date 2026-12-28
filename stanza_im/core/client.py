@@ -5654,10 +5654,12 @@ class JabberClient:
     async def _fetch_vcard(self, vcard, jid: str) -> None:
         try:
             iq = await vcard.get_vcard(jid)
-        except Exception:
-            logger.debug("vCard for %s unavailable", jid)
+        except Exception as exc:
+            condition = str(getattr(exc, "condition", "") or "")
+            logger.debug("vCard for %s unavailable%s", jid,
+                         f" ({condition})" if condition else "")
             self._vcard_inflight.discard(jid)
-            self.emit("vcard_error", jid)
+            self.emit("vcard_error", jid, condition)
             return
         self._on_vcard(iq, jid)
         self._vcard_inflight.discard(jid)

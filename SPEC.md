@@ -2106,9 +2106,12 @@ shows an Edit button for room cards, enabled for owners/admins
 (`MainWindow._can_edit_room_vcard`); the editor reuses `VCardEditDialog`
 (`title_key="vcard_edit_room_title"`) and saves through
 `client.set_room_vcard` (`xep_0054.publish_vcard(..., jid=room)`); the open
-viewer is refreshed afterwards. The room vCard viewer, editor and confirmation
-boxes are parented to the chat window (`MainWindow._chat_dialog_parent`), not
-the roster.
+viewer is refreshed afterwards. A room without a stored vCard returns
+`item-not-found` even when its disco advertises `vcard-temp`; `vcard_error`
+carries the XMPP condition and a pending conference request that the user may
+edit opens an empty room card so the owner/admin can create it via Edit. The
+room vCard viewer, editor and confirmation boxes are parented to the chat
+window (`MainWindow._chat_dialog_parent`), not the roster.
 
 Conference display names follow `chat.muc_name_source`: `from_name` (default)
 resolves bookmark name → room/disco name → JID localpart; `from_vcard`
@@ -3562,7 +3565,10 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   the viewer adds Left/Right (and `‹`/`›`) navigation, an `i / N` counter,
   disabled edge arrows, zoom/pan reset on switch, neighbour preload, and
   Save/Copy/Share of the current resolved URL. QML exposes `mediaGallery`/inline
-  body HTML and updates the inline thumbnail in place; audio/video stay outside
+  body HTML and updates the inline thumbnail in place; gallery cells use their
+  explicit `Repeater.index` (not the outer message row index), visible-row
+  requests fetch `mediaItems` even when the primary thumbnail is cached, and a
+  failed gallery thumbnail falls back to a placeholder; audio/video stay outside
   the image gallery. With `chat.media_preview=none` all URLs remain plain links.
 - Rendering (`ChatThemeFactory.render_message(media=…)`): the fallback body
   range is stripped and a file card (name, size) plus the preview (classified

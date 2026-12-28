@@ -2450,25 +2450,23 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 continue
             row = self._model.row(index) or {}
             media = row.get("media") or {}
-            if not media.get("preview"):
-                continue
             url = str(media.get("url") or "")
-            if not url:
-                continue
-            if media.get("thumbnail") or media.get("thumbnailFile"):
-                continue
-            kind = str(media.get("kind") or "")
-            try:
-                if kind == "image":
-                    if not self._media_image_allowed(media):
-                        continue
-                    if url not in requested:
-                        requested.add(url)
-                        service.request(url)
-                elif kind == "video":
-                    service.request_video(url)
-            except Exception:  # noqa: BLE001 - preview policy is best effort
-                pass
+            if (media.get("preview") and url
+                    and not media.get("thumbnail")
+                    and not media.get("thumbnailFile")):
+                kind = str(media.get("kind") or "")
+                try:
+                    if kind == "image":
+                        if self._media_image_allowed(media):
+                            requested.add(url)
+                            service.request(url)
+                    elif kind == "video":
+                        service.request_video(url)
+                except Exception:  # noqa: BLE001 - preview policy is best effort
+                    pass
+            # Gallery/inline items are requested independently of the main
+            # media preview: a cached primary thumbnail must not suppress the
+            # downloads of the other images in the same message.
             for item in (row.get("mediaItems") or []):
                 if not isinstance(item, dict):
                     continue

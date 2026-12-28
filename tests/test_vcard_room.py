@@ -4,6 +4,7 @@ Run with:
     LD_LIBRARY_PATH=$HOME/.local/qtlibs/usr/lib/x86_64-linux-gnu \
     QT_QPA_PLATFORM=offscreen python3 tests/test_vcard_room.py
 """
+import asyncio
 import os
 import sys
 import tempfile
@@ -17,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PyQt6 import QtWidgets
 
+from stanza_im.core.client import JabberClient
 from stanza_im.i18n import load as i18n_load
 from stanza_im.ui.main_window import MainWindow
 from stanza_im.ui.vcard_dialog import VCardEditDialog, VCardInfoDialog
@@ -59,6 +61,41 @@ check("owner may edit", rights("owner"))
 check("admin may edit", rights("admin"))
 check("member may not edit", not rights("member"))
 check("none may not edit", not rights("none"))
+
+# A room without a vCard answers item-not-found; the owner can create one.
+_room = "rpng@conference.linuxoid.in"
+win._muc_users = {_room: {
+    "me": {"real_jid": "me@example.com/desk", "affiliation": "owner"}}}
+win._muc_self_nicks = {_room: "me"}
+_cards = []
+_orig_open_card = win._open_vcard_info
+win._open_vcard_info = lambda jid, card: _cards.append((jid, dict(card)))
+win._pending_profile.add(_room)
+win._on_vcard_error(_room, "item-not-found")
+check("missing room vCard opens an empty editable room card",
+      _cards == [(_room, {"jid": _room})]
+      and _room not in win._pending_profile)
+win._open_vcard_info = _orig_open_card
+
+class _UnavailableVCardError(Exception):
+    condition = "item-not-found"
+
+class _UnavailableVCardPlugin:
+    async def get_vcard(self, _jid):
+        raise _UnavailableVCardError()
+
+_vcard_client = JabberClient.__new__(JabberClient)
+_vcard_client._vcard_inflight = {_room}
+_vcard_events = []
+_vcard_client.emit = (
+    lambda name, *args: _vcard_events.append((name, args)))
+_vcard_loop = asyncio.new_event_loop()
+asyncio.set_event_loop(_vcard_loop)
+_vcard_loop.run_until_complete(JabberClient._fetch_vcard(
+    _vcard_client, _UnavailableVCardPlugin(), _room))
+check("vCard errors carry the XMPP error condition",
+      _vcard_events == [("vcard_error", (_room, "item-not-found"))]
+      and not _vcard_client._vcard_inflight)
 
 # 3. VCardInfoDialog Edit button ---------------------------------------------
 room_card = {"jid": "room@conf.example", "fn": "Room"}

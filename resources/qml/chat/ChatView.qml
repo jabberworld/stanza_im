@@ -3248,14 +3248,20 @@ Rectangle {
                                         id: galleryCell
                                         objectName: "mediaGalleryCell"
                                         required property var modelData
+                                        required property int index
+                                        property string thumbSource:
+                                            modelData.thumbnailFile
+                                            || modelData.thumbnail || ""
+                                        property bool imageFailed: false
+                                        onThumbSourceChanged: imageFailed = false
                                         width: Number(modelData.galleryWidth) || 120
                                         height: Number(modelData.galleryHeight) || 80
                                         Rectangle {
                                             anchors.fill: parent
                                             radius: 5
                                             color: root.actionBgColor
-                                            visible: !(modelData.thumbnailFile
-                                                || modelData.thumbnail)
+                                            visible: !galleryCell.thumbSource
+                                                || galleryCell.imageFailed
                                             Image {
                                                 anchors.centerIn: parent
                                                 width: Math.min(36, parent.width - 8)
@@ -3267,14 +3273,17 @@ Rectangle {
                                         }
                                         Image {
                                             anchors.fill: parent
-                                            source: modelData.thumbnailFile
-                                                || modelData.thumbnail || ""
-                                            visible: !!(modelData.thumbnailFile
-                                                || modelData.thumbnail)
+                                            source: galleryCell.thumbSource
+                                            visible: !!galleryCell.thumbSource
+                                                && !galleryCell.imageFailed
                                             sourceSize.width: galleryCell.width * 2
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             clip: true
+                                            onStatusChanged: {
+                                                if (status === Image.Error)
+                                                    galleryCell.imageFailed = true
+                                            }
                                         }
                                         MouseArea {
                                             anchors.fill: parent
@@ -3285,7 +3294,7 @@ Rectangle {
                                                         "stanza:gallery:"
                                                         + encodeURIComponent(
                                                             galleryFlow.chatRef)
-                                                        + "/" + index)
+                                                        + "/" + galleryCell.index)
                                                 } else {
                                                     chatBridge.openMedia(
                                                         modelData.url || "",

@@ -743,7 +743,12 @@ viewer (`VCardInfoDialog`) shows an Edit button for room cards, enabled for
 owners/admins (`MainWindow._can_edit_room_vcard`); it reuses `VCardEditDialog`
 (with `title_key="vcard_edit_room_title"`) and publishes via
 `client.set_room_vcard` (`xep_0054.publish_vcard(..., jid=room)`, which also
-refreshes the cached room card/avatar/title). The room vCard viewer, editor and
+refreshes the cached room card/avatar/title). A room without a stored vCard
+answers `item-not-found` to the vCard query even when its disco advertises
+`vcard-temp`; `vcard_error` carries the XMPP condition, and `MainWindow.
+_on_vcard_error` opens an empty room card for a pending conference when the
+requester may edit (owner/admin), so the vCard can be created via Edit; other
+errors keep the non-blocking tray notice. The room vCard viewer, editor and
 its confirmation boxes are parented to the chat window
 (`MainWindow._chat_dialog_parent`), not the roster. [`tests/test_vcard_room.py`]
 
@@ -2688,7 +2693,10 @@ QML `ChatBridge.openLink`) and `ChatWidget.media_gallery_requested` opens
 role/Flow component (thumbnails/placeholder cards, `model.mediaGallery`),
 inline image HTML in `bodyHtml` (updated when the thumbnail arrives via
 `MessageListModel.update_ref`), and suppresses the separate preview loader when the
-inline/gallery presentation owns the image; audio/video keep their existing
+inline/gallery presentation owns the image; gallery delegates use their explicit
+`Repeater.index` (never the outer message row index) and show a placeholder when a
+thumbnail fails to decode. Visible-row preview requests fetch `mediaItems`
+independently of a cached primary thumbnail. Audio/video keep their existing
 inline players and are excluded from the image gallery. `MediaViewer` gallery
 mode adds `‹`/`›` buttons and Left/Right keys, an `i / N` counter, disabled
 arrows at the edges, zoom/pan reset on switch, neighbour preload and
