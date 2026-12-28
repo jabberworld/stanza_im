@@ -3211,11 +3211,27 @@ Rectangle {
                             id: galleryLoader
                             objectName: "mediaGalleryLoader"
                             width: parent.width
-                            active: !!(model.mediaGallery
-                                && model.mediaGallery.length > 1)
+                            property var galleryItems: model.mediaGallery || []
+                            property string galleryRef: String(
+                                model.replyAbleId || model.ref
+                                || model.messageId || "")
+                            active: !!(galleryItems
+                                && galleryItems.length > 1)
                             height: status === Loader.Ready
                                 ? item.implicitHeight : 0
                             sourceComponent: galleryComponent
+                            onLoaded: {
+                                item.galleryItems = galleryLoader.galleryItems
+                                item.chatRef = galleryLoader.galleryRef
+                            }
+                            onGalleryItemsChanged: {
+                                if (status === Loader.Ready && item)
+                                    item.galleryItems = galleryItems
+                            }
+                            onGalleryRefChanged: {
+                                if (status === Loader.Ready && item)
+                                    item.chatRef = galleryRef
+                            }
                         }
                         Component {
                             id: galleryComponent
@@ -3224,11 +3240,10 @@ Rectangle {
                                 objectName: "mediaGallery"
                                 width: parent ? parent.width : 0
                                 spacing: 4
-                                property string chatRef: String(
-                                    model.replyAbleId || model.ref
-                                    || model.messageId || "")
+                                property var galleryItems: []
+                                property string chatRef: ""
                                 Repeater {
-                                    model: model.mediaGallery
+                                    model: galleryFlow.galleryItems
                                     delegate: Item {
                                         id: galleryCell
                                         objectName: "mediaGalleryCell"

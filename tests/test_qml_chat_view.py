@@ -1179,6 +1179,37 @@ check("QML single image in text is inline without a gallery block",
       and not _inline_row["mediaGallery"]
       and "caption" in _inline_row["bodyHtml"]
       and "example.com" not in _inline_row["bodyHtml"])
+_gallery_view.resize(520, 320)
+_gallery_view.show()
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+_gallery_root = _gallery_view.rootObject()
+_gallery_list = _find_class(_gallery_root, "QQuickListView")
+_gallery_item = (_gallery_list.itemAtIndex(0)
+                 if _gallery_list is not None else None)
+_gallery_loader = (_find_object_name(_gallery_item, "mediaGalleryLoader")
+                   if _gallery_item is not None else None)
+_gallery_cells = (_find_object_names(_gallery_item, "mediaGalleryCell")
+                  if _gallery_item is not None else [])
+check("QML multi-image gallery materializes clickable cells",
+      _gallery_loader is not None
+      and _gallery_loader.property("active") is True
+      and len(_gallery_cells) == 2)
+_gallery_thumb = ("data:image/png;base64,"
+                  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+                  "AAAADUlEQVR42mP8z8BQDwAFgwJ/lK3V5QAAAABJRU5ErkJggg==")
+_gallery_view.set_media_thumbnail(
+    "https://example.com/a.png", _gallery_thumb)
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(15)
+_gallery_after = _gallery_view._model.row(0)
+check("QML gallery updates a thumbnail in place",
+      len(_gallery_after.get("mediaGallery") or []) == 2
+      and _gallery_after["mediaGallery"][0].get("thumbnail")
+      == _gallery_thumb
+      and len(_find_object_names(_gallery_item, "mediaGalleryCell")) == 2)
 _gallery_view.shutdown()
 _gallery_view.deleteLater()
 app.processEvents()

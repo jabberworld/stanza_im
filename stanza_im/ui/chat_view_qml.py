@@ -1738,7 +1738,13 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             merged.update(values or {})
             row["media"] = merged
         self._model.update_media(url, values)
-        for index, row in enumerate(self._source_rows):
+
+    def _update_gallery_thumbnail(self, url: str, values: dict) -> None:
+        """Propagate a ready thumbnail into inline/gallery media items."""
+        url = str(url or "")
+        if not url:
+            return
+        for row in self._source_rows:
             if row is None:
                 continue
             items = row.get("mediaItems") or []
@@ -1779,22 +1785,24 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             updates = {"mediaItems": new_items, "mediaGallery": new_gallery}
             body_html = str(row.get("bodyHtml") or "")
             if (row.get("mediaInlineShown") and len(image_positions) == 1
-                    and str(image_positions[0].get("url") or "") == url
-                    and str(image_positions[0].get("thumbnailFile") or "")):
+                    and str(image_positions[0].get("url") or "") == url):
                 item = image_positions[0]
-                width = int(item.get("inlineWidth") or 96)
-                height = int(item.get("inlineHeight") or 72)
-                thumb = str(item.get("thumbnailFile") or "")
-                img = (f'<img src="{html_mod.escape(thumb)}" '
-                       f'width="{width}" height="{height}">')
-                match = re.search(
-                    r'<a href="[^"]*stanza:gallery:[^"]*/0"[^>]*>.*?</a>',
-                    body_html)
-                if match:
-                    open_tag = match.group(0).split('>', 1)[0] + '>'
-                    body_html = (body_html[:match.start()] + open_tag + img
-                                 + '</a>' + body_html[match.end():])
-                    updates["bodyHtml"] = body_html
+                thumb = str(item.get("thumbnailFile")
+                            or item.get("thumbnail") or "")
+                if thumb:
+                    width = int(item.get("inlineWidth") or 96)
+                    height = int(item.get("inlineHeight") or 72)
+                    img = (f'<img src="{html_mod.escape(thumb)}" '
+                           f'width="{width}" height="{height}">')
+                    match = re.search(
+                        r'<a href="[^"]*stanza:gallery:[^"]*/0"[^>]*>.*?</a>',
+                        body_html)
+                    if match:
+                        open_tag = match.group(0).split('>', 1)[0] + '>'
+                        body_html = (body_html[:match.start()] + open_tag
+                                     + img + '</a>'
+                                     + body_html[match.end():])
+                        updates["bodyHtml"] = body_html
             row.update(updates)
             row_ref = str(row.get("ref") or "")
             if row_ref:
@@ -1937,6 +1945,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                     media.update(values)
                     raw["media"] = media
         self._model.update_media(url, values)
+        self._update_gallery_thumbnail(url, values)
 
     def mark_message_delivered(self, message_id: str) -> None:
         ref = str(message_id or "")
