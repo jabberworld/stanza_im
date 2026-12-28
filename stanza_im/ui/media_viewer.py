@@ -165,6 +165,7 @@ class MediaViewer(QtWidgets.QMainWindow):
         esc.activated.connect(self.close)
         self.restore_geometry()
         self._overlay = None
+        self._gallery_shortcuts: dict = {}
         if self._kind == "video":
             self._build_video()
         elif self._kind == "audio":
@@ -271,9 +272,20 @@ class MediaViewer(QtWidgets.QMainWindow):
         self._load_image()
 
     def _build_gallery_nav(self) -> None:
+        self._gallery_shortcuts = {}
         if len(self._gallery) <= 1:
             self._gallery_nav = None
             return
+        left_short = QtGui.QShortcut(
+            QtGui.QKeySequence(QtCore.Qt.Key.Key_Left), self)
+        left_short.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)
+        left_short.activated.connect(lambda: self._step_gallery(-1))
+        right_short = QtGui.QShortcut(
+            QtGui.QKeySequence(QtCore.Qt.Key.Key_Right), self)
+        right_short.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)
+        right_short.activated.connect(lambda: self._step_gallery(1))
+        self._gallery_shortcuts = {"left": left_short,
+                                   "right": right_short}
         nav = QtWidgets.QFrame(self._scroll)
         nav.setObjectName("viewer-gallery-nav")
         nav.setStyleSheet(
@@ -1112,6 +1124,16 @@ class MediaViewer(QtWidgets.QMainWindow):
         super().showEvent(event)
         if self._kind == "image":
             QtCore.QTimer.singleShot(0, self._fit_image)
+            QtCore.QTimer.singleShot(0, self._focus_viewer)
+
+    def _focus_viewer(self) -> None:
+        """Make keyboard shortcuts (arrows, Esc) active when opened."""
+        if not self.isVisible():
+            return
+        self.activateWindow()
+        scroll = getattr(self, "_scroll", None)
+        if scroll is not None:
+            scroll.setFocus()
 
     def closeEvent(self, event):
         if getattr(self, "_player", None) is not None:

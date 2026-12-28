@@ -2705,7 +2705,9 @@ inline/gallery presentation owns the image; gallery delegates use their explicit
 thumbnail fails to decode. Visible-row preview requests fetch `mediaItems`
 independently of a cached primary thumbnail. Audio/video keep their existing
 inline players and are excluded from the image gallery. `MediaViewer` gallery
-mode adds `‹`/`›` buttons and Left/Right keys, an `i / N` counter, disabled
+mode adds `‹`/`›` buttons and window-level Left/Right `QShortcut`s (focus is
+set to the image area on show so the keys work regardless of the focused
+child), an `i / N` counter, disabled
 arrows at the edges, zoom/pan reset on switch, neighbour preload and
 Save/Copy/Share of the current resolved URL. When previews are off (`none`),
 URLs remain plain links.

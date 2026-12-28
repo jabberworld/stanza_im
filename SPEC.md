@@ -3566,7 +3566,8 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   numbered inline chips plus a gallery block underneath, and image-only
   messages render the gallery alone (single image keeps the preview card).
   `stanza:gallery:<ref>/<index>` opens `MediaViewer` on that gallery index;
-  the viewer adds Left/Right (and `‹`/`›`) navigation, an `i / N` counter,
+  the viewer adds Left/Right (and `‹`/`›`) navigation via window-level
+  shortcuts (focus set to the image area on show), an `i / N` counter,
   disabled edge arrows, zoom/pan reset on switch, neighbour preload, and
   Save/Copy/Share of the current resolved URL. QML exposes `mediaGallery`/inline
   body HTML and updates the inline thumbnail in place; gallery cells use their

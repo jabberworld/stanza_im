@@ -15,7 +15,7 @@ os.environ["XDG_DATA_HOME"] = os.path.join(_SCRATCH, "data")
 os.environ["XDG_CACHE_HOME"] = os.path.join(_SCRATCH, "cache")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
 from stanza_im.i18n import load as i18n_load
 from stanza_im.include.media import (MediaCache, extract_url_spans,
@@ -167,6 +167,17 @@ check("viewer opens on the gallery item at the requested index",
 check("viewer enables both arrows in the middle",
       viewer._gallery_prev.isEnabled() and viewer._gallery_next.isEnabled()
       and viewer._gallery_label.text() == "2 / 3")
+_shortcuts = viewer._gallery_shortcuts
+check("gallery installs window-level Left/Right shortcuts",
+      set(_shortcuts) == {"left", "right"}
+      and _shortcuts["left"].key() == QtGui.QKeySequence(
+          QtCore.Qt.Key.Key_Left)
+      and _shortcuts["right"].key() == QtGui.QKeySequence(
+          QtCore.Qt.Key.Key_Right)
+      and _shortcuts["left"].context()
+      == QtCore.Qt.ShortcutContext.WindowShortcut
+      and _shortcuts["right"].context()
+      == QtCore.Qt.ShortcutContext.WindowShortcut)
 
 viewer._step_gallery(1)
 app.processEvents()
@@ -199,7 +210,29 @@ check("previous at the first image is disabled",
       not viewer._gallery_prev.isEnabled()
       and viewer._gallery_next.isEnabled()
       and viewer._gallery_label.text() == "1 / 3")
+_shortcuts["right"].activated.emit()
+app.processEvents()
+check("the Right shortcut moves to the next image",
+      viewer._gallery_index == 1
+      and viewer._url == "https://h/two.png")
+_shortcuts["left"].activated.emit()
+app.processEvents()
+check("the Left shortcut moves to the previous image",
+      viewer._gallery_index == 0
+      and viewer._url == "https://h/one.png")
 
+viewer.show()
+app.processEvents()
+viewer._focus_viewer()
+app.processEvents()
+check("the viewer focuses its image area for keyboard navigation",
+      viewer.focusWidget() is viewer._scroll)
+
+_single_viewer = MediaViewer("https://h/one.png", "image", _FakeService())
+check("a single image viewer has no gallery arrow shortcuts",
+      not _single_viewer._gallery_shortcuts)
+_single_viewer.close()
+_single_viewer.deleteLater()
 viewer.close()
 viewer.deleteLater()
 app.processEvents()
