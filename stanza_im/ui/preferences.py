@@ -641,12 +641,28 @@ class PreferencesDialog(QtWidgets.QDialog):
             ("prefs_load_lazy", "lazy"),
             ("prefs_load_startup", "startup"),
             ("prefs_load_off", "off")], tr("prefs_calls_load_tip"))
-        _select("prefs_webengine_engine", "webengine_mode", [
+
+        renderer = self._combo("renderer", [
+            ("prefs_chat_renderer_webengine", "webengine"),
+            ("prefs_chat_renderer_qml", "qml"),
+        ])
+        perf_form.addRow(
+            tr("prefs_chat_renderer"),
+            self._row(renderer, self._info_label(
+                tr("prefs_chat_renderer_tip")), trailing_stretch=True))
+        self._webengine_qml_note = QtWidgets.QLabel(
+            tr("prefs_webengine_qml_disabled"))
+        self._webengine_qml_note.setWordWrap(True)
+        self._webengine_qml_note.setVisible(False)
+        perf_form.addRow(self._webengine_qml_note)
+
+        webengine_engine = _select("prefs_webengine_engine", "webengine_mode", [
             ("webengine_engine_full", "full"),
             ("webengine_engine_nopreview", "no_preview"),
             ("webengine_engine_off", "off")],
             tr("prefs_webengine_engine_tip"))
-        _select("prefs_webengine_mode", "webengine_memory_mode", [
+        webengine_memory = _select("prefs_webengine_mode",
+                                   "webengine_memory_mode", [
             ("webengine_mode_off", "off"),
             ("webengine_mode_moderate", "moderate"),
             ("webengine_mode_aggressive", "aggressive")],
@@ -657,6 +673,15 @@ class PreferencesDialog(QtWidgets.QDialog):
             tr("prefs_webengine_cache_mb"),
             self._row(cache, self._info_label(
                 tr("prefs_webengine_cache_mb_tip")), trailing_stretch=True))
+
+        def _sync_webengine_controls(*_args):
+            qml = renderer.currentData() == "qml"
+            for widget in (webengine_engine, webengine_memory, cache):
+                widget.setEnabled(not qml)
+            self._webengine_qml_note.setVisible(qml)
+
+        renderer.currentIndexChanged.connect(_sync_webengine_controls)
+        _sync_webengine_controls()
         return self._tabs([(tr("prefs_general"), general),
                            (tr("prefs_file_transfer"), files),
                            (tr("prefs_performance"), perf)])
@@ -1693,15 +1718,6 @@ class PreferencesDialog(QtWidgets.QDialog):
                             self._spin("idle_unload_minutes", 0, 240))
         general_form.addRow(tr("prefs_history_limit"),
                             self._spin("history_limit_chat", 10, 1000))
-        general_form.addRow(
-            tr("prefs_chat_renderer"),
-            self._row(
-                self._combo("renderer", [
-                    ("prefs_chat_renderer_webengine", "webengine"),
-                    ("prefs_chat_renderer_qml", "qml"),
-                ]),
-                self._info_label(tr("prefs_chat_renderer_tip")),
-                trailing_stretch=True))
 
         chat, chat_form = self._page()
         chat_form.addRow(self._check("show_status", tr("prefs_show_status")))

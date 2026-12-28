@@ -111,6 +111,7 @@ check("app startup resolves WebEngine from the chat renderer",
       and "use_webengine" in _app_src)
 check("the renderer setting carries a restart hint",
       all("prefs_chat_renderer_tip" in mod.STRINGS
+          and "prefs_webengine_qml_disabled" in mod.STRINGS
           for mod in (i18n_en, i18n_ru, i18n_uk)))
 check("no WebEngine module was imported by the QML/off checks",
       "PyQt6.QtWebEngineWidgets" not in sys.modules

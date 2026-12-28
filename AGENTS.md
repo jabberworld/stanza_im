@@ -1546,7 +1546,8 @@ Messages are rendered as HTML/CSS using Adium-compatible chat skins from
 (`ui/chat_view_qml.py`, `ui/chat_message_model.py`, `ui/chat_qml_bridge.py`,
 `resources/qml/chat/`) implements the same ChatView surface with a virtualized
 `ListView`; `chat.renderer = webengine|qml` is a startup setting
-(Preferences → Chat → «Общие», applied after a restart like `webengine_mode`).
+(Preferences → «Stanza IM» → «Производительность», applied after a restart like
+`webengine_mode`).
 Choosing `qml` disables WebEngine **everywhere** before Qt starts (chat,
 `MediaViewer` video, previews), not only in the chat tab; the active renderer
 is snapshotted by `MainWindow._chat_options` so a live Preferences change
@@ -5314,7 +5315,10 @@ tunable via Preferences → «Stanza IM» → «Производительнос
   instead of importing `xmpp.media`/`device_test` (and calling
   `enumerate_devices`), so opening Preferences never pulls aiortc/av.
 - `webengine_mode` (`full`/`no_preview`/`off`) and `chat.renderer`:
-  `app.py` calls `constants.set_webengine_enabled(
+  the renderer selector lives on the Performance tab; when `qml` is selected
+  the `webengine_mode`/`webengine_memory_mode`/`webengine_cache_mb` controls
+  are disabled and a note explains they are stored but unused (they are not
+  silently rewritten). `app.py` calls `constants.set_webengine_enabled(
   constants.resolve_webengine_enabled(mode, renderer))` before the window and
   skips Chromium flags when disabled; `constants.webengine_available()` gates
   on it. `chat.renderer=qml` disables WebEngine in every mode (chat, video

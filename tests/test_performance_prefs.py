@@ -128,7 +128,31 @@ check("the controls load the current values",
       and dlg._controls["webengine_mode"].currentData() == "full"
       and dlg._controls["webengine_memory_mode"].currentData() == "moderate"
       and dlg._controls["webengine_cache_mb"].value() == 50
+      and dlg._controls["renderer"].currentData() == "webengine"
       and dlg._controls["qtmm_hw_decode"].isChecked() is False)
+check("chat renderer lives on the performance page with WebEngine settings",
+      "renderer" in dlg._controls
+      and dlg._control_pages.get(dlg._controls["renderer"])
+      is dlg._control_pages.get(dlg._controls["webengine_mode"]))
+check("WebEngine controls are active for the WebEngine renderer",
+      dlg._controls["webengine_mode"].isEnabled()
+      and dlg._controls["webengine_memory_mode"].isEnabled()
+      and dlg._controls["webengine_cache_mb"].isEnabled()
+      and dlg._webengine_qml_note.isHidden())
+dlg._controls["renderer"].setCurrentIndex(
+    dlg._controls["renderer"].findData("qml"))
+check("selecting QML disables the WebEngine controls and explains why",
+      not dlg._controls["webengine_mode"].isEnabled()
+      and not dlg._controls["webengine_memory_mode"].isEnabled()
+      and not dlg._controls["webengine_cache_mb"].isEnabled()
+      and not dlg._webengine_qml_note.isHidden())
+dlg._controls["renderer"].setCurrentIndex(
+    dlg._controls["renderer"].findData("webengine"))
+check("switching back to WebEngine re-enables its controls",
+      dlg._controls["webengine_mode"].isEnabled()
+      and dlg._controls["webengine_memory_mode"].isEnabled()
+      and dlg._controls["webengine_cache_mb"].isEnabled()
+      and dlg._webengine_qml_note.isHidden())
 check("the load selectors offer Off",
       dlg._controls["omemo_load_mode"].findData("off") >= 0
       and dlg._controls["calls_load_mode"].findData("off") >= 0)
@@ -148,6 +172,8 @@ dlg._controls["webengine_mode"].setCurrentIndex(
 dlg._controls["webengine_memory_mode"].setCurrentIndex(
     dlg._controls["webengine_memory_mode"].findData("aggressive"))
 dlg._controls["webengine_cache_mb"].setValue(120)
+dlg._controls["renderer"].setCurrentIndex(
+    dlg._controls["renderer"].findData("qml"))
 dlg._controls["qtmm_hw_decode"].setChecked(True)
 dlg._apply_settings()
 check("apply writes the settings to the config",
@@ -157,6 +183,7 @@ check("apply writes the settings to the config",
       and cfg.performance.webengine_mode == "no_preview"
       and cfg.performance.webengine_memory_mode == "aggressive"
       and cfg.performance.webengine_cache_mb == 120
+      and cfg.chat.renderer == "qml"
       and cfg.performance.qtmm_hw_decode is True)
 dlg.close()
 
