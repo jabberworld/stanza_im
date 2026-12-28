@@ -810,6 +810,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._chat_window.media_view_requested.connect(
             lambda u, k, fs: self._on_media_view_requested(
                 u, k, fs, restore_chat_focus=True))
+        self._chat_window.media_gallery_requested.connect(
+            lambda items, idx: self._on_media_gallery_requested(
+                items, idx, restore_chat_focus=True))
         self._chat_window.image_load_requested.connect(
             self._on_image_load_requested)
         self._chat_window.media_save_requested.connect(
@@ -12740,10 +12743,27 @@ class MainWindow(QtWidgets.QMainWindow):
         url = QtCore.QUrl.fromLocalFile(os.path.abspath(local)).toString()
         self._on_media_view_requested(url, "image", local_source=True)
 
+    def _on_media_gallery_requested(self, items, index: int = 0,
+                                    restore_chat_focus: bool = False):
+        gallery = [dict(item) for item in (items or [])
+                   if isinstance(item, dict) and item.get("url")]
+        if not gallery:
+            return None
+        try:
+            index = max(0, min(len(gallery) - 1, int(index)))
+        except (TypeError, ValueError):
+            index = 0
+        url = str(gallery[index].get("url") or "")
+        return self._on_media_view_requested(
+            url, "image", restore_chat_focus=restore_chat_focus,
+            gallery=gallery, gallery_index=index)
+
     def _on_media_view_requested(self, url: str, kind: str,
                                  fullscreen: bool = False,
                                  restore_chat_focus: bool = False,
-                                 local_source: bool = False):
+                                 local_source: bool = False,
+                                 gallery: list[dict] | None = None,
+                                 gallery_index: int = 0):
         if not url:
             return
         # Opening the external viewer takes over playback from the inline chat
@@ -12753,7 +12773,9 @@ class MainWindow(QtWidgets.QMainWindow):
         from stanza_im.ui.media_viewer import MediaViewer
         viewer = MediaViewer(url, kind, self._media_service, self,
                              geometry_cfg=self._config.media_viewer,
-                             local_source=local_source)
+                             local_source=local_source,
+                             gallery=gallery,
+                             gallery_index=gallery_index)
         viewer_id = id(viewer)
         viewer._restore_chat_focus = bool(restore_chat_focus)
         self._media_viewers[viewer_id] = viewer

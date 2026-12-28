@@ -40,7 +40,7 @@ _ROLE_NAMES = (
     "avatar", "direction", "isNext", "messageId", "replyAbleId",
     "replyAuthor", "replyQuote", "reactions", "edited", "retracted",
     "retractMarker", "retractReason", "retractBy", "encrypted", "media",
-    "unreadMarker", "outgoing", "delivered", "readTitle", "hats",
+    "mediaItems", "mediaGallery", "mediaInlineShown", "unreadMarker", "outgoing", "delivered", "readTitle", "hats",
     "quickResponse", "quickResponseRef", "quickResponseActive", "ref",
 )
 _VARIANT_COLOR_RE = re.compile(
@@ -657,6 +657,107 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
 
     # ── ChatView API: messages ───────────────────────────────────
 
+    def _hydrate_media_item(self, item: dict, service) -> dict:
+        """Attach cached thumbnail/dimensions/preview policy to a media item."""
+        from stanza_im.include import media as media_mod
+        item = dict(item or {})
+        url = str(item.get("url") or "")
+        if not url:
+            return item
+        if not item.get("kind"):
+            item["kind"] = media_mod.media_kind(
+                url, str(item.get("media_type") or "") or None) or "file"
+        if not item.get("name"):
+            item["name"] = media_mod.filename_from_url(url)
+        item.setdefault("fallback_urls", [])
+        item.setdefault("resolvedUrl",
+                        str(item.get("resolved_url")
+                            or item.get("resolvedUrl") or ""))
+        if item.get("kind") != "image":
+            return item
+        thumb_path = ""
+        if service is not None:
+            try:
+                path = service.cache.thumb_path(url)
+                if path:
+                    thumb_path = path
+                    item["thumbnailFile"] = (
+                        QtCore.QUrl.fromLocalFile(path).toString())
+                    item["thumbnail"] = ""
+                else:
+                    uri = service.cached_thumb_uri(url)
+                    if uri:
+                        item["thumbnail"] = uri
+                register = getattr(service, "register_media", None)
+                if callable(register):
+                    register(item)
+                resolve = getattr(service, "resolved_url", None)
+                if callable(resolve):
+                    resolved = resolve(url)
+                    if resolved:
+                        item["resolvedUrl"] = str(resolved)
+                        item["resolved_url"] = str(resolved)
+            except Exception:  # noqa: BLE001 - preview data is best effort
+                pass
+        width, height = self._preview_dimensions(item, thumb_path)
+        item["previewWidth"] = width
+        item["previewHeight"] = height
+        item["previewDimsKnown"] = bool(
+            (int(item.get("width") or 0) > 0
+             and int(item.get("height") or 0) > 0) or thumb_path)
+        inline_w, inline_h = self._preview_box_size(item, thumb_path, 96)
+        item["inlineWidth"] = inline_w
+        item["inlineHeight"] = inline_h
+        gw, gh = self._preview_box_size(item, thumb_path, 150)
+        if gh > 105:
+            scale = 105.0 / float(gh)
+            gw = max(1, int(round(gw * scale)))
+            gh = 105
+        item["galleryWidth"] = gw
+        item["galleryHeight"] = gh
+        preview = self._media_preview_ready(item)
+        if preview and not self._media_image_allowed(item):
+            preview = False
+        item["preview"] = bool(preview)
+        return item
+
+    def _hydrate_media_items(self, values: dict, body: str,
+                             media: dict, service) -> list[dict]:
+        from stanza_im.include import media as media_mod
+        raw = values.get("mediaItems")
+        if raw is None:
+            raw = (values.get("media") or {}).get("media_items") \
+                if isinstance(values.get("media"), dict) else None
+        if raw is None:
+            raw = media_mod.media_items_for_body(body, media)
+        out = []
+        for item in raw or []:
+            if not isinstance(item, dict) or not item.get("url"):
+                continue
+            out.append(self._hydrate_media_item(item, service))
+        return out
+
+    def _gallery_href_qml(self, ref: str, index: int, url: str = "") -> str:
+        from urllib.parse import quote
+        if ref:
+            return "stanza:gallery:%s/%d" % (
+                quote(str(ref), safe=""), index)
+        return "stanza:view:image/%s" % quote(str(url or ""), safe="")
+
+    def _qml_inline_image_html(self, item: dict, index: int, total: int,
+                               ref: str) -> str:
+        href = html_mod.escape(self._gallery_href_qml(
+            ref, index, str(item.get("url") or "")))
+        if total > 1:
+            return (f'<a href="{href}">\U0001f5bc {index + 1}</a>')
+        thumb = str(item.get("thumbnailFile") or item.get("thumbnail") or "")
+        if not thumb:
+            return f'<a href="{href}">\U0001f5bc</a>'
+        width = int(item.get("inlineWidth") or 96)
+        height = int(item.get("inlineHeight") or 72)
+        return (f'<a href="{href}"><img src="{html_mod.escape(thumb)}" '
+                f'width="{width}" height="{height}"></a>')
+
     def _row(self, values: dict, *, kind: str = "message") -> dict:
         row = {name: values.get(name) for name in _ROLE_NAMES}
         row["kind"] = values.get("kind") or kind
@@ -781,12 +882,73 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             preview = False
         media["preview"] = preview
         row["media"] = media
-        body_for_html = body
-        if preview:
-            body_for_html = self._body_without_media_url(body, media)
+        items = self._hydrate_media_items(
+            values, str(values.get("body") or ""), media, service)
+        row["mediaItems"] = items
+        gallery = [item for item in items
+                   if item.get("kind") == "image" and item.get("preview")]
+        row_ref = str(values.get("ref") or row["replyAbleId"]
+                      or row["messageId"] or row["stanzaId"] or "")
+        inline_mode = False
+        gallery_items: list[dict] = []
+        inline_render = None
+        if gallery:
+            from stanza_im.include.media import strip_media_urls
+            media_urls = []
+            for item in gallery:
+                for candidate in ([item.get("url"),
+                                   item.get("resolvedUrl"),
+                                   item.get("resolved_url")]
+                                  + list(item.get("fallback_urls") or [])):
+                    candidate = str(candidate or "")
+                    if candidate and candidate not in media_urls:
+                        media_urls.append(candidate)
+            stripped = strip_media_urls(
+                body,
+                {"url": media_urls[0] if media_urls else "",
+                 "fallback_urls": media_urls[1:]})
+            has_text = bool(re.search(r"[^\W_]", stripped, re.UNICODE))
+            has_spans = any(item.get("spans") for item in gallery)
+            inline_mode = has_text and has_spans
+            if inline_mode:
+                from html import unescape as _unescape
+                by_url = {}
+                for index, item in enumerate(gallery):
+                    for candidate in ([item.get("url"),
+                                       item.get("resolvedUrl"),
+                                       item.get("resolved_url")]
+                                      + list(item.get("fallback_urls") or [])):
+                        candidate = str(candidate or "")
+                        if candidate:
+                            by_url[_unescape(candidate)] = (index, item)
+                total = len(gallery)
+
+                def inline_render(url, _by_url=by_url, _total=total,
+                                  _ref=row_ref):
+                    found = _by_url.get(_unescape(str(url or "")))
+                    if found is None:
+                        return None
+                    return self._qml_inline_image_html(
+                        found[1], found[0], _total, _ref)
+
+                if total > 1:
+                    gallery_items = gallery
+                body_for_html = body
+            else:
+                gallery_items = gallery if len(gallery) > 1 else []
+                body_for_html = stripped if gallery_items else (
+                    self._body_without_media_url(body, media)
+                    if preview else body)
+        else:
+            body_for_html = body
+            if preview:
+                body_for_html = self._body_without_media_url(body, media)
+        row["mediaGallery"] = gallery_items
+        row["mediaInlineShown"] = bool(inline_mode or gallery_items)
         body_html = values.get("bodyHtml") or values.get("body_html")
         if body_html is None:
-            body_html = self._body_html(values, body_for_html)
+            body_html = self._body_html(values, body_for_html,
+                                        inline_media=inline_render)
         row["bodyHtml"] = str(body_html or "")
         if action:
             from stanza_im.include.utils import escape_html
@@ -898,7 +1060,8 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 text = re.sub(r"[ \t]{2,}", " ", text).strip()
         return text
 
-    def _body_html(self, values: dict, body_text: str | None = None) -> str:
+    def _body_html(self, values: dict, body_text: str | None = None,
+                   inline_media=None) -> str:
         raw_body = values.get("body") if body_text is None else body_text
         body = str(raw_body or "")
         if not body:
@@ -911,7 +1074,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 geo_ref=str(values.get("replyAbleId")
                             or values.get("message_id") or ""),
                 markup=values.get("markup"),
-                allow_media=False)
+                allow_media=False, inline_media=inline_media)
         except Exception:
             html = body
         try:
@@ -1575,6 +1738,67 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
             merged.update(values or {})
             row["media"] = merged
         self._model.update_media(url, values)
+        for index, row in enumerate(self._source_rows):
+            if row is None:
+                continue
+            items = row.get("mediaItems") or []
+            gallery = row.get("mediaGallery") or []
+            if not any(str((item or {}).get("url") or "") == url
+                       for item in list(items) + list(gallery)
+                       if isinstance(item, dict)):
+                continue
+            new_items = []
+            image_positions = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                item = dict(item)
+                if str(item.get("url") or "") == url:
+                    item.update(values)
+                    item["preview"] = True
+                    if item.get("thumbnailFile"):
+                        item["thumbnail"] = ""
+                    item["previewWidth"] = values.get(
+                        "previewWidth", item.get("previewWidth", 200))
+                    item["previewHeight"] = values.get(
+                        "previewHeight", item.get("previewHeight", 120))
+                if item.get("kind") == "image":
+                    image_positions.append(item)
+                new_items.append(item)
+            new_gallery = []
+            for item in gallery:
+                if not isinstance(item, dict):
+                    continue
+                item = dict(item)
+                if str(item.get("url") or "") == url:
+                    item.update(values)
+                    item["preview"] = True
+                    if item.get("thumbnailFile"):
+                        item["thumbnail"] = ""
+                new_gallery.append(item)
+            updates = {"mediaItems": new_items, "mediaGallery": new_gallery}
+            body_html = str(row.get("bodyHtml") or "")
+            if (row.get("mediaInlineShown") and len(image_positions) == 1
+                    and str(image_positions[0].get("url") or "") == url
+                    and str(image_positions[0].get("thumbnailFile") or "")):
+                item = image_positions[0]
+                width = int(item.get("inlineWidth") or 96)
+                height = int(item.get("inlineHeight") or 72)
+                thumb = str(item.get("thumbnailFile") or "")
+                img = (f'<img src="{html_mod.escape(thumb)}" '
+                       f'width="{width}" height="{height}">')
+                match = re.search(
+                    r'<a href="[^"]*stanza:gallery:[^"]*/0"[^>]*>.*?</a>',
+                    body_html)
+                if match:
+                    open_tag = match.group(0).split('>', 1)[0] + '>'
+                    body_html = (body_html[:match.start()] + open_tag + img
+                                 + '</a>' + body_html[match.end():])
+                    updates["bodyHtml"] = body_html
+            row.update(updates)
+            row_ref = str(row.get("ref") or "")
+            if row_ref:
+                self._model.update_ref(row_ref, updates)
 
     def _prepare_media_failed(self, url: str, message: str) -> None:
         logger.debug("MEDIA[prepare-failed] url=%s error=%s", url, message)
@@ -2210,6 +2434,7 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
         service = getattr(self._theme, "_media", None)
         if service is None:
             return
+        requested: set[str] = set()
         for value in values or []:
             index = self._model.find_index(str(value))
             if index < 0:
@@ -2228,11 +2453,29 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                 if kind == "image":
                     if not self._media_image_allowed(media):
                         continue
-                    service.request(url)
+                    if url not in requested:
+                        requested.add(url)
+                        service.request(url)
                 elif kind == "video":
                     service.request_video(url)
             except Exception:  # noqa: BLE001 - preview policy is best effort
                 pass
+            for item in (row.get("mediaItems") or []):
+                if not isinstance(item, dict):
+                    continue
+                if (item.get("kind") != "image" or not item.get("preview")
+                        or item.get("thumbnail")
+                        or item.get("thumbnailFile")):
+                    continue
+                iurl = str(item.get("url") or "")
+                if not iurl or iurl in requested:
+                    continue
+                try:
+                    if self._media_image_allowed(item):
+                        requested.add(iurl)
+                        service.request(iurl)
+                except Exception:  # noqa: BLE001
+                    pass
 
     def _anchor_matches(self, values: list) -> bool:
         ref = str(self._pending_anchor_ref or "")

@@ -1468,6 +1468,8 @@ STRINGS = {
     "media_hash_mismatch": "Попередження: хеш {algo} завантаженого файлу не збігається з оголошеним",
     "media_fullscreen": "На весь екран",
     "media_viewer_title": "Переглядач медіа",
+    "media_previous": "Попереднє зображення",
+    "media_next": "Наступне зображення",
     "media_viewer_unsupported": "Вбудоване відтворення недоступне (QtWebEngine не встановлено).",
     "media_playback_failed": "Не вдалося відтворити це відео: формат не підтримується.",
     "media_open_external": "Відкрити в браузері",

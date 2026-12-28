@@ -968,7 +968,10 @@ if HAS_WEBENGINE:
                     function (img) {{
                         if (img.getAttribute('data-media-url') !== target) return;
                         img.onload = function () {{
-                            img.removeAttribute('width');
+                            if (!img.classList.contains(
+                                    'stanza-inline-thumb')) {{
+                                img.removeAttribute('width');
+                            }}
                             if ({stick}) {{
                                 window.scrollTo(0, document.body.scrollHeight);
                             }}
@@ -2924,7 +2927,9 @@ window.__stanzaMentionRef = '';
                                 quick_response_active: bool = False,
                                 quick_response_ref: str = "",
                                 read_title: str = "",
-                                delivered: bool = False) -> str:
+                                delivered: bool = False,
+                                media_items: list[dict] | None = None,
+                                gallery_ref: str = "") -> str:
             """Render (and mark) a single message's full HTML node."""
             phrase = self._action_phrase(body)
             if phrase is not None:
@@ -2940,7 +2945,9 @@ window.__stanzaMentionRef = '';
                     retracted=retracted, retract_marker=retract_marker,
                     retract_reason=retract_reason, retract_by=retract_by,
                     reactions=reactions, unread_marker=unread_marker,
-                    media=media, encrypted=encrypted, markup=markup,
+                    media=media, media_items=media_items,
+                    gallery_ref=gallery_ref or reply_able_id or "",
+                    encrypted=encrypted, markup=markup,
                     quick_response=quick_response,
                     quick_response_active=quick_response_active,
                     quick_response_ref=quick_response_ref,
@@ -2979,7 +2986,9 @@ window.__stanzaMentionRef = '';
                         quick_response_active: bool = False,
                         quick_response_ref: str = "",
                         read_title: str = "",
-                        delivered: bool = False):
+                        delivered: bool = False,
+                        media_items: list[dict] | None = None,
+                        gallery_ref: str = ""):
             """Add a message to the chat view.
 
             *reply_quote* is an optional ``(ref_sender, ref_snippet)`` shown
@@ -2994,7 +3003,7 @@ window.__stanzaMentionRef = '';
                 retract_reason, retract_by, moderatable, reactions,
                 unread_marker, media, encrypted, markup, stanza_id,
                 quick_response, quick_response_active, quick_response_ref,
-                read_title, delivered)
+                read_title, delivered, media_items, gallery_ref)
             if not self._ready:
                 logger.debug("chat add_message buffered (page not ready, "
                              "pending=%d)", len(self._pending))
@@ -4094,7 +4103,9 @@ else:
                         quick_response_active: bool = False,
                         quick_response_ref: str = "",
                         read_title: str = "",
-                        delivered: bool = False):
+                        delivered: bool = False,
+                        media_items: list[dict] | None = None,
+                        gallery_ref: str = ""):
             # *markup* (XEP-0394) is accepted for API parity with the WebEngine
             # view but the plain fallback does not render it.
             if unread_marker:

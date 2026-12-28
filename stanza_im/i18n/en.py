@@ -1473,6 +1473,8 @@ STRINGS = {
     "media_hash_mismatch": "Warning: the downloaded file's {algo} hash does not match the announced one",
     "media_fullscreen": "Full screen",
     "media_viewer_title": "Media viewer",
+    "media_previous": "Previous image",
+    "media_next": "Next image",
     "media_viewer_unsupported": "Inline playback is unavailable (QtWebEngine is not installed).",
     "media_playback_failed": "Could not play this video: the format is not supported.",
     "media_open_external": "Open in browser",

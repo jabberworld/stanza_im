@@ -3132,7 +3132,10 @@ Rectangle {
                             width: parent.width
                             active: !!(model.media && model.media.url
                                 && model.media.preview
-                                && model.media.kind === "image")
+                                && model.media.kind === "image"
+                                && !model.mediaInlineShown
+                                && !(model.mediaGallery
+                                    && model.mediaGallery.length > 0))
                             sourceComponent: mediaImageComponent
                         }
                         Component {
@@ -3204,6 +3207,81 @@ Rectangle {
                             }
                         }
 
+                        Loader {
+                            id: galleryLoader
+                            objectName: "mediaGalleryLoader"
+                            width: parent.width
+                            active: !!(model.mediaGallery
+                                && model.mediaGallery.length > 1)
+                            height: status === Loader.Ready
+                                ? item.implicitHeight : 0
+                            sourceComponent: galleryComponent
+                        }
+                        Component {
+                            id: galleryComponent
+                            Flow {
+                                id: galleryFlow
+                                objectName: "mediaGallery"
+                                width: parent ? parent.width : 0
+                                spacing: 4
+                                property string chatRef: String(
+                                    model.replyAbleId || model.ref
+                                    || model.messageId || "")
+                                Repeater {
+                                    model: model.mediaGallery
+                                    delegate: Item {
+                                        id: galleryCell
+                                        objectName: "mediaGalleryCell"
+                                        required property var modelData
+                                        width: Number(modelData.galleryWidth) || 120
+                                        height: Number(modelData.galleryHeight) || 80
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 5
+                                            color: root.actionBgColor
+                                            visible: !(modelData.thumbnailFile
+                                                || modelData.thumbnail)
+                                            Image {
+                                                anchors.centerIn: parent
+                                                width: Math.min(36, parent.width - 8)
+                                                height: width
+                                                source: root.mediaPlaceholder || ""
+                                                fillMode: Image.PreserveAspectFit
+                                                opacity: 0.55
+                                            }
+                                        }
+                                        Image {
+                                            anchors.fill: parent
+                                            source: modelData.thumbnailFile
+                                                || modelData.thumbnail || ""
+                                            visible: !!(modelData.thumbnailFile
+                                                || modelData.thumbnail)
+                                            sourceSize.width: galleryCell.width * 2
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            clip: true
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (galleryFlow.chatRef) {
+                                                    chatBridge.openLink(
+                                                        "stanza:gallery:"
+                                                        + encodeURIComponent(
+                                                            galleryFlow.chatRef)
+                                                        + "/" + index)
+                                                } else {
+                                                    chatBridge.openMedia(
+                                                        modelData.url || "",
+                                                        "image")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Item {
                             id: reactionSlot
                             objectName: "reactionSlot"

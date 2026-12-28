@@ -109,6 +109,133 @@ def media_effective_url(media: dict | None) -> str:
                or media.get("url") or "")
 
 
+def extract_url_spans(text: str) -> list[tuple[str, int, int]]:
+    """Return cleaned ``(url, start, end)`` occurrences in *text*."""
+    from stanza_im.include.utils import _URL_RE, _URL_TRAILING_PUNCT
+    found: list[tuple[str, int, int]] = []
+    for match in _URL_RE.finditer(str(text or "")):
+        raw = match.group(0)
+        url = _URL_TRAILING_PUNCT.sub("", raw)
+        if url:
+            found.append((url, match.start(), match.start() + len(url)))
+    return found
+
+
+def _same_media_name(left: str, right: str) -> bool:
+    return (filename_from_url(left).casefold()
+            == filename_from_url(right).casefold())
+
+
+def media_fallback_urls(media: dict | None, body: str = "") -> list[str]:
+    """Return same-file fallback URLs, excluding separate images in *body*."""
+    media = media or {}
+    primary = str(media.get("url") or "")
+    if not primary:
+        return []
+    resolved = str(media.get("resolved_url")
+                   or media.get("resolvedUrl") or "")
+    body_urls: list[str] = []
+    for url, _start, _end in extract_url_spans(body):
+        if media_kind(url) and url not in body_urls:
+            body_urls.append(url)
+    raw = [str(url) for url in (media.get("fallback_urls") or [])
+           if str(url) and str(url) != primary]
+    out: list[str] = []
+    for url in raw:
+        if url in out:
+            continue
+        if (url in body_urls and len(body_urls) > 1
+                and url != resolved
+                and not _same_media_name(primary, url)):
+            continue
+        out.append(url)
+    return out
+
+
+def media_items_for_body(body: str, media: dict | None) -> list[dict]:
+    """Build the ordered image/media list for a message body + SIMS dict.
+
+    Body URLs are mapped to inline spans; the SIMS/OOB image is merged with
+    matching body occurrences, while distinct body image URLs stay separate
+    gallery items.  Same-file fallback aliases are attached to the primary
+    item instead of becoming duplicate cards.
+    """
+    body = str(body or "")
+    media = dict(media or {})
+    primary = str(media.get("url") or "")
+    resolved = str(media.get("resolved_url")
+                   or media.get("resolvedUrl") or "")
+    fallbacks = media_fallback_urls(media, body)
+    if primary and "fallback_urls" in media:
+        media["fallback_urls"] = fallbacks
+    entries: list[dict] = []
+    by_url: dict[str, dict] = {}
+    for url, start, end in extract_url_spans(body):
+        media_type = (str(media.get("media_type") or "") or None
+                      if primary and url == primary else None)
+        kind = media_kind(url, media_type)
+        if not kind:
+            continue
+        if url in by_url:
+            by_url[url]["spans"].append((start, end))
+        else:
+            entry = {"url": url, "kind": kind, "spans": [(start, end)]}
+            entries.append(entry)
+            by_url[url] = entry
+    alt_urls = set(fallbacks)
+    if resolved and resolved != primary:
+        alt_urls.add(resolved)
+    if primary:
+        for entry in entries:
+            if entry["url"] == primary:
+                continue
+            if (len(entries) == 1
+                    or _same_media_name(primary, entry["url"])):
+                alt_urls.add(entry["url"])
+    items: list[dict] = []
+    primary_item = None
+    if primary:
+        primary_item = dict(media)
+        primary_item["url"] = primary
+        primary_item["kind"] = media_kind(
+            primary, str(media.get("media_type") or "") or None) \
+            or str(media.get("kind") or "file")
+        primary_item["fallback_urls"] = fallbacks
+        primary_item["spans"] = []
+        primary_item["primary"] = True
+        if not primary_item.get("name"):
+            primary_item["name"] = filename_from_url(primary)
+        items.append(primary_item)
+    for entry in entries:
+        url = entry["url"]
+        if primary_item is not None and (url == primary or url in alt_urls):
+            primary_item["spans"].extend(entry["spans"])
+            continue
+        items.append({
+            "url": url,
+            "kind": entry["kind"],
+            "name": filename_from_url(url),
+            "spans": list(entry["spans"]),
+            "primary": False,
+            "fallback_urls": [],
+        })
+
+    def _order(pair):
+        pos, item = pair
+        spans = item.get("spans") or []
+        if spans:
+            return (spans[0][0], 0 if item.get("primary") else 1, pos)
+        if item.get("primary"):
+            return (-1, 0, pos)
+        return (1 << 60, 1, pos)
+
+    items = [item for _pos, item in sorted(
+        enumerate(items), key=_order)]
+    for pos, item in enumerate(items):
+        item["index"] = pos
+    return items
+
+
 def strip_media_urls(text: str, media: dict | None,
                      keep: tuple[str, ...] | list[str] = ()) -> str:
     """Remove media candidate URLs from visible body text.

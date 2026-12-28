@@ -126,12 +126,25 @@ class MediaViewer(QtWidgets.QMainWindow):
     share_requested = QtCore.pyqtSignal(str)  # url
 
     def __init__(self, url: str, kind: str, service, parent=None,
-                 geometry_cfg=None, local_source: bool = False):
+                 geometry_cfg=None, local_source: bool = False,
+                 gallery: list[dict] | None = None, gallery_index: int = 0):
         super().__init__(parent)
+        self._gallery = [dict(item) for item in (gallery or [])
+                         if isinstance(item, dict) and item.get("url")]
+        self._gallery_index = 0
+        if self._gallery:
+            try:
+                self._gallery_index = max(
+                    0, min(len(self._gallery) - 1, int(gallery_index)))
+            except (TypeError, ValueError):
+                self._gallery_index = 0
+            current = self._gallery[self._gallery_index]
+            url = str(current.get("url") or url)
         self._url = url
         self._local_source = bool(
             local_source or QtCore.QUrl(url).isLocalFile()
             or (os.path.isabs(str(url or "")) and "://" not in str(url or "")))
+        self._load_token = 0
         kind = str(kind)
         self._kind = ("video" if kind.startswith("video")
                       else "audio" if kind.startswith("audio") else "image")
@@ -161,8 +174,18 @@ class MediaViewer(QtWidgets.QMainWindow):
         if self._fullscreen_hint:
             QtCore.QTimer.singleShot(0, self.showFullScreen)
 
+    def _current_item(self) -> dict:
+        gallery = self.__dict__.get("_gallery") or []
+        index = self.__dict__.get("_gallery_index", 0)
+        if gallery and 0 <= index < len(gallery):
+            return gallery[index]
+        return {}
+
     def _display_url(self) -> str:
         """The working candidate URL for copy/share (primary stays for cache)."""
+        item = self._current_item()
+        if item.get("resolved_url"):
+            return str(item.get("resolved_url"))
         resolver = getattr(self._service, "resolved_url", None)
         if callable(resolver):
             try:
@@ -203,7 +226,7 @@ class MediaViewer(QtWidgets.QMainWindow):
             btn.setToolTip(label)
             btn.clicked.connect(
                 lambda _checked=False, sig=signal, use_resolved=use_display:
-                sig.emit(self._display_url() if use_resolved else self._url))
+                sig.emit(self._display_url()))
             row.addWidget(btn)
         self._overlay = overlay
         self._place_overlay()
@@ -222,6 +245,7 @@ class MediaViewer(QtWidgets.QMainWindow):
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
         self._place_overlay()
+        self._place_gallery_nav()
 
     # ── Image ─────────────────────────────────────────────────────
 
@@ -243,10 +267,121 @@ class MediaViewer(QtWidgets.QMainWindow):
         self._scroll = scroll
         self.setCentralWidget(scroll)
         self._build_image_overlay()
+        self._build_gallery_nav()
         self._load_image()
 
+    def _build_gallery_nav(self) -> None:
+        if len(self._gallery) <= 1:
+            self._gallery_nav = None
+            return
+        nav = QtWidgets.QFrame(self._scroll)
+        nav.setObjectName("viewer-gallery-nav")
+        nav.setStyleSheet(
+            "#viewer-gallery-nav { background: rgba(20, 20, 20, 150); "
+            "border-radius: 6px; }")
+        row = QtWidgets.QHBoxLayout(nav)
+        row.setContentsMargins(4, 2, 4, 2)
+        row.setSpacing(6)
+        prev_btn = QtWidgets.QToolButton(nav)
+        prev_btn.setText("\u2039")
+        prev_btn.setToolTip(tr("media_previous"))
+        prev_btn.setAutoRaise(True)
+        prev_btn.setStyleSheet(
+            "QToolButton { color: #fff; font-size: 20px; padding: 0 4px; }")
+        prev_btn.clicked.connect(lambda: self._step_gallery(-1))
+        self._gallery_prev = prev_btn
+        self._gallery_label = QtWidgets.QLabel(nav)
+        self._gallery_label.setStyleSheet("color: #fff; font-size: 12px;")
+        self._gallery_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        next_btn = QtWidgets.QToolButton(nav)
+        next_btn.setText("\u203a")
+        next_btn.setToolTip(tr("media_next"))
+        next_btn.setAutoRaise(True)
+        next_btn.setStyleSheet(
+            "QToolButton { color: #fff; font-size: 20px; padding: 0 4px; }")
+        next_btn.clicked.connect(lambda: self._step_gallery(1))
+        self._gallery_next = next_btn
+        row.addWidget(prev_btn)
+        row.addWidget(self._gallery_label)
+        row.addWidget(next_btn)
+        self._gallery_nav = nav
+        self._update_gallery_nav()
+        self._place_gallery_nav()
+
+    def _update_gallery_nav(self) -> None:
+        nav = getattr(self, "_gallery_nav", None)
+        if nav is None:
+            return
+        total = len(self._gallery)
+        index = self._gallery_index
+        self._gallery_prev.setEnabled(index > 0)
+        self._gallery_next.setEnabled(index < total - 1)
+        self._gallery_label.setText(f"{index + 1} / {total}")
+        nav.adjustSize()
+        self._place_gallery_nav()
+
+    def _place_gallery_nav(self) -> None:
+        nav = getattr(self, "_gallery_nav", None)
+        scroll = getattr(self, "_scroll", None)
+        if nav is None or scroll is None:
+            return
+        nav.adjustSize()
+        x = max(8, (scroll.width() - nav.width()) // 2)
+        y = max(8, scroll.height() - nav.height() - 12)
+        nav.move(x, y)
+        nav.raise_()
+
+    def _step_gallery(self, delta: int) -> None:
+        if len(self._gallery) <= 1:
+            return
+        index = self._gallery_index + int(delta)
+        if index < 0 or index >= len(self._gallery):
+            return
+        self._select_gallery(index)
+
+    def _select_gallery(self, index: int) -> None:
+        if not (0 <= index < len(self._gallery)):
+            return
+        self._gallery_index = index
+        item = self._gallery[index]
+        url = str(item.get("url") or "")
+        self._url = url
+        self._local_source = bool(
+            QtCore.QUrl(url).isLocalFile()
+            or (os.path.isabs(url) and "://" not in url))
+        self._pixmap = QtGui.QPixmap()
+        self._zoom = 1.0
+        self._pan_origin = None
+        self._load_failed_sent = False
+        self._label.clear()
+        self._label.resize(1, 1)
+        self._update_gallery_nav()
+        self._load_image()
+
+    def _preload_neighbors(self) -> None:
+        if len(self._gallery) <= 1:
+            return
+        for offset in (1, -1):
+            index = self._gallery_index + offset
+            if not (0 <= index < len(self._gallery)):
+                continue
+            url = str(self._gallery[index].get("url") or "")
+            if not url:
+                continue
+            try:
+                self._service.ensure_original_async(
+                    url, lambda _path: None, lambda _exc: None)
+            except Exception:  # noqa: BLE001 - preloading is best effort
+                pass
+
     def _load_image(self) -> None:
+        self._load_token = int(getattr(self, "_load_token", 0)) + 1
+        token = self._load_token
+        url = self._url
+
         def _ready(path):
+            if token != self._load_token:
+                return
             pix = QtGui.QPixmap(path)
             if pix.isNull():
                 try:
@@ -263,12 +398,15 @@ class MediaViewer(QtWidgets.QMainWindow):
             # has processed the show/layout (otherwise the viewport is degenerate
             # and the image only appears on the next resize).
             QtCore.QTimer.singleShot(0, self._fit_image)
+            self._preload_neighbors()
 
         def _error(_exc):
+            if token != self._load_token:
+                return
             self._fail_once()
             self._label.setText(tr("history_media_missing"))
 
-        self._service.ensure_original_async(self._url, _ready, _error)
+        self._service.ensure_original_async(url, _ready, _error)
 
     def _fail_once(self) -> None:
         if self._load_failed_sent:
@@ -941,6 +1079,13 @@ class MediaViewer(QtWidgets.QMainWindow):
     # ── Fullscreen ────────────────────────────────────────────────
 
     def keyPressEvent(self, event):
+        if self._kind == "image" and len(self._gallery) > 1:
+            if event.key() == QtCore.Qt.Key.Key_Left:
+                self._step_gallery(-1)
+                return
+            if event.key() == QtCore.Qt.Key.Key_Right:
+                self._step_gallery(1)
+                return
         if event.key() == QtCore.Qt.Key.Key_F11:
             self._toggle_fullscreen()
             return
@@ -961,6 +1106,7 @@ class MediaViewer(QtWidgets.QMainWindow):
         super().resizeEvent(event)
         if self._kind == "image":
             self._fit_image()
+            self._place_gallery_nav()
 
     def showEvent(self, event):
         super().showEvent(event)

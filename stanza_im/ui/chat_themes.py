@@ -68,6 +68,22 @@ _MEDIA_CSS = """
                      border-radius: 5px; background: rgba(255,255,255,.92);
                      color: #1a73e8; font-size: 11px; text-decoration: none;
                      white-space: nowrap; }
+.stanza-inline-media { display: inline-block; vertical-align: middle;
+                       margin: 2px 4px; text-decoration: none; }
+.stanza-inline-thumb { height: 96px !important; width: auto !important;
+                       max-width: 160px !important; max-height: 96px !important;
+                       object-fit: contain; margin: 0 !important;
+                       vertical-align: middle; }
+.stanza-inline-chip { padding: 2px 7px; border-radius: 7px;
+                      background: rgba(127,127,127,.16); font-size: 12px;
+                      line-height: 18px; white-space: nowrap; }
+.stanza-inline-chip .stanza-inline-badge { font-size: 12px; }
+.stanza-gallery { display: flex; flex-wrap: wrap; gap: 4px;
+                  margin: 4px 0; max-width: 100%; align-items: flex-start; }
+.stanza-gallery-item { display: inline-block; margin: 0; vertical-align: top; }
+.stanza-gallery-item .stanza-media { margin: 0; }
+.stanza-gallery-item .stanza-media-thumb { width: 150px; height: 105px;
+                  max-width: 150px; max-height: 105px; object-fit: cover; }
 """
 
 _HATS_CSS = """
@@ -559,7 +575,8 @@ class ChatThemeFactory:
     def _transform_body(self, body: str, styled: bool = True,
                         highlight_nick: str = "", geo_ref: str = "",
                         markup: dict | None = None,
-                        allow_media: bool = True) -> str:
+                        allow_media: bool = True,
+                        inline_media=None) -> str:
         """Turn a plain-text body into message HTML.
 
         With a XEP-0394 *markup* the structured parser runs first (it is the
@@ -581,7 +598,8 @@ class ChatThemeFactory:
                         body, markup,
                         lambda raw: self._body_fragment(
                             raw, highlight_nick, geo_ref,
-                            allow_media=allow_media))
+                            allow_media=allow_media,
+                            inline_media=inline_media))
                 except Exception:
                     pass
             else:
@@ -591,15 +609,18 @@ class ChatThemeFactory:
                         body,
                         lambda raw: self._body_fragment(
                             raw, highlight_nick, geo_ref,
-                            allow_media=allow_media))
+                            allow_media=allow_media,
+                            inline_media=inline_media))
                 except Exception:
                     pass
         return self._body_fragment(body, highlight_nick, geo_ref,
-                                   allow_media=allow_media)
+                                   allow_media=allow_media,
+                                   inline_media=inline_media)
 
     def _body_fragment(self, raw: str, highlight_nick: str = "",
                        geo_ref: str = "",
-                       allow_media: bool = True) -> str:
+                       allow_media: bool = True,
+                       inline_media=None) -> str:
         """Escape plain text, then add clickable links and emoticons.
 
         Order matters: URLs are replaced with tokens first so emoticon codes
@@ -610,7 +631,8 @@ class ChatThemeFactory:
         escaped = escaped.replace("\r\n", "\n").replace("\r", "\n")
         escaped = escaped.replace("\n", "<br>")
         tokenised, anchors = self._tokenize_urls(
-            escaped, geo_ref, allow_media=allow_media)
+            escaped, geo_ref, allow_media=allow_media,
+            inline_media=inline_media)
         emotified = smile_to_html(
             tokenised, self._emoticon_skin,
             unicode_replace=self._unicode_smiley_replace)
@@ -634,10 +656,13 @@ class ChatThemeFactory:
             '<span style="%s">\\1</span>' % style.rstrip(";"), text)
 
     def _tokenize_urls(self, text: str, geo_ref: str = "",
-                       allow_media: bool = True) -> tuple[str, list[str]]:
+                       allow_media: bool = True,
+                       inline_media=None) -> tuple[str, list[str]]:
         from stanza_im.include.utils import tokenize_urls
         render = None
-        if (allow_media and self._media is not None
+        if inline_media is not None:
+            render = inline_media
+        elif (allow_media and self._media is not None
                 and self._media_mode != "none"):
             render = lambda url: self._media.markup(
                 url, limit_mb=self._media_limit_mb)
@@ -651,6 +676,96 @@ class ChatThemeFactory:
             return f'<a class="stanza-geo" href="{href}">{uri}</a>'
 
         return tokenize_urls(text, render, geo_render)
+
+    def _gallery_image_items(self, media_items, body: str = "",
+                             media: dict | None = None) -> list[dict]:
+        if self._media is None or self._media_mode == "none":
+            return []
+        if media_items is None:
+            if not media and not str(body or ""):
+                return []
+            try:
+                from stanza_im.include.media import media_items_for_body
+                media_items = media_items_for_body(body, media)
+            except Exception:  # noqa: BLE001
+                return []
+        out = []
+        for item in media_items or []:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "")
+            if not url:
+                continue
+            try:
+                if self._media.previewable(url, item) != "image":
+                    continue
+            except Exception:  # noqa: BLE001
+                continue
+            out.append(item)
+        return out
+
+    @staticmethod
+    def _gallery_href(url: str, index: int, gallery_ref: str = "") -> str:
+        from urllib.parse import quote
+        if gallery_ref:
+            return "stanza:gallery:%s/%d" % (
+                quote(str(gallery_ref), safe=""), index)
+        return "stanza:view:image/%s" % quote(url, safe="")
+
+    def _inline_image_html(self, item: dict, index: int, total: int,
+                           gallery_ref: str = "") -> str | None:
+        url = str(item.get("url") or "")
+        href = escape_html(self._gallery_href(url, index, gallery_ref))
+        if total > 1:
+            name = escape_html(str(item.get("name") or ""))
+            return (
+                f'<a class="stanza-media stanza-inline-media '
+                f'stanza-inline-chip" href="{href}" '
+                f'data-gallery-index="{index}" '
+                f'title="{name}">'
+                f'<span class="stanza-inline-badge">\U0001f5bc '
+                f'{index + 1}</span></a>')
+        try:
+            html = self._media.markup(
+                url, item, limit_mb=self._media_limit_mb, fetch=True) or ""
+        except Exception:  # noqa: BLE001
+            return None
+        if not html:
+            return None
+        if html.startswith("<a "):
+            import re as _re
+            html = _re.sub(
+                r'^<a class="[^"]*" href="[^"]*"',
+                f'<a class="stanza-media stanza-media-image '
+                f'stanza-inline-media" href="{href}"', html, count=1)
+            html = html.replace('class="stanza-media-thumb"',
+                                'class="stanza-media-thumb stanza-inline-thumb"')
+            html = _re.sub(
+                r'(<img class="stanza-media-thumb stanza-inline-thumb" '
+                r'data-media-url="[^"]*")\s+width="\d+"',
+                r'\1', html, count=1)
+        return html
+
+    def _gallery_html(self, items: list[dict],
+                      gallery_ref: str = "") -> str:
+        import re as _re
+        cells: list[str] = []
+        for index, item in enumerate(items):
+            url = str(item.get("url") or "")
+            href = escape_html(self._gallery_href(url, index, gallery_ref))
+            try:
+                markup = self._media.markup(
+                    url, item, limit_mb=self._media_limit_mb, fetch=True) or ""
+            except Exception:  # noqa: BLE001
+                markup = ""
+            if markup.startswith("<a "):
+                markup = _re.sub(
+                    r'^<a class="[^"]*" href="[^"]*"',
+                    f'<a class="stanza-media stanza-media-image" '
+                    f'href="{href}" data-gallery-index="{index}"',
+                    markup, count=1)
+            cells.append('<span class="stanza-gallery-item">%s</span>' % markup)
+        return '<div class="stanza-gallery">%s</div>' % "".join(cells)
 
     def _media_card(self, media: dict) -> str:
         """HTML for a media message's auxiliary info (XEP-0385 SIMS).
@@ -727,6 +842,8 @@ class ChatThemeFactory:
                        reactions=None,
                        unread_marker: bool = False,
                        media: dict | None = None,
+                       media_items: list[dict] | None = None,
+                       gallery_ref: str = "",
                        encrypted: bool = False,
                        markup: dict | None = None,
                        quick_response: dict | None = None,
@@ -753,7 +870,77 @@ class ChatThemeFactory:
         template = self._templates.get(key, self._templates.get(direction, "{body}"))
         media_html = ""
         body_text = body
-        if media and not retracted:
+        gallery_items = self._gallery_image_items(
+            media_items, body, media) if not retracted else []
+        body_html = None
+        handled_media = False
+        if gallery_items and not retracted:
+            from stanza_im.include.media import strip_media_urls
+            media_urls = []
+            for item in gallery_items:
+                for candidate in ([item.get("url"),
+                                   item.get("resolved_url"),
+                                   item.get("resolvedUrl")]
+                                  + list(item.get("fallback_urls") or [])):
+                    candidate = str(candidate or "")
+                    if candidate and candidate not in media_urls:
+                        media_urls.append(candidate)
+            stripped = strip_media_urls(
+                body,
+                {"url": media_urls[0] if media_urls else "",
+                 "fallback_urls": media_urls[1:]})
+            has_text = bool(re.search(r"[^\W_]", stripped, re.UNICODE))
+            has_spans = any(item.get("spans") for item in gallery_items)
+            inline_mode = has_text and has_spans
+            if inline_mode:
+                by_url = {}
+                for index, item in enumerate(gallery_items):
+                    for candidate in ([item.get("url"),
+                                       item.get("resolved_url"),
+                                       item.get("resolvedUrl")]
+                                      + list(item.get("fallback_urls") or [])):
+                        candidate = str(candidate or "")
+                        if candidate:
+                            from html import unescape as _unescape
+                            by_url[_unescape(candidate)] = (index, item)
+                total = len(gallery_items)
+
+                def inline_render(url, _by_url=by_url, _total=total):
+                    from html import unescape as _unescape
+                    found = _by_url.get(_unescape(str(url or "")))
+                    if found is None:
+                        if self._media is not None:
+                            try:
+                                return self._media.markup(
+                                    url, limit_mb=self._media_limit_mb)
+                            except Exception:  # noqa: BLE001
+                                return None
+                        return None
+                    return self._inline_image_html(
+                        found[1], found[0], _total, gallery_ref)
+
+                if total > 1:
+                    media_html = self._gallery_html(
+                        gallery_items, gallery_ref)
+                if media:
+                    media_html += self._media_description(media)
+                body_html = self._transform_body(
+                    body, styled=not unstyled,
+                    highlight_nick=highlight_nick, geo_ref=geo_ref,
+                    markup=markup, inline_media=inline_render)
+                handled_media = True
+            elif len(gallery_items) > 1:
+                body_text = stripped
+                media_html = self._gallery_html(gallery_items, gallery_ref)
+                media_html += self._media_description(media or {})
+                handled_media = True
+            elif (len(gallery_items) == 1
+                  and not (media and str(media.get("url") or "")
+                           == str(gallery_items[0].get("url") or ""))):
+                body_text = stripped
+                media_html = self._media_card(gallery_items[0])
+                handled_media = True
+        if media and not retracted and not handled_media:
             if self._media is not None and media.get("hashes"):
                 self._media.register_hashes(str(media.get("url") or ""),
                                             media.get("hashes"))
@@ -777,9 +964,10 @@ class ChatThemeFactory:
                 media_html += self._media_description(media)
             else:
                 media_html = self._media_card(media)
-        body_html = self._transform_body(body_text, styled=not unstyled,
-                                         highlight_nick=highlight_nick,
-                                         geo_ref=geo_ref, markup=markup)
+        if body_html is None:
+            body_html = self._transform_body(body_text, styled=not unstyled,
+                                             highlight_nick=highlight_nick,
+                                             geo_ref=geo_ref, markup=markup)
         if retracted:
             if retract_reason or retract_by:
                 # XEP-0425: a moderator retracted the message.

@@ -37,6 +37,9 @@ _ROLE_NAMES = (
     "moderatable",
     "encrypted",
     "media",
+    "mediaItems",
+    "mediaGallery",
+    "mediaInlineShown",
     "unreadMarker",
     "outgoing",
     "delivered",
@@ -100,6 +103,12 @@ class MessageListModel(QtCore.QAbstractListModel):
                     return row.get("hats") or []
                 if name == "media":
                     return row.get("media") or {}
+                if name == "mediaItems":
+                    return row.get("mediaItems") or []
+                if name == "mediaGallery":
+                    return row.get("mediaGallery") or []
+                if name == "mediaInlineShown":
+                    return bool(row.get("mediaInlineShown"))
                 return row.get(name)
         if role == QtCore.Qt.ItemDataRole.DisplayRole:
             return row.get("body") or row.get("bodyHtml") or ""

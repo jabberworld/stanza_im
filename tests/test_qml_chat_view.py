@@ -920,14 +920,19 @@ if len(_stack_items) == 2:
           and float(_plain_media.property("y"))
               <= float(_plain_reactions.property("y")))
     _caption_text = _find_object_name(_cap_body, "bodyText")
-    check("a media caption stays above its preview and reactions",
+    _caption_row = _stack_view._model.row(1)
+    check("a media caption stays above its inline preview and reactions",
           _cap_body.property("visible") is True
           and "caption" in str(_caption_text.property("text") or "")
           and "example.com" not in str(_caption_text.property("text") or "")
+          and _caption_row.get("mediaInlineShown") is True
+          and not _caption_row.get("mediaGallery")
           and float(_cap_body.property("y"))
-              < float(_cap_media.property("y"))
-          and float(_cap_media.property("y"))
-              <= float(_cap_reactions.property("y")))
+              < float(_cap_reactions.property("y")))
+    check("a media attachment caption keeps its preview below the text",
+          _plain_body.property("visible") is False
+          and float(_plain_media.property("y"))
+              <= float(_plain_reactions.property("y")))
 _stack_view.shutdown()
 _stack_view.deleteLater()
 app.processEvents()
@@ -1144,6 +1149,38 @@ check("QML keeps the URL when media previews are off",
       and not none_row["media"].get("preview"))
 none_view.deleteLater()
 all_view.deleteLater()
+app.processEvents()
+
+# Multiple image URLs become inline chips and a gallery; a single URL in text
+# becomes an inline image (preview card suppressed).
+_gallery_service = MediaPreviewService(cache)
+_gallery_service.request = lambda url, force=False: None
+_gallery_theme = ChatThemeFactory()
+_gallery_theme.set_media_preview(_gallery_service, "images", 200)
+_gallery_view = QmlChatView(_gallery_theme)
+_gallery_view.add_message(
+    sender="Bob", body="one https://example.com/a.png two "
+    "https://example.com/b.jpg three", timestamp="12:30",
+    direction="incoming", message_id="gallery-1",
+    raw_timestamp="2026-11-22T12:30:00Z")
+_gallery_view.add_message(
+    sender="Bob", body="caption https://example.com/one.png",
+    timestamp="12:31", direction="incoming", message_id="inline-1",
+    raw_timestamp="2026-11-22T12:31:00Z")
+_gallery_row = _gallery_view._model.row(0)
+_inline_row = _gallery_view._model.row(1)
+check("QML multiple images become inline chips plus a gallery",
+      _gallery_row["bodyHtml"].count("stanza:gallery:gallery-1/") == 2
+      and "one " in _gallery_row["bodyHtml"]
+      and len(_gallery_row["mediaGallery"]) == 2
+      and _gallery_row["mediaInlineShown"] is True)
+check("QML single image in text is inline without a gallery block",
+      _inline_row["mediaInlineShown"] is True
+      and not _inline_row["mediaGallery"]
+      and "caption" in _inline_row["bodyHtml"]
+      and "example.com" not in _inline_row["bodyHtml"])
+_gallery_view.shutdown()
+_gallery_view.deleteLater()
 app.processEvents()
 chat_qml = open(os.path.join(_ROOT, "resources/qml/chat/ChatView.qml"),
                 encoding="utf-8").read()

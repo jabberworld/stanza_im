@@ -3546,7 +3546,18 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   `_body_without_media_url` and WebEngine `_media_body` strip every candidate
   (`media_candidate_urls`) via `strip_media_urls`, keeping captions and
   unrelated links. The viewer uses the same fallback resolver, and old history
-  rows derive it from their body.
+  rows derive it from their body. `media_fallback_urls`/`media_items_for_body`
+  keep same-file alternates attached to the primary item while treating distinct
+  body image URLs as separate ordered items with URL spans; a single image URL
+  in text renders as an inline thumbnail at the URL, multiple image URLs render
+  numbered inline chips plus a gallery block underneath, and image-only
+  messages render the gallery alone (single image keeps the preview card).
+  `stanza:gallery:<ref>/<index>` opens `MediaViewer` on that gallery index;
+  the viewer adds Left/Right (and `‹`/`›`) navigation, an `i / N` counter,
+  disabled edge arrows, zoom/pan reset on switch, neighbour preload, and
+  Save/Copy/Share of the current resolved URL. QML exposes `mediaGallery`/inline
+  body HTML and updates the inline thumbnail in place; audio/video stay outside
+  the image gallery. With `chat.media_preview=none` all URLs remain plain links.
 - Rendering (`ChatThemeFactory.render_message(media=…)`): the fallback body
   range is stripped and a file card (name, size) plus the preview (classified
   by the announced media-type when the URL has no useful extension) is shown.

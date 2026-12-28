@@ -2673,6 +2673,27 @@ unread counters stay on disk (bound to that account), so logging back in
 restores them; the application keeps running (unlike `_quit`).
 
 **Media previews** (`include/media.py`, `ui/media_preview.py`, `ui/media_viewer.py`):
+`media_fallback_urls` keeps same-file fallback alternates separate from distinct
+body images, and `media_items_for_body(body, media)` builds the ordered image
+list (matching primary/spans, same-file aliases merged as fallbacks). With
+`chat.media_preview` on, a single image URL inside text renders as an inline
+thumbnail at its URL (bounded ~96 px) instead of a detached card, while two or
+more image URLs render numbered inline chips (`🖼 N`) plus one gallery block
+below the text; image-only messages render the gallery alone (single image
+keeps the preview card). The `stanza:gallery:<ref>/<index>` control link is
+relayed like other `stanza:` links (WebEngine `a.stanza-media` scroll-poll relay,
+QML `ChatBridge.openLink`) and `ChatWidget.media_gallery_requested` opens
+`MediaViewer` with the item list on that index. QML has a `mediaGallery`
+role/Flow component (thumbnails/placeholder cards, `model.mediaGallery`),
+inline image HTML in `bodyHtml` (updated when the thumbnail arrives via
+`MessageListModel.update_ref`), and suppresses the separate preview loader when the
+inline/gallery presentation owns the image; audio/video keep their existing
+inline players and are excluded from the image gallery. `MediaViewer` gallery
+mode adds `‹`/`›` buttons and Left/Right keys, an `i / N` counter, disabled
+arrows at the edges, zoom/pan reset on switch, neighbour preload and
+Save/Copy/Share of the current resolved URL. When previews are off (`none`),
+URLs remain plain links.
+
 `media_kind(url)` classifies URLs by extension (image/audio/video). The
 `chat.media_preview` selector (`none`/`images`/`images_audio`/`all`, default
 `images`) gates substitution: `ChatThemeFactory.set_media_preview(service, mode,

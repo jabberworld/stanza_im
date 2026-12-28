@@ -518,6 +518,7 @@ class ChatWidget(QtWidgets.QWidget):
     subject_font_zoom_requested = QtCore.pyqtSignal(int)  # new size (pt)
     text_scale_changed = QtCore.pyqtSignal(str, float)   # jid, scale factor
     media_view_requested = QtCore.pyqtSignal(str, str, bool)  # url, kind, fullscreen
+    media_gallery_requested = QtCore.pyqtSignal(list, int)  # items, index
     image_load_requested = QtCore.pyqtSignal(str)             # gated image URL
     media_save_requested = QtCore.pyqtSignal(str)             # url
     media_copy_requested = QtCore.pyqtSignal(str)             # url
@@ -1406,6 +1407,9 @@ class ChatWidget(QtWidgets.QWidget):
             self.image_load_requested.emit(
                 unquote(url[len("stanza:image-load:"):]))
             return
+        if url.startswith("stanza:gallery:"):
+            self._handle_gallery_uri(url)
+            return
         if url.startswith("stanza:view:"):
             self._handle_media_view_uri(url)
             return
@@ -1627,6 +1631,65 @@ class ChatWidget(QtWidgets.QWidget):
             self.media_view_requested.emit(target, "video", True)
         else:
             self.media_view_requested.emit(target, kind or "image", False)
+
+    def _handle_gallery_uri(self, url: str) -> None:
+        from urllib.parse import quote
+        payload = unquote(url[len("stanza:gallery:"):])
+        ref, sep, index_text = payload.rpartition("/")
+        try:
+            index = int(index_text) if sep else 0
+        except (TypeError, ValueError):
+            index = 0
+        if not ref:
+            return
+        entries = list(getattr(self, "_history", []) or [])
+        messages = list(getattr(self, "_messages", []) or [])
+        seen_ids = {id(e) for e in entries}
+        entries.extend(e for e in messages if id(e) not in seen_ids)
+        from stanza_im.include.media import media_kind
+
+        entry = None
+        for candidate in reversed(entries):
+            ids = {
+                str(candidate.get("reply_able_id") or ""),
+                str(candidate.get("origin_id") or ""),
+                str(candidate.get("message_id") or ""),
+                str(candidate.get("stanza_id") or ""),
+                str(candidate.get("archive_id") or ""),
+                self._reply_target_id(candidate),
+            }
+            if ref in ids:
+                entry = candidate
+                break
+        if entry is None:
+            return
+        body, _quote, _markup = self._reply_view_body(entry)
+        media = self._media_with_fallbacks(entry, body)
+        items = []
+        service = getattr(self.__dict__.get("_theme"), "_media", None)
+        for item in self._media_items_for(body, media):
+            if item.get("kind") != "image":
+                continue
+            item = dict(item)
+            url_value = str(item.get("url") or "")
+            if service is not None:
+                try:
+                    previewable = service.previewable(
+                        url_value, item) == "image"
+                    resolved = service.resolved_url(url_value)
+                except Exception:  # noqa: BLE001
+                    previewable, resolved = True, ""
+                if not previewable:
+                    continue
+                if resolved:
+                    item["resolved_url"] = str(resolved)
+                    item["resolvedUrl"] = str(resolved)
+            items.append(item)
+        if not items:
+            return
+        self.media_gallery_requested.emit(items, max(0, index))
+        logger.debug("GALLERY[open] jid=%s ref=%r index=%d items=%d",
+                     self.jid, ref, index, len(items))
 
     def _handle_forward_uri(self, url: str) -> None:
         """Decode ``stanza:forward:<text>`` and open the share window."""
@@ -2755,29 +2818,36 @@ class ChatWidget(QtWidgets.QWidget):
             return str(entry.get("sender") or "Me")
         return self._display_sender_name(str(entry.get("sender") or ""))
 
-    def _media_with_fallbacks(self, entry: dict):
-        """Return media metadata with alternate body/OOB media URLs.
+    def _media_with_fallbacks(self, entry: dict, body: str | None = None):
+        """Return media metadata with same-file alternate OOB/body URLs.
 
         Some transports publish a broken SIMS source URL but put the working
-        URL in the body/OOB.  The alternates are registered with the preview
-        service so both previews and the viewer can retry them after a 404.
+        URL in the body/OOB.  Other distinct body image URLs are not fallbacks
+        (they are separate gallery items).  The alternates are registered with
+        the preview service so previews/viewer can retry them after a 404.
         """
         media = entry.get("media")
         if not isinstance(media, dict) or not media.get("url"):
             return media
         media = dict(media)
         primary = str(media.get("url") or "")
+        body_text = str(entry.get("body") or "" if body is None else body)
         fallbacks = [str(url) for url in (media.get("fallback_urls") or [])
                      if str(url) and str(url) != primary]
-        from stanza_im.include.media import media_kind
+        from stanza_im.include.media import media_fallback_urls, media_kind
         from stanza_im.include.utils import extract_urls
-        for url in extract_urls(str(entry.get("body") or "")):
+        for url in extract_urls(body_text):
             url = str(url or "")
             if (url and url != primary and url not in fallbacks
                     and media_kind(url, media.get("media_type") or None)):
                 fallbacks.append(url)
-        if fallbacks:
-            media["fallback_urls"] = fallbacks
+        filtered = media_fallback_urls(
+            {"url": primary, "fallback_urls": fallbacks,
+             "resolved_url": media.get("resolved_url", "")}, body_text)
+        if filtered:
+            media["fallback_urls"] = filtered
+        else:
+            media.pop("fallback_urls", None)
         service = getattr(self.__dict__.get("_theme"), "_media", None)
         register = getattr(service, "register_media", None)
         if callable(register):
@@ -2792,9 +2862,19 @@ class ChatWidget(QtWidgets.QWidget):
                 media["resolved_url"] = resolved
         return media
 
+    def _media_items_for(self, body: str,
+                         media: dict | None) -> list[dict]:
+        from stanza_im.include.media import media_items_for_body
+        try:
+            return media_items_for_body(body, media)
+        except Exception:  # noqa: BLE001 - media layout is best effort
+            return []
+
     def _entry_view_kwargs(self, entry: dict,
                             unread_marker: bool = False) -> dict:
         body, fb_quote, markup = self._reply_view_body(entry)
+        media = self._media_with_fallbacks(entry, body)
+        media_items = self._media_items_for(body, media)
         reply_quote = None
         if entry.get("reply_id"):
             ref_sender, ref_body, ref_target = self._reply_reference(entry)
@@ -2832,7 +2912,8 @@ class ChatWidget(QtWidgets.QWidget):
             "hats": self._user_hats(entry),
             "reactions": self.compute_reactions(entry),
             "unread_marker": unread_marker,
-            "media": self._media_with_fallbacks(entry),
+            "media": media,
+            "media_items": media_items,
             "encrypted": bool(entry.get("encrypted")),
             "markup": markup,
             "quick_response": entry.get("quick_response"),
@@ -4809,6 +4890,7 @@ class ChatWidget(QtWidgets.QWidget):
                 reply_quote = (
                     self._display_sender_name(ref_sender or ""),
                     ref_body or fb_quote, ref_target)
+            media = self._media_with_fallbacks(entry, body)
             out.append({
                 **entry,
                 "sender": self._display_sender(entry),
@@ -4822,7 +4904,8 @@ class ChatWidget(QtWidgets.QWidget):
                 "origin_id": self._reply_target_id(entry),
                 "reply_author": entry.get("reply_author", ""),
                 "reply_quote": reply_quote,
-                "media": self._media_with_fallbacks(entry),
+                "media": media,
+                "media_items": self._media_items_for(body, media),
                 "outgoing": self._is_mine(entry),
                 "edited": bool(entry.get("edited")),
                 "moderatable": self._can_moderate_entry(entry),
