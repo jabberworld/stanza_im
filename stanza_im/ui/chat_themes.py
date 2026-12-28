@@ -80,10 +80,18 @@ _MEDIA_CSS = """
 .stanza-inline-chip .stanza-inline-badge { font-size: 12px; }
 .stanza-gallery { display: flex; flex-wrap: wrap; gap: 4px;
                   margin: 4px 0; max-width: 100%; align-items: flex-start; }
-.stanza-gallery-item { display: inline-block; margin: 0; vertical-align: top; }
+.stanza-gallery-item { display: inline-block; position: relative;
+                      margin: 0; vertical-align: top; }
 .stanza-gallery-item .stanza-media { margin: 0; }
 .stanza-gallery-item .stanza-media-thumb { width: 150px; height: 105px;
                   max-width: 150px; max-height: 105px; object-fit: cover; }
+.stanza-gallery-index { position: absolute; top: 5px; right: 5px;
+                  z-index: 2; padding: 0 5px; border-radius: 7px;
+                  background: rgba(0,0,0,.65); color: #fff;
+                  font-size: 11px; line-height: 16px; font-weight: bold;
+                  opacity: 0; transition: opacity .12s; pointer-events: none; }
+.stanza-gallery-item:hover .stanza-gallery-index,
+.stanza-gallery-item:focus-within .stanza-gallery-index { opacity: 1; }
 """
 
 _HATS_CSS = """
@@ -764,7 +772,10 @@ class ChatThemeFactory:
                     f'<a class="stanza-media stanza-media-image" '
                     f'href="{href}" data-gallery-index="{index}"',
                     markup, count=1)
-            cells.append('<span class="stanza-gallery-item">%s</span>' % markup)
+            cells.append(
+                '<span class="stanza-gallery-item">%s'
+                '<span class="stanza-gallery-index">%d</span></span>'
+                % (markup, index + 1))
         return '<div class="stanza-gallery">%s</div>' % "".join(cells)
 
     def _media_card(self, media: dict) -> str:

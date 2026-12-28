@@ -2697,7 +2697,9 @@ keeps the preview card). The `stanza:gallery:<ref>/<index>` control link is
 relayed like other `stanza:` links (WebEngine `a.stanza-media` scroll-poll relay,
 QML `ChatBridge.openLink`) and `ChatWidget.media_gallery_requested` opens
 `MediaViewer` with the item list on that index. QML has a `mediaGallery`
-role/Flow component (thumbnails/placeholder cards, `model.mediaGallery`),
+role/Flow component (thumbnails/placeholder cards, `model.mediaGallery`; each
+gallery preview shows a 1-based number badge on hover matching its inline
+`🖼 N` placeholder, and WebEngine gallery cells carry the same hover badge),
 inline image HTML in `bodyHtml` (updated together with `displayHtml` when the
 thumbnail arrives via `MessageListModel.update_ref`, so the visible QML `Text`
 replaces the placeholder), and suppresses the separate preview loader when the

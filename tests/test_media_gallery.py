@@ -21,6 +21,7 @@ from stanza_im.i18n import load as i18n_load
 from stanza_im.include.media import (MediaCache, extract_url_spans,
                                       media_fallback_urls,
                                       media_items_for_body)
+from stanza_im.ui import chat_themes
 from stanza_im.ui.chat_themes import ChatThemeFactory
 from stanza_im.ui.media_preview import MediaPreviewService
 from stanza_im.ui.media_viewer import MediaViewer
@@ -100,6 +101,13 @@ check("multiple URLs in text render numbered inline chips",
 check("multiple URLs also render a gallery below the text",
       "stanza-gallery" in multi
       and multi.count("stanza-gallery-item") == 2)
+check("gallery cells carry 1-based hover numbers",
+      'stanza-gallery-index">1</span>' in multi
+      and 'stanza-gallery-index">2</span>' in multi
+      and ".stanza-gallery-item:hover .stanza-gallery-index"
+      in chat_themes._MEDIA_CSS
+      and ".stanza-gallery-item:focus-within .stanza-gallery-index"
+      in chat_themes._MEDIA_CSS)
 
 only_images = factory.render_message(
     sender="A", body="https://h/a.png https://h/b.jpg",

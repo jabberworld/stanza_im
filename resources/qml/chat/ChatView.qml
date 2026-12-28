@@ -3285,8 +3285,36 @@ Rectangle {
                                                     galleryCell.imageFailed = true
                                             }
                                         }
+                                        Rectangle {
+                                            id: galleryIndexBadge
+                                            objectName: "mediaGalleryIndex"
+                                            visible: galleryMouse.containsMouse
+                                            z: 3
+                                            anchors.top: parent.top
+                                            anchors.right: parent.right
+                                            anchors.topMargin: 5
+                                            anchors.rightMargin: 5
+                                            width: galleryIndexText.implicitWidth + 10
+                                            height: 18
+                                            radius: 9
+                                            color: "#99000000"
+                                            Text {
+                                                id: galleryIndexText
+                                                objectName: "mediaGalleryIndexText"
+                                                anchors.centerIn: parent
+                                                text: String(galleryCell.index + 1)
+                                                color: "#ffffff"
+                                                font.family: root.timeFontFamily
+                                                font.pixelSize: Math.max(
+                                                    9, root.timeFontSize)
+                                                font.bold: true
+                                            }
+                                        }
                                         MouseArea {
+                                            id: galleryMouse
+                                            objectName: "mediaGalleryMouse"
                                             anchors.fill: parent
+                                            hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
                                                 if (galleryFlow.chatRef) {

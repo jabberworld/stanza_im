@@ -1229,6 +1229,22 @@ check("QML multi-image gallery materializes clickable cells",
       _gallery_loader is not None
       and _gallery_loader.property("active") is True
       and len(_gallery_cells) == 3)
+_gallery_badges = [_find_object_name(_cell, "mediaGalleryIndex")
+                   for _cell in _gallery_cells]
+_gallery_badge_texts = [
+    str(_find_object_name(_cell, "mediaGalleryIndexText").property("text"))
+    if _find_object_name(_cell, "mediaGalleryIndexText") is not None else ""
+    for _cell in _gallery_cells]
+_gallery_mice = [_find_object_name(_cell, "mediaGalleryMouse")
+                 for _cell in _gallery_cells]
+check("QML gallery cells carry hidden 1-based number badges",
+      all(_badge is not None for _badge in _gallery_badges)
+      and _gallery_badge_texts == ["1", "2", "3"]
+      and all(_badge.property("visible") is False
+              for _badge in _gallery_badges)
+      and all(_mouse is not None
+              and _mouse.property("hoverEnabled") is True
+              for _mouse in _gallery_mice))
 _gallery_links = []
 _gallery_view.link_clicked.connect(_gallery_links.append)
 for _cell in _gallery_cells:
@@ -1301,6 +1317,10 @@ _gallery_view.deleteLater()
 app.processEvents()
 chat_qml = open(os.path.join(_ROOT, "resources/qml/chat/ChatView.qml"),
                 encoding="utf-8").read()
+check("QML gallery number badges are bound to mouse hover",
+      "visible: galleryMouse.containsMouse" in chat_qml
+      and 'objectName: "mediaGalleryMouse"' in chat_qml
+      and "hoverEnabled: true" in chat_qml)
 check("the QML last visible index never falls back to the model tail",
       "return index >= 0 ? index : list.count - 1" not in chat_qml
       and "if (index < 0 && y > 0)" in chat_qml)
