@@ -3832,6 +3832,79 @@ _status_tabs.close_all()
 _status_tabs.close()
 app.processEvents()
 
+# Status rows stay between the messages they followed after a re-render and
+# after a cached tab switch (not collected at the bottom of the chat).
+_status_order_tabs = ChatWindow(ChatThemeFactory())
+_status_order_tabs.set_chat_options({"renderer": "qml"})
+_status_order_chat = _status_order_tabs.open_chat(
+    "status-order@example.com", "Status Order")
+_status_order_other = _status_order_tabs.open_chat(
+    "status-order-other@example.com", "Status Other")
+_status_order_chat.set_history([{
+    "sender": "Alice", "body": "hello-early", "timestamp": "2026-12-28T12:00:00Z",
+    "direction": "incoming", "sender_jid": "alice@example.com",
+    "message_id": "status-order-1",
+}, {
+    "sender": "Alice", "body": "hello-late", "timestamp": "2026-12-28T12:02:00Z",
+    "direction": "incoming", "sender_jid": "alice@example.com",
+    "message_id": "status-order-2",
+}], 50, True)
+_status_order_other.set_history([{
+    "sender": "Bob", "body": "other chat", "timestamp": "2026-12-28T12:05:00Z",
+    "direction": "incoming", "sender_jid": "bob@example.com",
+    "message_id": "status-other-1",
+}], 50, True)
+_status_order_tabs._focus_tab("status-order@example.com")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_status_order_chat.add_status("status-before", "2026-12-28T11:59:00Z")
+_status_order_chat.add_status("status-between-1", "2026-12-28T12:01:00Z")
+_status_order_chat.add_status("status-between-2", "2026-12-28T12:01:30Z")
+_status_order_chat._render_all("resume")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_status_order_host = _status_order_tabs._qml_host
+
+
+def _status_order_bodies():
+    return [row.get("body") for row in _status_order_host._model.rows()
+            if row.get("body")]
+
+
+_status_expected = ["status-before", "hello-early", "status-between-1",
+                    "status-between-2", "hello-late"]
+check("a QML re-render keeps status rows in chronological positions",
+      _status_order_bodies() == _status_expected)
+_stream = _status_order_chat._render_stream(
+    _status_order_chat._ordered_entries())
+_stream_bodies = [
+    str(item.get("text") if _status_order_chat._is_status_stream_item(item)
+        else item.get("body"))
+    for item in _stream]
+check("the shared WebEngine/fallback render stream is chronological",
+      _stream_bodies == _status_expected)
+_status_order_chat._render_all("resume-again")
+for _ in range(3):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("repeated QML re-renders keep the status order stable",
+      _status_order_bodies() == _status_expected)
+_status_order_tabs._focus_tab("status-order-other@example.com")
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_status_order_tabs._focus_tab("status-order@example.com")
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+check("a QML cached tab switch preserves interleaved status rows",
+      _status_order_bodies() == _status_expected)
+_status_order_tabs.close_all()
+_status_order_tabs.close()
+app.processEvents()
+
 # Control links are clicked from inside a QML delegate.  Their delivery must
 # wait for the click event to unwind; mutating the model synchronously inside
 # MouseArea.onClicked can destroy the clicked delegate and crash Qt Quick.

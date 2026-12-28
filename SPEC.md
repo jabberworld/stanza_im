@@ -2187,7 +2187,11 @@ _on_groupchat_presence` parses it with `hats.parse_hats` into
   right/top `statusTime` with the ordinary message timestamp font/size/muted
   color, while the body wraps left (empty history-load markers remain
   timestampless), matching the WebEngine `Status.html` and QTextBrowser status
-  rendering.
+  rendering. Status lines carry sortable add-time metadata parallel to the
+  `_status_lines` tuples; `ChatWidget._render_stream` interleaves them
+  chronologically with `_ordered_entries()` for QML (lazy status marker entries
+  in `replace_entries`/snapshots) and for WebEngine/fallback, preserving their
+  positions across a resume or re-render.
 - A MUC join error presence is caught by a dedicated `MatchXPath` handler
   (`client._on_muc_join_error_stanza`) because `join_muc_wait` does not reliably
   raise for it and slixmpp routes it to `muc::<room>::presence-error` rather than
@@ -3614,9 +3618,10 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   warning with URL, file name/type, declared vs actual size, algorithm and
   expected/actual digests in both base64 and hex (media previews and the Jingle
   receiver). It never fires when no hash was announced. Service/status lines
-  are kept across a QML re-render/resume: after replacing the QML source
-  `ChatWidget._render_all` re-appends `_status_lines`, without duplicating
-  them; WebEngine/fallback already include them.
+  are kept across a QML re-render/resume in their chronological stream
+  positions (`_render_stream` merges them with the messages for QML and
+  WebEngine/fallback), without duplicating them or collecting them at the
+  bottom.
 - XEP-0333: outgoing chat/groupchat messages carry `<markable/>`; an incoming
   bodyless `<displayed id='…'/>` (own `MatchXPath` handler) marks the message
   read with a session-only eye (XEP-0184 delivery keeps the separate `✓`).

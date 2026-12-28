@@ -658,7 +658,14 @@ status row keeps the timestamp in a separate `statusTime` text at the top-right
 corner with the ordinary message timestamp typography/color (`timeFontFamily`/
 `timeFontSize`/muted contrast color, non-italic), while the body wraps on the
 left and empty history markers stay timestampless; WebEngine `Status.html` and
-the fallback already show `%time%`/`(timestamp)`. [`tests/test_muc_moderation.py`]
+the fallback already show `%time%`/`(timestamp)`. Status lines also keep
+sortable add-time metadata (parallel to the 2-tuple `_status_lines` list) and
+`ChatWidget._render_stream` merges them chronologically with
+`_ordered_entries()`; QML passes that interleaved lazy stream (status marker
+entries handled by `_qml_entry_builder`) into `replace_entries`/the snapshot,
+and WebEngine/fallback iterate the same stream, so a resume/re-render keeps
+each status beside its messages instead of appending it at the bottom or
+moving it to the top. [`tests/test_muc_moderation.py`, `tests/test_qml_chat_view.py`]
 `client._on_session_start` sends the initial presence **first**, before the
 roster request and bookmark/PEP work, then fetches the bookmark list in the
 background and joins the auto-join rooms from it; a room removed on another

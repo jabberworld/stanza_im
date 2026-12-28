@@ -590,6 +590,8 @@ class ChatWidget(QtWidgets.QWidget):
         # MUC participant lookup are otherwise repeated for every message).
         self._icon_uri_cache: dict[tuple, str] = {}
         self._status_lines: list[tuple[str, str]] = []
+        self._status_keys: list[tuple[float, int]] = []
+        self._status_seq = 0
         self._messages: list[dict] = []
         # Session-only delivery/read marks.  They must survive a re-render
         # (resume, theme/font change, history reload) even when the entry
@@ -2736,12 +2738,125 @@ class ChatWidget(QtWidgets.QWidget):
         from stanza_im.include.utils import ts_to_time
         return ts_to_time(value)
 
-    def add_status(self, text: str, timestamp: str):
-        timestamp = self._status_timestamp(timestamp)
+    @staticmethod
+    def _timestamp_sort_value(value) -> float:
+        """Approximate a display/ISO timestamp as seconds for ordering."""
+        text = str(value or "").strip()
+        if not text:
+            return 0.0
+        import datetime as _dt
+        try:
+            if len(text) >= 19 and text[10] == "T":
+                parsed = _dt.datetime.fromisoformat(
+                    text.replace("Z", "+00:00"))
+                return parsed.timestamp()
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%H:%M:%S", "%H:%M"):
+                try:
+                    parsed = _dt.datetime.strptime(text, fmt)
+                except ValueError:
+                    continue
+                if fmt != "%Y-%m-%d %H:%M:%S":
+                    now = _dt.datetime.now()
+                    parsed = parsed.replace(
+                        year=now.year, month=now.month, day=now.day)
+                return parsed.timestamp()
+        except (ValueError, OSError, OverflowError):
+            pass
+        return 0.0
+
+    def _status_sort_key(self, timestamp) -> float:
+        text = str(timestamp or "").strip()
+        if not text:
+            return float("inf")
+        value = self._timestamp_sort_value(text)
+        return value if value else time.time()
+
+    def _status_order_keys(self) -> list[tuple[float, int]]:
+        """Return one sortable key per status line, rebuilding on mismatch."""
+        lines = self._status_lines
+        keys = self.__dict__.setdefault("_status_keys", [])
+        if len(keys) != len(lines):
+            keys = [(self._status_sort_key(line[1]), index)
+                    for index, line in enumerate(lines)]
+            self._status_keys = list(keys)
+        return list(keys)
+
+    def _append_status_record(self, text: str, timestamp: str,
+                              raw_timestamp=None) -> None:
+        raw = timestamp if raw_timestamp is None else raw_timestamp
+        keys = self._status_order_keys()
         self._status_lines.append((text, timestamp))
+        key = (self._status_sort_key(raw), int(self._status_seq))
+        self.__dict__["_status_seq"] = int(self._status_seq) + 1
+        keys.append(key)
+        self._status_keys = keys
         if len(self._status_lines) > _STATUS_MAX:
-            del self._status_lines[:len(self._status_lines) - _STATUS_MAX]
+            excess = len(self._status_lines) - _STATUS_MAX
+            del self._status_lines[:excess]
+            if len(keys) >= excess:
+                del keys[:excess]
+
+    def add_status(self, text: str, timestamp: str):
+        raw_timestamp = timestamp
+        timestamp = self._status_timestamp(timestamp)
+        self._append_status_record(text, timestamp, raw_timestamp)
         self._view.add_status(text, timestamp)
+
+    @staticmethod
+    def _status_stream_item(text: str, timestamp: str) -> dict:
+        return {"_stanza_status": True, "text": text,
+                "timestamp": timestamp}
+
+    @staticmethod
+    def _is_status_stream_item(item) -> bool:
+        return isinstance(item, dict) and bool(item.get("_stanza_status"))
+
+    def _history_load_marker(self) -> str:
+        return (f'<a class="stanza-load" href="stanza:load:" '
+                f'style="color:#1a73e8;text-decoration:underline;">'
+                f'{tr("history_load_from_server")}</a>')
+
+    def _render_stream(self, entries: list[dict]) -> list[dict]:
+        """Merge messages and status lines in chronological order.
+
+        Entries are already sorted oldest-first.  Status lines keep their
+        captured add-time keys (or fall back to their display time), so a
+        tab resume/theme re-render puts each status back beside the messages
+        it followed rather than appending every status at the bottom.
+        """
+        stream: list[dict] = []
+        if self._cleared:
+            stream.append(self._status_stream_item(
+                self._history_load_marker(), ""))
+        keys = self._status_order_keys()
+        statuses = []
+        for index, (text, timestamp) in enumerate(self._status_lines):
+            key = keys[index] if index < len(keys) else (float("inf"), index)
+            statuses.append((key[0], key[1], index, text, timestamp))
+        statuses.sort(key=lambda item: (item[0], item[1], item[2]))
+        cursor = 0
+        for entry in entries:
+            entry_key = self._timestamp_sort_value(
+                entry.get("timestamp", "") if isinstance(entry, dict) else "")
+            while (cursor < len(statuses)
+                   and statuses[cursor][0] <= entry_key):
+                _epoch, _seq, _index, text, timestamp = statuses[cursor]
+                stream.append(self._status_stream_item(text, timestamp))
+                cursor += 1
+            stream.append(entry)
+        while cursor < len(statuses):
+            _epoch, _seq, _index, text, timestamp = statuses[cursor]
+            stream.append(self._status_stream_item(text, timestamp))
+            cursor += 1
+        return stream
+
+    def _qml_entry_builder(self, item: dict) -> dict:
+        if self._is_status_stream_item(item):
+            text = str(item.get("text") or "")
+            timestamp = str(item.get("timestamp") or "")
+            return {"kind": "status", "body": text, "bodyHtml": text,
+                    "time": timestamp, "rawTime": timestamp}
+        return self._entry_view_kwargs(item, False)
 
     def contains_media_url(self, url: str) -> bool:
         """Whether a loaded message references the media *url*."""
@@ -2787,18 +2902,20 @@ class ChatWidget(QtWidgets.QWidget):
         link = (f'<a href="stanza:voice">{escape_html(tr("muc_voice_ask_link"))}'
                 f'</a>')
         html = tr("muc_voice_required", link=link)
-        self._status_lines.append((html, time.strftime("%H:%M:%S")))
-        if len(self._status_lines) > _STATUS_MAX:
-            del self._status_lines[:len(self._status_lines) - _STATUS_MAX]
-        self._view.add_status(html, time.strftime("%H:%M:%S"))
+        stamp = time.strftime("%H:%M:%S")
+        self._append_status_record(html, stamp)
+        self._view.add_status(html, stamp)
 
     def set_history_status(self, text: str):
         """Replace the transient server-history status without moving scroll."""
         fetching = tr("history_server_fetching")
-        self._status_lines = [item for item in self._status_lines
-                              if item[0] != fetching]
+        keys = self._status_order_keys()
+        kept = [(line, key) for line, key in zip(self._status_lines, keys)
+                if line[0] != fetching]
+        self._status_lines = [line for line, _key in kept]
+        self._status_keys = [key for _line, key in kept]
         if text:
-            self._status_lines.append((text, time.strftime("%H:%M:%S")))
+            self._append_status_record(text, time.strftime("%H:%M:%S"))
 
     def _display_sender_name(self, sender: str) -> str:
         """The name to show for a stored sender.
@@ -3231,24 +3348,8 @@ class ChatWidget(QtWidgets.QWidget):
             else:
                 self._view.suspend_scroll_reports()
         bulk_messages: list[dict] | None = [] if bulk_qml else None
-        if self._cleared:
-            marker = (f'<a class="stanza-load" href="stanza:load:" '
-                      f'style="color:#1a73e8;text-decoration:underline;">'
-                      f'{tr("history_load_from_server")}</a>')
-            if bulk_messages is not None:
-                bulk_messages.append({
-                    "body": marker, "bodyHtml": marker, "time": "",
-                    "kind": "status"})
-            else:
-                self._view.add_status(marker, "")
-        for text, timestamp in self._status_lines:
-            if bulk_messages is not None:
-                bulk_messages.append({
-                    "body": text, "bodyHtml": text, "time": timestamp,
-                    "kind": "status"})
-            else:
-                self._view.add_status(text, timestamp)
         entries = self._ordered_entries()
+        stream = self._render_stream(entries)
         if not bulk_qml:
             for entry in entries:
                 self._media_with_fallbacks(entry)
@@ -3264,7 +3365,7 @@ class ChatWidget(QtWidgets.QWidget):
             self._qml_snapshot = None
             try:
                 if (snapshot.get("signature")
-                        == self._qml_snapshot_signature(entries)):
+                        == self._qml_snapshot_signature(stream)):
                     cached_qml = snapshot
             except (AttributeError, TypeError, ValueError):
                 cached_qml = None
@@ -3280,9 +3381,13 @@ class ChatWidget(QtWidgets.QWidget):
             # QML: mark the unread state in source order, then let the shared
             # scene materialize only rows entering its active window.  Old
             # loaded rows stay untouched until a scroll/jump needs them.
+            # Status lines are part of the same chronological stream so a
+            # resume/re-render keeps them beside the messages they followed.
             marker_index = None
-            for index, entry in enumerate(entries):
-                if self._take_unread_marker(entry):
+            for index, item in enumerate(stream):
+                if self._is_status_stream_item(item):
+                    continue
+                if self._take_unread_marker(item):
                     marker_index = index
             replace_start = time.monotonic()
             used_snapshot = False
@@ -3291,8 +3396,7 @@ class ChatWidget(QtWidgets.QWidget):
             if cached_qml is not None and callable(restore_snapshot):
                 try:
                     used_snapshot = bool(restore_snapshot(
-                        cached_qml, entries,
-                        lambda entry: self._entry_view_kwargs(entry, False),
+                        cached_qml, stream, self._qml_entry_builder,
                         marker_index=marker_index))
                 except (AttributeError, RuntimeError, TypeError, ValueError):
                     logger.debug("RENDER[cache] restore failed jid=%s",
@@ -3301,22 +3405,21 @@ class ChatWidget(QtWidgets.QWidget):
             replace_entries = getattr(self._view, "replace_entries", None)
             if not used_snapshot and callable(replace_entries):
                 replace_entries(
-                    entries,
-                    lambda entry: self._entry_view_kwargs(entry, False),
+                    stream, self._qml_entry_builder,
                     marker_index=marker_index)
             elif not used_snapshot:
-                for index, entry in enumerate(entries):
-                    bulk_messages.append(self._entry_view_kwargs(
-                        entry, index == marker_index))
+                for index, item in enumerate(stream):
+                    if self._is_status_stream_item(item):
+                        text = str(item.get("text") or "")
+                        timestamp = str(item.get("timestamp") or "")
+                        bulk_messages.append({
+                            "kind": "status", "body": text,
+                            "bodyHtml": text, "time": timestamp,
+                            "rawTime": timestamp})
+                    else:
+                        bulk_messages.append(self._entry_view_kwargs(
+                            item, index == marker_index))
                 self._view.replace_messages(bulk_messages)
-            # The QML source is replaced with history/messages only; re-append
-            # the in-memory service/status lines so a resume or re-render does
-            # not silently drop them (WebEngine/fallback add them above).
-            if self._status_lines:
-                add_status = getattr(self._view, "add_status", None)
-                if callable(add_status):
-                    for text, timestamp in self._status_lines:
-                        add_status(text, timestamp)
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug(
                     "RENDER[replace] id=%d reason=%s jid=%s source=%d "
@@ -3345,7 +3448,16 @@ class ChatWidget(QtWidgets.QWidget):
             fragments: list[str] = []
             refs = [self._render_ref(entry) for entry in entries]
             marker_html = ChatThemeFactory.render_unread_marker()
-            for index, entry in enumerate(entries):
+            message_index = 0
+            for item in stream:
+                if self._is_status_stream_item(item):
+                    self._view.add_status(
+                        str(item.get("text") or ""),
+                        str(item.get("timestamp") or ""))
+                    continue
+                entry = item
+                index = message_index
+                message_index += 1
                 if prepared:
                     html_cache = prepared[index]
                     if marker_html and marker_html in html_cache:
@@ -3521,6 +3633,9 @@ class ChatWidget(QtWidgets.QWidget):
             for user in self._users
         )
         entries_payload = tuple(
+            ("status", str(entry.get("text") or ""),
+             str(entry.get("timestamp") or ""))
+            if self._is_status_stream_item(entry) else
             (
                 self._render_ref(entry),
                 bool(entry.get("delivered")),
@@ -3843,6 +3958,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._ordered_cache = None
         self._ordered_cache_sig = None
         self._status_lines.clear()
+        self._status_keys.clear()
         self._users.clear()
         self._subjects.clear()
         self._jump_pending = ""
@@ -4056,6 +4172,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._history = []
         self._messages = []
         self._status_lines = []
+        self._status_keys = []
         self._bump_order()
         self._pending_jump = {}
         self._pending_bottom = False
@@ -4956,6 +5073,7 @@ class ChatWidget(QtWidgets.QWidget):
         self._history = []
         self._messages = []
         self._status_lines = []
+        self._status_keys = []
         self._bump_order()
         self._cleared = True
         self._db_exhausted = True
