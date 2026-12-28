@@ -1803,6 +1803,14 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                                      + img + '</a>'
                                      + body_html[match.end():])
                         updates["bodyHtml"] = body_html
+                        if row.get("kind") == "action":
+                            from stanza_im.include.utils import escape_html
+                            updates["displayHtml"] = (
+                                "* %s %s" % (
+                                    escape_html(str(row.get("sender") or "")),
+                                    body_html))
+                        else:
+                            updates["displayHtml"] = body_html
             row.update(updates)
             row_ref = str(row.get("ref") or "")
             if row_ref:

@@ -3570,7 +3570,8 @@ except XEP-0096 `wontfix`). `tools/build_doap.py` regenerates it and
   shortcuts (focus set to the image area on show), an `i / N` counter,
   disabled edge arrows, zoom/pan reset on switch, neighbour preload, and
   Save/Copy/Share of the current resolved URL. QML exposes `mediaGallery`/inline
-  body HTML and updates the inline thumbnail in place; gallery cells use their
+  body HTML and updates the inline thumbnail in place (both `bodyHtml` and the
+  QML-rendered `displayHtml`); gallery cells use their
   explicit `Repeater.index` (not the outer message row index), visible-row
   requests fetch `mediaItems` even when the primary thumbnail is cached, and a
   failed gallery thumbnail falls back to a placeholder; audio/video stay outside

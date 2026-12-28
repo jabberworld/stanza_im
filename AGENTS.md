@@ -2698,8 +2698,9 @@ relayed like other `stanza:` links (WebEngine `a.stanza-media` scroll-poll relay
 QML `ChatBridge.openLink`) and `ChatWidget.media_gallery_requested` opens
 `MediaViewer` with the item list on that index. QML has a `mediaGallery`
 role/Flow component (thumbnails/placeholder cards, `model.mediaGallery`),
-inline image HTML in `bodyHtml` (updated when the thumbnail arrives via
-`MessageListModel.update_ref`), and suppresses the separate preview loader when the
+inline image HTML in `bodyHtml` (updated together with `displayHtml` when the
+thumbnail arrives via `MessageListModel.update_ref`, so the visible QML `Text`
+replaces the placeholder), and suppresses the separate preview loader when the
 inline/gallery presentation owns the image; gallery delegates use their explicit
 `Repeater.index` (never the outer message row index) and show a placeholder when a
 thumbnail fails to decode. Visible-row preview requests fetch `mediaItems`

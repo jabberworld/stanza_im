@@ -1261,6 +1261,41 @@ check("QML gallery updates a thumbnail in place",
       and _gallery_after["mediaGallery"][0].get("thumbnail")
       == _gallery_thumb
       and len(_find_object_names(_gallery_item, "mediaGalleryCell")) == 3)
+_inline_item = (_gallery_list.itemAtIndex(4)
+                if _gallery_list is not None else None)
+_inline_body = (_find_object_name(_inline_item, "bodyText")
+                if _inline_item is not None else None)
+_inline_before_text = (str(_inline_body.property("text") or "")
+                       if _inline_body is not None else "")
+_inline_before_height = (float(_inline_body.property("implicitHeight"))
+                         if _inline_body is not None else 0.0)
+_inline_img = QtGui.QImage(120, 80, QtGui.QImage.Format.Format_RGB32)
+_inline_img.fill(QtGui.QColor(140, 90, 40))
+_inline_buf = QtCore.QBuffer()
+_inline_buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+_inline_img.save(_inline_buf, "PNG")
+_inline_raw = bytes(_inline_buf.data())
+cache.store("https://example.com/one.png", original_bytes=_inline_raw,
+            thumb_bytes=_inline_raw, kind="image")
+_gallery_view.set_media_thumbnail(
+    "https://example.com/one.png", "data:image/png;base64,AAAA")
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+_inline_row_after = _gallery_view._model.row(4)
+_inline_after_text = (str(_inline_body.property("text") or "")
+                      if _inline_body is not None else "")
+_inline_after_height = (float(_inline_body.property("implicitHeight"))
+                        if _inline_body is not None else 0.0)
+check("QML inline single-image thumbnail updates displayHtml",
+      "🖼" in _inline_before_text
+      and "<img" in _inline_row_after["bodyHtml"]
+      and "<img" in _inline_row_after["displayHtml"]
+      and "🖼" not in _inline_row_after["displayHtml"])
+check("QML inline single-image thumbnail repaints in place",
+      "<img" in _inline_after_text
+      and "🖼" not in _inline_after_text
+      and _inline_after_height > _inline_before_height)
 _gallery_view.shutdown()
 _gallery_view.deleteLater()
 app.processEvents()
