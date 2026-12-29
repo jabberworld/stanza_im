@@ -3404,16 +3404,21 @@ copies are emitted as `muc_private_message` and sent copies as
   is vertically resizable via a thin drag handle on
   its top edge, just below the toolbar (dragging up grows the field, down
   shrinks it; height persisted in `chat.input_height`), and files may be
-  dropped directly into the chat window; the view and the input disable
-  `acceptDrops` so drops reach the widget and are forwarded (multi-file) as
+  dropped anywhere over the chat view or input; the view and the input disable
+  `acceptDrops`, and `ChatWidget` installs a recursive drop filter on the view
+  plus its internal WebEngine/QML child widgets (including late children), so
+  drops reach the widget and are forwarded (multi-file) as
   `files_upload_requested(jid, [paths], method)`.
 - Dropping or picking files opens the non-modal `FileTransferDialog`: one row
   per file — image thumbnail (or a generic file icon), name + size, and a
-  per-file `QProgressBar` — plus one shared caption field and OK/Cancel. OK
-  starts the transfers while the dialog stays open and shows live progress;
-  Cancel (or Close) hides the dialog without aborting running uploads. A new
-  send always inserts a new card; «Очистить завершённые» removes all finished
-  cards, and the window auto-fits a few cards before it starts scrolling. Each
+  per-file `QProgressBar` — plus one shared caption field and OK/Cancel. Before
+  OK a row is pending and its cancel button («Убрать из очереди») removes that
+  file from the queue; OK starts only the files still pending. Closing the
+  dialog keeps the pending queue; an active transfer keeps its own cancel
+  action. OK starts the transfers while the dialog stays open and shows live
+  progress. A new send always inserts a new card; «Очистить завершённые»
+  removes all finished cards, and the window auto-fits a few cards before it
+  starts scrolling. Each
   row also shows live stats — transferred / total, the current speed (EMA over
   samples ≥ 0.3 s, `format_speed`) and an ETA (`format_eta`) — and the average
   speed on completion; the numbers are derived from the integer progress

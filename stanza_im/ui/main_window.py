@@ -13005,7 +13005,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 except Exception:  # noqa: BLE001 - selector is best effort
                     targets = []
         dlg = self._ensure_transfer_dialog()
-        dlg.prepare_send(paths, targets=targets)
+        dlg.prepare_send(paths, targets=targets, jid=jid, method=method)
         self._pending_transfer_send = (jid, list(paths), method)
         self._place_dialog_over(dlg, parent)
         dlg.show()
@@ -13017,11 +13017,19 @@ class MainWindow(QtWidgets.QMainWindow):
         if not context or self._client is None:
             return
         jid, paths, method = context
-        self._pending_transfer_send = None
         dlg = self._transfer_dialog
         pending = dlg.take_pending_paths() if dlg is not None else []
+        if dlg is not None and not pending:
+            # Every prepared file was removed from the queue before sending.
+            self._pending_transfer_send = None
+            dlg._ok_btn.setEnabled(False)
+            dlg._ok_btn.setText(tr("dialog_ok"))
+            dlg._cancel_btn.setText(tr("dialog_cancel"))
+            return
+        self._pending_transfer_send = None
+        launch_paths = pending if dlg is not None else list(paths)
         self._launch_file_uploads(
-            jid, pending or paths, method, caption, dlg,
+            jid, launch_paths, method, caption, dlg,
             dlg.selected_target() if dlg is not None else "")
 
     def _launch_file_uploads(self, jid: str, paths: list, method: str,
@@ -13482,8 +13490,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self._client.answer_file_offer(offer_id, accept, save_path)
 
     def _on_transfer_cancel_requested(self, row) -> None:
-        """Cancel a transfer from its card's button."""
-        if row is None or self._client is None:
+        """Cancel an active transfer from its card's button."""
+        if row is None:
+            return
+        if getattr(row, "_pending", False):
+            dlg = self._transfer_dialog
+            if dlg is not None:
+                dlg.remove_pending_row(row)
+            return
+        if self._client is None:
             return
         if getattr(row, "_direction", "") == "in":
             offer_id = getattr(row, "_offer_id", "")

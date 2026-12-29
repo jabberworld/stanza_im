@@ -396,6 +396,7 @@ STRINGS = {
     "ft_error_not_accepted": "Recipient did not accept",
     "ft_error_out_of_order": "Data stream error",
     "ft_cancel_transfer": "Cancel transfer",
+    "ft_remove_pending": "Remove from queue",
     "ft_target_label": "Recipient client:",
     "ft_target_all": "All clients",
     "ft_upload_title": "Send files",

@@ -793,6 +793,7 @@ class ChatWidget(QtWidgets.QWidget):
         except (AttributeError, RuntimeError):
             pass
         self._apply_typing_indicator(view)
+        self._install_drop_filters(view)
         return view
 
     def attach_shared_view(self, view) -> None:
@@ -808,6 +809,7 @@ class ChatWidget(QtWidgets.QWidget):
             set_key(self.jid)
         view.bind_scene()
         self._view = view
+        self._install_drop_filters(view)
         # Move the stable wrapper, not the QQuickWidget: reparenting the
         # QQuickWidget itself can invalidate its RHI surface on some Qt builds.
         slot = view.parentWidget() or view
@@ -1268,6 +1270,7 @@ class ChatWidget(QtWidgets.QWidget):
         # otherwise swallow file drops (QTextBrowser/QWebEngineView and
         # QPlainTextEdit both accept drops by default).
         self._view.setAcceptDrops(False)
+        self._install_drop_filters(self._view)
         self._input.setAcceptDrops(False)
 
         self._users_list = _ParticipantList()
@@ -1751,7 +1754,54 @@ class ChatWidget(QtWidgets.QWidget):
         if self._send_typing_notifications:
             self.typing_changed.emit(self.jid, False)
 
+    def _install_drop_filters(self, root=None):
+        """Install this widget's drop filter on a view and all its children.
+
+        QWebEngineView/QQuickWidget keep internal child widgets that accept
+        drops themselves and would otherwise swallow file drags before they
+        reach ChatWidget.
+        """
+        if not isinstance(root, QtWidgets.QWidget):
+            return
+        root.installEventFilter(self)
+        for child in root.findChildren(QtWidgets.QWidget):
+            child.installEventFilter(self)
+
+    @staticmethod
+    def _local_drop_paths(event) -> list[str]:
+        try:
+            mime = event.mimeData()
+        except AttributeError:
+            return []
+        if mime is None or not mime.hasUrls():
+            return []
+        return [url.toLocalFile() for url in mime.urls()
+                if url.isLocalFile()]
+
+    def _handle_file_drop_event(self, event) -> bool:
+        etype = event.type()
+        if etype not in (QtCore.QEvent.Type.DragEnter,
+                         QtCore.QEvent.Type.DragMove,
+                         QtCore.QEvent.Type.Drop):
+            return False
+        paths = self._local_drop_paths(event)
+        if not paths:
+            return False
+        if etype == QtCore.QEvent.Type.Drop:
+            self.files_upload_requested.emit(self.jid, paths, "http")
+        event.acceptProposedAction()
+        return True
+
     def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Type.ChildAdded:
+            try:
+                child = event.child()
+            except AttributeError:
+                child = None
+            if isinstance(child, QtWidgets.QWidget):
+                self._install_drop_filters(child)
+        if self._handle_file_drop_event(event):
+            return True
         if (obj is self._input
                 and event.type() in (QtCore.QEvent.Type.FocusIn,
                                      QtCore.QEvent.Type.MouseButtonPress)):
@@ -4050,6 +4100,7 @@ class ChatWidget(QtWidgets.QWidget):
         view = self._create_view(self._theme)
         view.highlight_nick = self._self_nick
         self._view = view
+        self._install_drop_filters(view)
         self._view.set_notes_enabled(self._notes_enabled)
         self._chat_col.insertWidget(0, view, 1)
         self._apply_typing_indicator()
@@ -6277,16 +6328,15 @@ class ChatWidget(QtWidgets.QWidget):
             self.files_upload_requested.emit(self.jid, paths, method)
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
+        if self._local_drop_paths(event):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event):
-        if event.mimeData().hasUrls():
+        if self._local_drop_paths(event):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        paths = [url.toLocalFile() for url in event.mimeData().urls()
-                 if url.isLocalFile()]
+        paths = self._local_drop_paths(event)
         if paths:
             self.files_upload_requested.emit(self.jid, paths, "http")
         event.acceptProposedAction()

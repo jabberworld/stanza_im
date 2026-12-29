@@ -396,6 +396,7 @@ STRINGS = {
     "ft_error_not_accepted": "Отримувач не прийняв",
     "ft_error_out_of_order": "Помилка потоку даних",
     "ft_cancel_transfer": "Скасувати передавання",
+    "ft_remove_pending": "Прибрати з черги",
     "ft_target_label": "Клієнт отримувача:",
     "ft_target_all": "Усі клієнти",
     "ft_upload_title": "Надіслати файли",

@@ -135,6 +135,7 @@ class _FileRow(QtWidgets.QWidget):
         self._status_text = str(status or "")
         self._cancelable = bool(cancelable)
         self._finished = False
+        self._pending = False
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(4, 5, 4, 5)
@@ -207,6 +208,16 @@ class _FileRow(QtWidgets.QWidget):
     def set_cancelable(self, cancelable: bool) -> None:
         self._cancelable = bool(cancelable)
         self._cancel_btn.setVisible(self._cancelable)
+
+    def set_pending(self, pending: bool) -> None:
+        """Mark a not-yet-started card; its cancel button removes it."""
+        self._pending = bool(pending)
+        if self._pending:
+            self._cancelable = True
+            self._cancel_btn.setVisible(True)
+            self._cancel_btn.setToolTip(tr("ft_remove_pending"))
+        else:
+            self._cancel_btn.setToolTip(tr("ft_cancel_transfer"))
 
     def is_finished(self) -> bool:
         return self._finished
@@ -336,6 +347,7 @@ class FileTransferDialog(QtWidgets.QDialog):
         self._rows_by_path: dict[str, _FileRow] = {}
         self._rows_by_key: dict[str, _FileRow] = {}
         self._pending_paths: list[str] = []
+        self._pending_rows: list[_FileRow] = []
         self._targets = list(targets or [])
 
         layout = QtWidgets.QVBoxLayout(self)
@@ -455,14 +467,19 @@ class FileTransferDialog(QtWidgets.QDialog):
         self._ok_btn.setEnabled(True)
         self._ok_btn.setText(tr("dialog_ok"))
 
-    def prepare_send(self, paths, targets=None) -> None:
+    def prepare_send(self, paths, targets=None, jid: str = "",
+                     method: str = "") -> None:
         """Add a new outgoing batch and re-enable the send controls."""
         self.set_incoming_mode(False)
         if targets is not None:
             self._rebuild_targets(targets)
-        self.add_paths(paths or [], pending=True)
+        new_rows = self.add_paths(paths or [], pending=True)
+        for row in new_rows:
+            if getattr(row, "_jid", "") == "":
+                row._jid = str(jid or "")
+                row._method = str(method or "")
         self._caption.clear()
-        self._ok_btn.setEnabled(True)
+        self._ok_btn.setEnabled(bool(self._pending_paths))
         self._ok_btn.setText(tr("dialog_ok"))
         self._cancel_btn.setText(tr("dialog_cancel"))
         self._caption.setFocus()
@@ -470,6 +487,11 @@ class FileTransferDialog(QtWidgets.QDialog):
     def take_pending_paths(self) -> list[str]:
         paths = list(self._pending_paths)
         self._pending_paths = []
+        for row in list(self._pending_rows):
+            if str(getattr(row, "_path", "") or "") in paths:
+                row.set_pending(False)
+                if row in self._pending_rows:
+                    self._pending_rows.remove(row)
         return paths
 
     def selected_target(self) -> str:
@@ -480,8 +502,30 @@ class FileTransferDialog(QtWidgets.QDialog):
     # ── rows ─────────────────────────────────────────────────────
 
     def _connect_row(self, row: _FileRow) -> None:
-        row.cancel_requested.connect(self.transfer_cancel_requested.emit)
+        row.cancel_requested.connect(
+            lambda r=row: self._on_row_cancel_requested(r))
         row.state_changed.connect(self._on_row_state_changed)
+
+    def _on_row_cancel_requested(self, row: _FileRow) -> None:
+        if row is None:
+            return
+        if getattr(row, "_pending", False):
+            self.remove_pending_row(row)
+            return
+        self.transfer_cancel_requested.emit(row)
+
+    def remove_pending_row(self, row: _FileRow) -> None:
+        """Remove an unsent card from the queue (its cancel button)."""
+        if row is None:
+            return
+        if row in self._pending_rows:
+            self._pending_rows.remove(row)
+        path = str(getattr(row, "_path", "") or "")
+        if path and path in self._pending_paths:
+            self._pending_paths.remove(path)
+        self.remove_row(row)
+        if not self._pending_paths:
+            self._ok_btn.setEnabled(False)
 
     def _on_row_state_changed(self) -> None:
         self._update_clear_button()
@@ -489,12 +533,15 @@ class FileTransferDialog(QtWidgets.QDialog):
 
     def add_path(self, path: str, *, direction: str = "out",
                  total: int | None = None, status: str = "",
-                 cancelable: bool = True) -> _FileRow:
+                 cancelable: bool = True, pending: bool = False) -> _FileRow:
         path = str(path)
         # A new send always gets a new card.  The previous card for the same
         # path may still be visible as history until "Clear completed".
         row = _FileRow(path, self, direction=direction, total=total,
                        status=status, cancelable=cancelable)
+        if pending:
+            row.set_pending(True)
+            self._pending_rows.append(row)
         self._rows.insert(0, row)
         self._rows_layout.insertWidget(0, row)
         self._rows_by_path[path] = row
@@ -507,7 +554,7 @@ class FileTransferDialog(QtWidgets.QDialog):
         paths = [str(path) for path in (paths or []) if path]
         rows = []
         for path in reversed(paths):
-            rows.append(self.add_path(path))
+            rows.append(self.add_path(path, pending=pending))
         if pending:
             self._pending_paths = list(paths)
         return list(reversed(rows))
@@ -549,6 +596,8 @@ class FileTransferDialog(QtWidgets.QDialog):
         for key, item in list(self._rows_by_key.items()):
             if item is row:
                 self._rows_by_key.pop(key, None)
+        if row in self._pending_rows:
+            self._pending_rows.remove(row)
         self._update_clear_button()
         self._schedule_fit()
 
@@ -582,6 +631,8 @@ class FileTransferDialog(QtWidgets.QDialog):
             self._rows[index].fail(message)
 
     def _on_ok(self):
+        if not self._pending_paths:
+            return
         self._ok_btn.setEnabled(False)
         self._ok_btn.setText(tr("ft_upload_in_progress"))
         self._cancel_btn.setText(tr("dialog_close"))

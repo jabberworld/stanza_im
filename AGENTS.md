@@ -4058,16 +4058,22 @@ resizable
 input's top edge just below the toolbar — dragging up grows the field, down
 shrinks it — and reads the stored height through a `get_height` callable
 because a layout reparents it away from
-`ChatWidget`) and files can be dropped straight into the chat (the view and the
-input disable `acceptDrops` so file drops reach `ChatWidget`, which emits
-`files_upload_requested(jid, [paths], method)`). Dropped/picked files open
-`ui/upload_dialog.FileTransferDialog`: one row per file with an image
-thumbnail or generic file icon, a per-file `QProgressBar` and one shared
-caption (`QLineEdit`); each row also shows live transfer stats — transferred /
-total, speed (EMA) and ETA (`format_speed`/`format_eta`) and the average speed
-when finished. OK starts the transfers while the dialog stays open,
-`file_upload_progress` events (phases `start`/`progress`/`done`/`error`, now
-carrying the file `path`) update the bars. The dialog is parented to the
+`ChatWidget`) and files can be dropped anywhere over the chat view/input,
+not only over the composer: the view and input disable `acceptDrops` and
+`ChatWidget` installs a recursive drop event filter on the view and its
+internal WebEngine/QML child widgets (`ChildAdded` also covers late children),
+so file drops reach `files_upload_requested(jid, [paths], method)`. Picked or
+dropped files open `ui/upload_dialog.FileTransferDialog`: one row per file
+with an image thumbnail or generic file icon, a per-file `QProgressBar` and
+one shared caption (`QLineEdit`); each row also shows live transfer stats —
+transferred / total, speed (EMA) and ETA (`format_speed`/`format_eta`) and the
+average speed when finished. Before OK every row is a pending queue entry: its
+cancel button («Убрать из очереди») removes just that row/path (OK launches
+only the files still pending), while closing the dialog keeps the pending
+queue intact; an active transfer keeps its existing cancel path. OK starts the
+remaining transfers while the dialog stays open, `file_upload_progress` events
+(phases `start`/`progress`/`done`/`error`, now carrying the file `path`) update
+the bars. [`tests/test_upload.py`] The dialog is parented to the
 window that issued the request (`_place_dialog_over` centers it over the chat
 window or the roster). The shared caption is attached as the XEP-0066
 `<desc/>` of **every** file in the batch and is not sent as a separate

@@ -22,7 +22,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 import slixmpp
 
 from stanza_im.core.client import JabberClient, NS_UPLOAD
-from stanza_im.i18n import load as i18n_load
+from stanza_im.i18n import load as i18n_load, tr
 from stanza_im.ui import chat_themes
 from stanza_im.ui.chat_widget import ChatWidget
 
@@ -74,8 +74,8 @@ check("input resized", cw._input.height() == 140
 
 # 3. toolbar buttons + flat style ---------------------------------------------
 check("clear button", getattr(cw, "_clear_btn") is not None)
-check("history menu button removed",
-      not hasattr(cw, "_history_btn")
+check("history button present",
+      getattr(cw, "_history_btn", None) is not None
       and not hasattr(cw, "_history_menu"))
 check("send button height follows the input",
       cw._send_btn.height() == cw._input_height == 140)
@@ -110,6 +110,43 @@ check("drop requests http upload",
 check("drop propagation enabled",
       not cw3._view.acceptDrops() and not cw3._input.acceptDrops()
       and cw3.acceptDrops())
+# A file dropped onto the chat view (not only the composer) must reach
+# ChatWidget even when the embedded view has its own internal child widgets.
+view_up = []
+cw3.files_upload_requested.connect(lambda *a: view_up.append(a))
+view_mime = QtCore.QMimeData()
+view_mime.setUrls([QtCore.QUrl.fromLocalFile("/tmp/view.txt")])
+enter = QtGui.QDragEnterEvent(
+    QtCore.QPoint(10, 10), QtCore.Qt.DropAction.CopyAction, view_mime,
+    QtCore.Qt.MouseButton.LeftButton,
+    QtCore.Qt.KeyboardModifier.NoModifier)
+QtWidgets.QApplication.sendEvent(cw3._view, enter)
+view_drop = QtGui.QDropEvent(
+    QtCore.QPointF(10, 10), QtCore.Qt.DropAction.CopyAction, view_mime,
+    QtCore.Qt.MouseButton.LeftButton,
+    QtCore.Qt.KeyboardModifier.NoModifier)
+QtWidgets.QApplication.sendEvent(cw3._view, view_drop)
+check("dropping a file on the chat view requests upload",
+      enter.isAccepted()
+      and view_up == [("bob@example.com", ["/tmp/view.txt"], "http")])
+# Internal WebEngine/QML child widgets are covered by the recursive filter.
+view_up.clear()
+drop_child = QtWidgets.QWidget(cw3._view)
+drop_child.setAcceptDrops(True)
+QtWidgets.QApplication.processEvents()
+child_enter = QtGui.QDragEnterEvent(
+    QtCore.QPoint(5, 5), QtCore.Qt.DropAction.CopyAction, view_mime,
+    QtCore.Qt.MouseButton.LeftButton,
+    QtCore.Qt.KeyboardModifier.NoModifier)
+QtWidgets.QApplication.sendEvent(drop_child, child_enter)
+child_drop = QtGui.QDropEvent(
+    QtCore.QPointF(5, 5), QtCore.Qt.DropAction.CopyAction, view_mime,
+    QtCore.Qt.MouseButton.LeftButton,
+    QtCore.Qt.KeyboardModifier.NoModifier)
+QtWidgets.QApplication.sendEvent(drop_child, child_drop)
+check("dropping on an embedded view child also requests upload",
+      view_up == [("bob@example.com", ["/tmp/view.txt"], "http")])
+drop_child.deleteLater()
 
 # 5. input height signal + chat_window forwarding -----------------------------
 heights = []
@@ -284,6 +321,65 @@ check("a repeated send gets a fresh card",
       second_send is not None and second_send is not first_send
       and first_send in reuse._rows and second_send in reuse._rows)
 reuse.close()
+
+# 8b2. prepared queue rows are removable; closing keeps the queue -------------
+queue = FileTransferDialog([img_path, doc_path])
+queue_img = queue.row_for_path(img_path)
+queue_doc = queue.row_for_path(doc_path)
+check("prepared rows are pending and cancelable",
+      queue_img is not None and queue_img._pending
+      and queue_doc is not None and queue_doc._pending
+      and not queue_img._cancel_btn.isHidden()
+      and queue_img._cancel_btn.toolTip() == tr("ft_remove_pending"))
+queue_img._cancel_btn.click()
+check("cancelling an unsent row removes it from the queue",
+      queue.row_for_path(img_path) is None
+      and queue.row_for_path(doc_path) is queue_doc
+      and queue.row_count() == 1
+      and queue.take_pending_paths() == [doc_path])
+queue_close = FileTransferDialog([img_path, doc_path])
+queue_close.reject()
+check("closing the dialog keeps prepared rows and pending paths",
+      queue_close.row_count() == 2
+      and queue_close.take_pending_paths() == [img_path, doc_path])
+queue_empty = FileTransferDialog([img_path])
+queue_empty.row_for_path(img_path)._cancel_btn.click()
+empty_starts = []
+queue_empty.upload_started.connect(lambda caption: empty_starts.append(caption))
+check("removing the last pending row disables sending",
+      queue_empty.row_count() == 0
+      and not queue_empty._ok_btn.isEnabled()
+      and queue_empty._pending_paths == [])
+queue_empty._on_ok()
+check("OK with an empty queue does not start an upload",
+      empty_starts == [])
+queue_empty.close()
+queue_close.close()
+queue.close()
+
+# 8b3. starting a batch after removing one queued file sends only the rest ---
+from stanza_im.ui.main_window import MainWindow as _MainWindow
+class _QueueWindowStub:
+    pass
+qwin = _QueueWindowStub()
+qdlg = FileTransferDialog([], None)
+qdlg.show()
+qdlg.prepare_send([img_path, doc_path], jid="bob@example.com",
+                  method="http")
+qwin._pending_transfer_send = ("bob@example.com", [img_path, doc_path], "http")
+qwin._client = object()
+qwin._transfer_dialog = qdlg
+qlaunched = []
+qwin._launch_file_uploads = (
+    lambda jid, paths, method, caption, dlg, target="":
+    qlaunched.append((jid, list(paths), method, caption)))
+qdlg.upload_started.connect(
+    lambda caption: _MainWindow._on_transfer_dialog_started(qwin, caption))
+qdlg.row_for_path(img_path)._cancel_btn.click()
+qdlg._on_ok()
+check("starting the queue sends only files still pending",
+      qlaunched == [("bob@example.com", [doc_path], "http", "")])
+qdlg.close()
 
 # 8c. incoming progress uses the same transfer cards ---------------------------
 from types import SimpleNamespace
