@@ -2873,6 +2873,15 @@ copies are emitted as `muc_private_message` and sent copies as
   Partial progress made by
   `_apply_visible_unread` is published through the same throttled timer, so
   opening a chat can advance the shared displayed point without a scroll poll.
+  When the visible reconciliation clears the unread block on the active tab at
+  the real bottom, the read/seen anchor moves to `ChatWidget.read_anchor()` —
+  the newest row, including our own MUC echo — and that row's server
+  `stanza-id` is published (not the topmost visible unread row); an older
+  `seen_anchor` or queued publish never rolls the shared point back, and
+  startup MDS application keeps a newer local point. A reply sent from another
+  client (smartwatch/phone carbon or MUC echo) advances the anchor only when
+  this Stanza tab is active and scrolled to the bottom; otherwise the anchor
+  stays put until a client publishes the later displayed point.
   Auto-joined rooms use
   the forced pass too. A MAM gap sync owns the chat until the stored rows are
   complete: `_history_sync_pending`/`_history_reload_pending` pause

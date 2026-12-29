@@ -9958,6 +9958,10 @@ class MainWindow(QtWidgets.QMainWindow):
             getattr(chat, "_unread_boundary", None)
             or getattr(chat, "_unread_marker_shown", False)))
         if not has_unread and not has_boundary:
+            # Already read, but the newest message may have arrived while the
+            # tab was at the bottom (e.g. a local MUC echo).  Keep the stored
+            # read/displayed point current instead of leaving it stale.
+            self._sync_active_read_point(jid)
             return
         started = time.monotonic()
         self._mark_chat_read(jid)
@@ -10003,11 +10007,139 @@ class MainWindow(QtWidgets.QMainWindow):
             # The unread divider has served its purpose: it must not survive
             # into the next re-render now that the counters are gone.
             chat.mark_read()
+            setter = getattr(chat, "set_read_point", None)
+            if callable(setter):
+                try:
+                    setter(anchor)
+                except Exception:  # noqa: BLE001 - optional widget hook
+                    pass
         if self._client:
-            self._client.mds_mark_displayed(jid)
+            sid = str(anchor.get("sid") or "")
+            self._publish_mds_displayed(jid, sid)
         logger.debug("READ[mark] jid=%s reset_ms=%.1f total_ms=%.1f",
                      jid, reset_elapsed,
                      (time.monotonic() - started) * 1000)
+
+    @staticmethod
+    def _chat_anchor_newest(chat) -> dict:
+        """The newest message anchor the tab can expose.
+
+        Prefer ``read_anchor()`` (newest row, including our own MUC echo and
+        1:1 outgoing copy); fall back to the conservative ``seen_anchor()``
+        for lightweight test/probe widgets that only implement that method.
+        """
+        if chat is None:
+            return {}
+        for name in ("read_anchor", "seen_anchor"):
+            getter = getattr(chat, name, None)
+            if not callable(getter):
+                continue
+            try:
+                anchor = getter()
+            except Exception:  # noqa: BLE001 - optional widget hook
+                continue
+            if isinstance(anchor, dict) and any(
+                    str(value or "") for value in anchor.values()):
+                return dict(anchor)
+        return {}
+
+    @staticmethod
+    def _apply_anchor_to_entry(entry: dict, anchor: dict,
+                               *, seen_only: bool = False) -> bool:
+        """Copy *anchor* into the persisted read/seen fields (monotonic)."""
+        if not isinstance(entry, dict) or not isinstance(anchor, dict):
+            return False
+        ref = str(anchor.get("ref") or "")
+        ts = str(anchor.get("ts") or "")
+        sid = str(anchor.get("sid") or "")
+        if not (ref or ts or sid):
+            return False
+        current_ts = max(str(entry.get("read_ts") or ""),
+                         str(entry.get("seen_ts") or ""))
+        if ts and current_ts and ts < current_ts:
+            return False
+        changed = False
+        fields = ("seen",) if seen_only else ("read", "seen")
+        for prefix in fields:
+            if ref != str(entry.get(f"{prefix}_ref") or ""):
+                entry[f"{prefix}_ref"] = ref
+                changed = True
+            if ts and ts != str(entry.get(f"{prefix}_ts") or ""):
+                entry[f"{prefix}_ts"] = ts
+                changed = True
+            if sid and sid != str(entry.get(f"{prefix}_sid") or ""):
+                entry[f"{prefix}_sid"] = sid
+                changed = True
+        return changed
+
+    def _publish_mds_displayed(self, jid: str, sid: str = "") -> None:
+        """Publish a displayed point immediately (best effort).
+
+        A newer immediate publish supersedes any older queued (throttled)
+        point for the same conversation, so the later timer flush cannot roll
+        the server value back.
+        """
+        client = getattr(self, "_client", None)
+        if not jid or client is None:
+            return
+        if self.__dict__.get("_mds_pending_jid") == jid:
+            self._mds_pending_sid = ""
+            self._mds_pending_jid = ""
+        try:
+            if sid:
+                client.mds_mark_displayed(jid, str(sid))
+            else:
+                client.mds_mark_displayed(jid)
+        except Exception:  # noqa: BLE001 - network publish is best effort
+            logger.debug("MDS: could not publish %s for %s", sid, jid)
+
+    def _sync_active_read_point(self, jid: str, *,
+                                publish: bool = True) -> dict:
+        """Advance read/seen to the newest row while the active chat is at bottom.
+
+        A message sent from another device (e.g. a smartwatch through the
+        phone client) must not reset unread state unless this desktop tab is
+        itself active and scrolled to the real bottom.  When it is, the whole
+        visible conversation is read up to the newest message and the server
+        stanza-id is published through XEP-0490.
+        """
+        chat_window = getattr(self, "_chat_window", None)
+        chat = (chat_window.get_chat(jid)
+                if chat_window is not None else None)
+        if chat is None:
+            return {}
+        if not (self._chat_area_available()
+                and chat_window.current_jid() == jid):
+            return {}
+        at_bottom = getattr(chat, "at_bottom", None)
+        if not callable(at_bottom):
+            return {}
+        try:
+            if not at_bottom():
+                return {}
+        except Exception:  # noqa: BLE001 - optional widget hook
+            return {}
+        anchor = self._chat_anchor_newest(chat)
+        if not anchor:
+            return {}
+        setter = getattr(chat, "set_read_point", None)
+        if callable(setter):
+            try:
+                setter(anchor)
+            except Exception:  # noqa: BLE001 - optional widget hook
+                pass
+        entry = self._unread_chats.get(jid)
+        if entry is None:
+            entry = unread_state.blank()
+            self._unread_chats[jid] = entry
+        changed = self._apply_anchor_to_entry(entry, anchor)
+        if changed:
+            self._schedule_unread_save()
+        if publish and changed:
+            sid = str(anchor.get("sid") or "")
+            if sid:
+                self._publish_mds_displayed(jid, sid)
+        return anchor
 
     def _mark_all_chats_read(self) -> None:
         """Mark every conversation with unread messages read."""
@@ -10030,29 +10162,48 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _publish_mds_point(self, jid: str, sid: str) -> None:
         """Publish a displayed point immediately (best effort)."""
-        if not jid or not sid or self._client is None:
+        if not jid or not sid:
             return
-        try:
-            self._client.mds_mark_displayed(jid, sid)
-        except Exception:
-            logger.debug("MDS: could not publish %s for %s", sid, jid)
+        self._publish_mds_displayed(jid, sid)
 
     def _queue_seen_progress_mds(self, jid: str, chat, entry: dict,
                                  remaining: int) -> None:
-        """Advertise partial progress made by the visibility reconciliation.
+        """Advertise progress made by the visibility reconciliation.
 
-        Opening/focusing a chat marks visible unread messages seen without a
-        scroll poll; that point must still reach the shared MDS node, or
-        another device rebuilds the whole gap from an older displayed point
-        (walkbook showed 40 while rbook reconstructed 90).
+        Opening/focusing a chat at the bottom consumes the whole visible
+        block: the newest row (not the topmost visible unread row) is the
+        displayed point.  Partial reads still advertise only the topmost
+        visible unread message, and a read conversation never republishes an
+        older seen anchor over a newer read point.
         """
-        seen = chat.seen_anchor()
+        at_bottom = getattr(chat, "at_bottom", None)
+        try:
+            is_bottom = bool(callable(at_bottom) and at_bottom())
+        except Exception:  # noqa: BLE001 - optional widget hook
+            is_bottom = False
+        if is_bottom and remaining <= 0:
+            anchor = MainWindow._chat_anchor_newest(chat)
+            if anchor:
+                MainWindow._apply_anchor_to_entry(entry, anchor)
+                sid = str(anchor.get("sid") or "")
+                if sid:
+                    MainWindow._queue_mds_displayed(self, jid, sid)
+            return
+        seen = chat.seen_anchor() if callable(
+            getattr(chat, "seen_anchor", None)) else {}
         seen_sid = str(seen.get("sid") or entry.get("seen_sid") or "")
         if remaining <= 0:
-            # The divider deliberately stays until the user scrolls it away,
-            # but the displayed point must still reach the shared node.
-            if seen_sid:
-                MainWindow._queue_mds_displayed(self, jid, seen_sid)
+            # The divider deliberately stays until the user scrolls it away.
+            # Choose the newer of read/seen so a stale seen point can never
+            # roll the shared displayed state backwards.
+            read_ts = str(entry.get("read_ts") or "")
+            seen_ts = str(entry.get("seen_ts") or "")
+            if read_ts and read_ts >= seen_ts:
+                sid = str(entry.get("read_sid") or seen_sid or "")
+            else:
+                sid = seen_sid
+            if sid:
+                MainWindow._queue_mds_displayed(self, jid, sid)
             return
         seen_ts = str(seen.get("ts") or entry.get("seen_ts") or "")
         read_ts = str(entry.get("read_ts") or "")
@@ -10112,22 +10263,42 @@ class MainWindow(QtWidgets.QMainWindow):
             "prev_mentions=%d advanced=%s read_ts=%r",
             jid, ref, ts, prev_seen, prev_unread, prev_mentions, advanced,
             entry.get("read_ts") or "")
+        chat = (self._chat_window.get_chat(jid)
+                if self._chat_window is not None else None)
+        at_bottom = False
+        bottom_fn = getattr(chat, "at_bottom", None)
+        if callable(bottom_fn):
+            try:
+                at_bottom = bool(bottom_fn())
+            except Exception:  # noqa: BLE001 - optional widget hook
+                at_bottom = False
+        anchor_changed = False
         if advanced:
             import time
             entry["seen_at"] = time.time()
-            chat = self._chat_window.get_chat(jid)
             if chat is not None:
                 remaining = chat.mark_visible_unread(
                     move_divider=chat.take_seen_move())
                 mentions = (chat.mark_visible_mentions()
                             if int(entry.get("mentions") or 0) > 0 else 0)
-                seen_anchor = chat.seen_anchor()
-                if seen_anchor.get("sid"):
-                    entry["seen_sid"] = str(seen_anchor["sid"])
-                if seen_anchor.get("ref"):
-                    entry["seen_ref"] = str(seen_anchor["ref"])
-                if seen_anchor.get("ts"):
-                    entry["seen_ts"] = str(seen_anchor["ts"])
+                if remaining == 0 and mentions == 0 and at_bottom:
+                    chat.mark_read()
+                    anchor = MainWindow._chat_anchor_newest(chat)
+                    if anchor:
+                        setter = getattr(chat, "set_read_point", None)
+                        if callable(setter):
+                            try:
+                                setter(anchor)
+                            except Exception:  # noqa: BLE001
+                                pass
+                        anchor_changed = MainWindow._apply_anchor_to_entry(
+                            entry, anchor)
+                else:
+                    seen_fn = getattr(chat, "seen_anchor", None)
+                    seen_anchor = seen_fn() if callable(seen_fn) else {}
+                    if isinstance(seen_anchor, dict) and seen_anchor:
+                        anchor_changed = MainWindow._apply_anchor_to_entry(
+                            entry, seen_anchor, seen_only=True)
                 logger.debug(
                     "UNREAD[seen] jid=%s remaining=%d mentions=%d "
                     "seen_ref=%r seen_ts=%r",
@@ -10135,16 +10306,37 @@ class MainWindow(QtWidgets.QMainWindow):
                     entry.get("seen_ts"))
                 entry["unread"] = remaining
                 entry["mentions"] = mentions
-                if (remaining == 0 and mentions == 0 and chat is not None
-                        and callable(getattr(chat, "at_bottom", None))
-                        and chat.at_bottom()):
-                    chat.mark_read()
                 self._recount_unread()
                 self._refresh_unread_badge(jid)
+        elif (at_bottom and chat is not None
+              and int(entry.get("unread") or 0) == 0
+              and int(entry.get("mentions") or 0) == 0):
+            anchor = MainWindow._chat_anchor_newest(chat)
+            if anchor:
+                setter = getattr(chat, "set_read_point", None)
+                if callable(setter):
+                    try:
+                        setter(anchor)
+                    except Exception:  # noqa: BLE001
+                        pass
+                anchor_changed = MainWindow._apply_anchor_to_entry(
+                    entry, anchor)
         # Keep the jump-to-bottom number equal to the roster badge as it ticks
         # down while the user reads.
         self._push_unread_to_chat(jid)
-        self._queue_mds_displayed(jid, sid)
+        fully_read_bottom = bool(
+            at_bottom and int(entry.get("unread") or 0) == 0
+            and int(entry.get("mentions") or 0) == 0)
+        if fully_read_bottom and chat is not None:
+            anchor = MainWindow._chat_anchor_newest(chat)
+            if anchor:
+                publish_sid = str(anchor.get("sid") or "")
+            else:
+                publish_sid = str(entry.get("read_sid") or sid or "")
+        else:
+            publish_sid = str(sid or "")
+        if publish_sid:
+            self._queue_mds_displayed(jid, publish_sid)
         self._schedule_unread_save()
 
     def _refresh_visible_state(self, jid: str) -> None:
@@ -10217,12 +10409,41 @@ class MainWindow(QtWidgets.QMainWindow):
         remaining = chat.mark_visible_unread(move_divider=False)
         mentions = (chat.mark_visible_mentions()
                     if int(entry.get("mentions") or 0) > 0 else 0)
-        if (remaining == 0 and mentions == 0
-                and callable(getattr(chat, "at_bottom", None))
-                and chat.at_bottom()):
+        old_unread = entry.get("unread")
+        old_mentions = entry.get("mentions")
+        at_bottom = False
+        bottom_fn = getattr(chat, "at_bottom", None)
+        if callable(bottom_fn):
+            try:
+                at_bottom = bool(bottom_fn())
+            except Exception:  # noqa: BLE001 - optional widget hook
+                at_bottom = False
+        anchor_changed = False
+        if remaining == 0 and mentions == 0 and at_bottom:
+            # The whole unread block fits on screen at the real bottom: the
+            # newest row is the displayed/read point, not the topmost visible
+            # unread row stored by mark_visible_unread().
             chat.mark_read()
+            anchor = MainWindow._chat_anchor_newest(chat)
+            if anchor:
+                setter = getattr(chat, "set_read_point", None)
+                if callable(setter):
+                    try:
+                        setter(anchor)
+                    except Exception:  # noqa: BLE001
+                        pass
+                anchor_changed = MainWindow._apply_anchor_to_entry(
+                    entry, anchor)
+        else:
+            seen_fn = getattr(chat, "seen_anchor", None)
+            seen_anchor = seen_fn() if callable(seen_fn) else {}
+            if isinstance(seen_anchor, dict) and seen_anchor:
+                anchor_changed = MainWindow._apply_anchor_to_entry(
+                    entry, seen_anchor, seen_only=True)
         MainWindow._queue_seen_progress_mds(self, jid, chat, entry, remaining)
-        if remaining == entry.get("unread") and mentions == entry.get("mentions"):
+        if remaining == old_unread and mentions == old_mentions:
+            if anchor_changed:
+                self._schedule_unread_save()
             # The counters are unchanged, but ``_unread_total`` may still be
             # stale after an earlier history reconciliation.  Heal it before
             # leaving, so the tray cannot keep blinking for a zero block.
@@ -10233,18 +10454,10 @@ class MainWindow(QtWidgets.QMainWindow):
             else:
                 self._sync_tray_blink()
             return
-        old_unread = entry.get("unread")
         logger.debug("UNREAD[reconcile] jid=%s old=%s new=%s mentions=%s",
                      jid, old_unread, remaining, mentions)
         entry["unread"] = remaining
         entry["mentions"] = mentions
-        seen_anchor = chat.seen_anchor()
-        if seen_anchor.get("sid"):
-            entry["seen_sid"] = str(seen_anchor["sid"])
-        if seen_anchor.get("ref"):
-            entry["seen_ref"] = str(seen_anchor["ref"])
-        if seen_anchor.get("ts"):
-            entry["seen_ts"] = str(seen_anchor["ts"])
         self._recount_unread()
         self._refresh_unread_badge(jid)
         self._push_unread_to_chat(jid)
@@ -10415,7 +10628,7 @@ class MainWindow(QtWidgets.QMainWindow):
                               ts=stamp, ref=reply_able_id)
             self._sync_tray_blink()
         if active and self._client and self._chat_at_bottom(bare_jid):
-            self._client.mds_mark_displayed(bare_jid)
+            self._sync_active_read_point(bare_jid)
         if not active:
             popup_body = (f"* {sender_name} {body[4:]}"
                           if isinstance(body, str) and body.startswith("/me ")
@@ -10458,6 +10671,10 @@ class MainWindow(QtWidgets.QMainWindow):
             reply_to=reply_to, reply_id=reply_id, media=media,
             markup=markup, stanza_id=stanza_id, encrypted=encrypted,
             encryption="omemo" if encrypted else ""))
+        if chat is not None and self._client is not None:
+            # A sent carbon from another own resource advances the displayed
+            # point only if this Stanza tab is active and at the bottom.
+            self._sync_active_read_point(jid)
 
     def _resolve_mds_key(self, chat_jid: str) -> str:
         """Map an incoming MDS chat JID onto one of our conversation keys.
@@ -10573,7 +10790,14 @@ class MainWindow(QtWidgets.QMainWindow):
             try:
                 if remote_ts > local_ts:
                     await self._apply_mds_partial(key, sid, remote_ts)
-                else:
+                elif remote_ts < local_ts:
+                    # Never roll a newer local point back to an older remote
+                    # one; repair the shared node with our stanza-id instead.
+                    local_sid = await self._mds_point_sid(
+                        key, entry, local_ts)
+                    if local_sid:
+                        self._publish_mds_point(key, local_sid)
+                elif not entry or not entry.get("read_sid"):
                     self._set_mds_anchor(key, sid, remote_ts)
             except Exception:  # noqa: BLE001 - one chat must not stop startup
                 logger.debug("MDS startup point failed for %s", key,
@@ -10856,6 +11080,15 @@ class MainWindow(QtWidgets.QMainWindow):
         if entry.get("read_sid") == sid and (
                 not ts or entry.get("read_ts") == ts):
             return
+        current_ts = max(str(entry.get("read_ts") or ""),
+                         str(entry.get("seen_ts") or ""))
+        if ts and current_ts:
+            if ts < current_ts:
+                return
+            if ts == current_ts and entry.get("read_sid"):
+                # Same message/point already recorded locally: keep the local
+                # stanza-id instead of letting a stale remote value replace it.
+                return
         entry["read_sid"] = sid
         if ts:
             entry["read_ts"] = ts
@@ -11182,7 +11415,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 # resurrect a badge for a block that is fully on screen.  A
                 # MAM pass that just stored rows must not trust the old
                 # window's bottom: the final reload below places the real tail.
-                self._client.mds_mark_displayed(key)
+                self._sync_active_read_point(key)
                 done = True
                 return
             record = self._unread_chats.get(key) or unread_state.blank()
@@ -11412,7 +11645,7 @@ class MainWindow(QtWidgets.QMainWindow):
                               ts=stamp, ref=reply_able_id)
             self._refresh_unread_badge(target)
         if active and self._client and self._chat_at_bottom(target):
-            self._client.mds_mark_displayed(target)
+            self._sync_active_read_point(target)
 
     def _on_muc_private_carbon_sent(self, room: str, nick: str, body: str,
                                     ts, stable_id: str = "",
@@ -11446,6 +11679,8 @@ class MainWindow(QtWidgets.QMainWindow):
             origin_id=stable_id, message_id=stable_id,
             reply_to=reply_to, reply_id=reply_id, media=media,
             markup=markup, stanza_id=stanza_id))
+        if chat is not None and self._client is not None:
+            self._sync_active_read_point(target)
         logger.debug("MUC PM[out] room=%s nick=%s chat=%s", room, nick,
                      chat is not None)
 
@@ -11622,7 +11857,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if is_mention:
                 self._note_unread_mention(room, reply_ref_id or archive_id)
         if self._client and active and self._chat_at_bottom(room):
-            self._client.mds_mark_displayed(room)
+            self._sync_active_read_point(room)
         self._remember_contact(room, name=self._muc_display_name(room),
                                groups=[tr("roster_group_conferences")],
                                is_conference=True)

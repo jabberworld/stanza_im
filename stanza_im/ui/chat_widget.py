@@ -4550,6 +4550,33 @@ class ChatWidget(QtWidgets.QWidget):
         # visible timestamp was what marked invisible messages as seen and made
         # the badge jump 44 -> 35 on open.
 
+    def set_read_point(self, anchor: dict | None = None) -> dict:
+        """Advance the seen/read point to the newest displayed message.
+
+        Used only when the active view is at the real bottom: the unread
+        block is fully consumed and the newest row (including our own MUC
+        echo or 1:1 outgoing message) becomes both the seen and read point.
+        Partial reading still uses :meth:`mark_visible_unread`, which keeps
+        the topmost visible unread row as its conservative boundary.
+        """
+        if anchor is None:
+            anchor = self.read_anchor()
+        if not isinstance(anchor, dict):
+            return {}
+        ref = str(anchor.get("ref") or "")
+        ts = str(anchor.get("ts") or "")
+        sid = str(anchor.get("sid") or "")
+        if not (ref or ts or sid):
+            return {}
+        if ts and self._seen_ts and ts < self._seen_ts:
+            return {}
+        self.set_seen(ref, ts, sid)
+        self._last_seen_ref = ref
+        self._last_seen_ts = ts
+        if sid:
+            self._last_seen_sid = sid
+        return dict(anchor)
+
     def note_unread_mention(self, ref_id: str) -> None:
         """Remember a message that named us, so ``@`` can jump to it.
 

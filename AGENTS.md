@@ -2461,6 +2461,20 @@ conversation read** — opening it, switching to it, sending into it and a remot
 XEP-0490 state never do. Opening may still reduce the counter for messages
 already visible (`_apply_visible_unread`); that visible reconciliation no
 longer removes the separator, which follows the user's scroll (see below).
+When the active view is at the real bottom and the visible reconciliation
+clears the block (or a bottom report arrives in an already-read chat), the
+read and seen points advance to `ChatWidget.read_anchor()` — the **newest**
+row, including our own MUC echo — via `ChatWidget.set_read_point`, and its
+server `stanza-id` is published through XEP-0490. They never use the topmost
+visible unread row for a bottom-cleared conversation, so a stale `seen_anchor`
+cannot roll the shared displayed point backwards (the losslessclub/xenius/tren
+fix); a newer immediate publish also clears any queued throttled point for the
+same JID, and startup MDS application never replaces a newer local point with
+an older remote one. An own outgoing message/carbon/MUC echo from another
+client (e.g. a reply sent through a smartwatch/phone) does **not** advance the
+anchor while the Stanza tab is inactive or scrolled up; the later displayed
+point published by whichever client actually reads the chat moves the anchor
+here. [`tests/test_read_point_sync.py`]
 `MainWindow._restore_anchor_for` therefore hands the anchor to
 the tab (`ChatWidget.set_restore_anchor`) on open (`_on_contact_open`,
 `_on_muc_participant_clicked`) without clearing anything; `set_history` then
@@ -3389,7 +3403,11 @@ partial progress is published through a single-shot timer
 `chat.mds_displayed_throttle` seconds (1–30, default 3; Preferences → Chat →
 «Общие»), carrying the newest seen stanza-id; reaching the bottom
 (`_on_chat_reached_bottom`) still publishes at once and folds `seen_*` onto the
-read anchor. [`tests/test_unread_state.py`, `tests/test_read_anchor_restore.py`]
+read anchor. At the bottom the newest row's anchor replaces the partial
+topmost-unread point (`_queue_seen_progress_mds`/`_on_chat_last_seen`), and an
+already-read chat still syncs its displayed point when a local bottom report or
+own echo arrives. [`tests/test_unread_state.py`,
+`tests/test_read_anchor_restore.py`, `tests/test_read_point_sync.py`]
 
 Last Message Correction (XEP-0308): any own message is editable (Ctrl+Up =
 last sent; the message menu's "Edit" button for `data-stanza-outgoing` wrappers

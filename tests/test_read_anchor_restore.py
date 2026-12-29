@@ -688,7 +688,7 @@ check("marking read clears the counters, divider and MDS state",
       "self._reset_unread(jid, anchor)" in _mark_read
       and '_current_timestamp()' in _mark_read
       and "chat.mark_read()" in _mark_read
-      and "mds_mark_displayed(jid)" in _mark_read)
+      and "_publish_mds_displayed(jid, sid)" in _mark_read)
 check("a background tab reaching the bottom stays unread",
       "if not jid or not self._chat_area_active():" in reached
       and "self._chat_window.current_jid() != jid" in reached)
