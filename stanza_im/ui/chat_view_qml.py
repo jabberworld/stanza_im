@@ -2536,6 +2536,9 @@ class QmlChatView(QtQuickWidgets.QQuickWidget):
                               body: str, media_url: str, link_url: str,
                               x: int, y: int) -> None:
         """Native context menu for a QML message row."""
+        if (self._shutting_down or not self._scene_bound
+                or self._root is None):
+            return
         menu = QtWidgets.QMenu(self)
         text = str(body or "")
         link = str(link_url or "")

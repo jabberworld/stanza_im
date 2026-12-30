@@ -1651,7 +1651,16 @@ copies the selection through
 `ChatQmlBridge.copyText`/`QmlChatView.copy_selection`; releasing a mouse drag
 also publishes the selected text as the Linux PRIMARY selection
 (`QmlChatView._set_primary_selection`), so middle-click paste works without
-overwriting the normal clipboard. Clicking the composer clears the QML
+overwriting the normal clipboard. Drag hit-testing clamps content coordinates
+to the visible viewport before `indexAt`, so dragging above/below the viewport
+keeps selecting the edge row while auto-scroll runs; the lazy `TextEdit`s set
+explicit `selectionColor`/`selectedTextColor` so the highlight stays visible
+with any desktop palette. QML message-context requests (`ChatQmlBridge.
+messageContext`) are deferred with `QTimer.singleShot(0, ...)` before
+`QMenu.exec`, because opening the nested menu loop synchronously inside
+`MouseArea.onClicked` could destroy the delegate while its QML handler was
+still on the stack (the fail7 abort); QML mouse handlers use formal
+`function(mouse)` parameters. Clicking the composer clears the QML
 selection so its own copy shortcut is not stolen. A
 `ChatWindow` owns **one shared QML scene** for all QML tabs: the scene is
 moved to the active tab inside a stable wrapper (`ChatWindow.

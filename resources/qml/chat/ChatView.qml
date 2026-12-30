@@ -9,6 +9,9 @@ Rectangle {
     property color backgroundColor: "#ffffff"
     property color textColor: "#333333"
     property color mutedColor: "#888888"
+    // Explicit selection colours so the lazy TextEdit highlight is visible
+    // regardless of the desktop palette/theme.
+    property color textSelectionColor: "#663399ff"
     property color incomingColor: "#333333"
     property color outgoingColor: "#0066cc"
     property color statusColor: "#888888"
@@ -1526,33 +1529,45 @@ Rectangle {
             return
         root._dragContentX = x
         root._dragContentY = y
-        var index = list.indexAt(x, y)
-        if (index < 0) {
-            if (y < 0)
-                index = 0
-            else if (y > list.contentHeight)
-                index = list.count - 1
-            else
-                return
-        }
+        // Drag coordinates are in contentItem space.  Clamp them to the
+        // visible viewport before hit-testing so dragging above/below the
+        // viewport keeps selecting the edge row while auto-scroll runs.
+        var viewTop = Math.max(0, list.contentY)
+        var viewBottom = Math.max(viewTop,
+            list.contentY + list.height - 1)
+        var hitY = Math.max(viewTop, Math.min(viewBottom, y))
+        var hitX = Math.max(1, Math.min(Math.max(1, list.width - 1), x))
+        var index = list.indexAt(hitX, hitY)
+        if (index < 0)
+            index = list.indexAt(1, hitY)
         if (index < 0 || index >= list.count)
             return
         var item = list.itemAtIndex(index)
         var segment = "body"
         var pos = 0
+        var outside = y < viewTop || y > viewBottom
         if (item) {
-            var local = item.mapFromItem(list.contentItem, x, y)
+            var local = item.mapFromItem(list.contentItem, hitX, hitY)
             segment = item.segmentAt(local.x, local.y)
             var editor = item.segmentEditor(segment)
             if (editor) {
-                var ep = editor.mapFromItem(list.contentItem, x, y)
-                pos = Math.max(0, Math.min(editor.length,
-                    editor.positionAt(ep.x, ep.y)))
+                if (outside) {
+                    pos = y < viewTop ? 0 : editor.length
+                } else {
+                    var ep = editor.mapFromItem(list.contentItem, hitX, hitY)
+                    pos = editor.positionAt(ep.x, ep.y)
+                    if (isNaN(pos))
+                        pos = 0
+                    pos = Math.max(0, Math.min(editor.length,
+                        Math.floor(pos)))
+                }
             } else {
-                pos = y < 0 ? 0 : root._segmentLength(index, segment)
+                pos = outside && y < viewTop ? 0
+                    : root._segmentLength(index, segment)
             }
         } else {
-            pos = y < 0 ? 0 : root._segmentLength(index, segment)
+            pos = outside && y < viewTop ? 0
+                : root._segmentLength(index, segment)
         }
         root.selectionFocusIndex = index
         root.selectionFocusSegment = segment
@@ -2165,6 +2180,8 @@ Rectangle {
                     persistentSelection: true
                     activeFocusOnPress: false
                     cursorVisible: false
+                    selectionColor: root.textSelectionColor
+                    selectedTextColor: root.textColor
                     textFormat: TextEdit.PlainText
                     wrapMode: TextEdit.NoWrap
                     clip: true
@@ -2271,7 +2288,7 @@ Rectangle {
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
-                onClicked: {
+                onClicked: function(mouse) {
                     var p = mapToGlobal(mouse.x, mouse.y)
                     var editor = row.bodyEditor || bodyText
                     var local = editor.mapFromItem(row, mouse.x, mouse.y)
@@ -2681,7 +2698,7 @@ Rectangle {
                                                     anchors.fill: parent
                                                     hoverEnabled: true
                                                     cursorShape: Qt.PointingHandCursor
-                                                    onClicked: {
+                                                    onClicked: function(mouse) {
                                                         var p = mapToGlobal(
                                                             mouse.x, mouse.y)
                                                         chatBridge.messageContext(
@@ -2941,6 +2958,8 @@ Rectangle {
                                         persistentSelection: true
                                         activeFocusOnPress: false
                                         cursorVisible: false
+                                        selectionColor: root.textSelectionColor
+                                        selectedTextColor: root.textColor
                                         wrapMode: TextEdit.Wrap
                                         textFormat: TextEdit.RichText
                                         onLinkActivated: function(link) {

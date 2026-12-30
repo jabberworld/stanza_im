@@ -136,10 +136,23 @@ class ChatQmlBridge(QtCore.QObject):
     def messageContext(self, ref: str, sender: str, time: str, body: str,
                        media_url: str, link_url: str, x: int,
                        y: int) -> None:
-        self.messageContextRequested.emit(
+        # Opening a QMenu runs a nested event loop.  Calling menu.exec() from
+        # inside the QML onClicked/onPressed handler lets delegates be destroyed
+        # while that handler is still on the stack, which Qt treats as fatal.
+        # Deliver the request after the QML event has unwound.
+        values = (
             str(ref or ""), str(sender or ""), str(time or ""),
             str(body or ""), str(media_url or ""), str(link_url or ""),
-            int(x), int(y))
+            int(x), int(y),
+        )
+
+        def deliver() -> None:
+            try:
+                self.messageContextRequested.emit(*values)
+            except RuntimeError:
+                pass
+
+        QtCore.QTimer.singleShot(0, deliver)
 
     @QtCore.pyqtSlot()
     def nearTopReached(self) -> None:

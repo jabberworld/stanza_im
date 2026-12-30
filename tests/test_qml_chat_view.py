@@ -4612,6 +4612,113 @@ multiline_view.shutdown()
 multiline_view.deleteLater()
 app.processEvents()
 
+# 23. Message context requests and selection drags --------------------------
+# A QMenu runs a nested event loop; delivering messageContext synchronously
+# from MouseArea.onClicked can let a delegate be destroyed while the QML
+# signal handler is still running (the fail7 crash).
+_ctx_bridge = ChatQmlBridge()
+_ctx_events = []
+_ctx_bridge.messageContextRequested.connect(lambda *args: _ctx_events.append(args))
+_ctx_bridge.messageContext("ref-1", "Bob", "12:00", "body", "media", "link",
+                           10, 20)
+check("QML message context is deferred until the event loop resumes",
+      _ctx_events == [])
+for _ in range(2):
+    app.processEvents()
+    QtTest.QTest.qWait(10)
+check("the deferred context request keeps every argument",
+      _ctx_events == [("ref-1", "Bob", "12:00", "body", "media", "link",
+                       10, 20)])
+check("QML mouse context handlers declare the mouse parameter",
+      "onClicked: function(mouse) {\n                    var p = mapToGlobal("
+      in chat_qml
+      and "onClicked: function(mouse) {\n                                                        var p = mapToGlobal("
+      in chat_qml)
+check("QML selection editors carry explicit highlight colours",
+      "selectionColor: root.textSelectionColor" in chat_qml
+      and "selectedTextColor: root.textColor" in chat_qml
+      and "textSelectionColor:" in chat_qml)
+
+drag_view = QmlChatView(ChatThemeFactory())
+drag_view.resize(420, 300)
+drag_view.show()
+for i in range(20):
+    drag_view.add_message(
+        sender="Bob", body="message number %d some text to select" % i,
+        timestamp="12:04", direction="incoming",
+        message_id="drag-%d" % i,
+        raw_timestamp="2026-11-22T12:04:%02dZ" % i)
+for _ in range(8):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+drag_view.scroll_to_bottom()
+for _ in range(4):
+    app.processEvents()
+    QtTest.QTest.qWait(25)
+drag_root = drag_view.rootObject()
+
+
+def _walk_quick_items(item):
+    yield item
+    for child in item.childItems():
+        yield from _walk_quick_items(child)
+
+
+drag_selectors = []
+for item in _walk_quick_items(drag_root):
+    if item.objectName() == "bodySelect" and item.isVisible():
+        point = item.mapToItem(drag_root, QtCore.QPointF(10, 2))
+        if 0 <= point.y() < 280:
+            drag_selectors.append((point.y(), item))
+drag_selectors.sort(key=lambda pair: pair[0])
+check("a scrolled QML chat exposes visible body selectors",
+      bool(drag_selectors))
+drag_primary = []
+drag_view._bridge.primarySelectionRequested.connect(drag_primary.append)
+if drag_selectors:
+    _drag_area = drag_selectors[len(drag_selectors) // 2][1]
+    _drag_point = _drag_area.mapToItem(
+        drag_root, QtCore.QPointF(10, 2))
+    _drag_start = QtCore.QPoint(round(_drag_point.x()),
+                                round(_drag_point.y()))
+    QtTest.QTest.mousePress(
+        drag_view, QtCore.Qt.MouseButton.LeftButton,
+        QtCore.Qt.KeyboardModifier.NoModifier, _drag_start)
+    for step in range(1, 6):
+        QtTest.QTest.mouseMove(
+            drag_view,
+            QtCore.QPoint(_drag_start.x() + step * 15,
+                          _drag_start.y() + 2), 15)
+        for _ in range(2):
+            app.processEvents()
+            QtTest.QTest.qWait(10)
+    QtTest.QTest.mouseRelease(
+        drag_view, QtCore.Qt.MouseButton.LeftButton,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.QPoint(_drag_start.x() + 75, _drag_start.y() + 2))
+    for _ in range(3):
+        app.processEvents()
+        QtTest.QTest.qWait(20)
+    _drag_selected = _js_call(drag_root, "selectionText")
+    check("real mouse drag selects text in a scrolled QML chat",
+          drag_root.property("selectionActive") is True
+          and len(_drag_selected) >= 2
+          and _drag_selected in "message number some text to select")
+    check("real mouse drag publishes the selected PRIMARY text",
+          drag_primary and drag_primary[-1] == _drag_selected)
+    _visible_body_edit = None
+    for item in _walk_quick_items(drag_root):
+        if item.objectName() == "bodyEdit" and item.isVisible():
+            _visible_body_edit = item
+            break
+    check("the selected editor uses the explicit highlight colours",
+          _visible_body_edit is not None
+          and _visible_body_edit.property("selectionColor")
+          == drag_root.property("textSelectionColor"))
+drag_view.shutdown()
+drag_view.deleteLater()
+app.processEvents()
+
 print()
 if FAILURES:
     print("FAILURES:", FAILURES)
